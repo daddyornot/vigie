@@ -58,7 +58,16 @@
     </div>
 
     <div class="actions">
-      <button type="submit" class="button primary" [disabled]="fields().submitting()">{{ action() }}</button>
+      <app-action-button
+        type="submit"
+        busy="Envoi…"
+        [primary]="true"
+        [label]="action()"
+        [done]="done()"
+        [failed]="refusal()"
+        [icon]="app() ? 'check' : 'plus'"
+        [state]="sending.step()"
+      />
       <ng-content />
     </div>
     @if (failure()) {

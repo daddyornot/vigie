@@ -5,12 +5,13 @@ import { DashboardStore } from '../../core/dashboard-store';
 import { formatHour, formatNumber } from '../../core/format';
 import { rubricsOf, statusLine, statusTone } from '../../core/rubrics';
 import { AppDisc } from '../../shared/app-disc';
+import { Fold } from '../../shared/fold';
 import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';
 
 @Component({
   selector: 'app-card',
-  imports: [AppDisc, Icon, RouterLink, StatusLine],
+  imports: [AppDisc, Fold, Icon, RouterLink, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class]': '"card tint-" + app().color', '[class.open]': 'open()' },
   templateUrl: './app-card.html',

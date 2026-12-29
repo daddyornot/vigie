@@ -48,7 +48,7 @@ describe('Vigie', () => {
     await show([appView()]);
     expect(element('h1').textContent).toBe('Tout va bien');
     expect(text()).toContain('Rapport à l’instant');
-    TestBed.inject(DashboardStore).refresh();
+    TestBed.inject(DashboardStore).reload();
     await Promise.resolve();
     page.detectChanges();
     http.expectOne('/api/state').flush(null, { status: 500, statusText: 'Erreur' });
@@ -133,8 +133,10 @@ describe('Vigie', () => {
     request.flush({ id: 'phare', key: 'vigie_abc' });
     await sent();
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
-    await page.whenStable();
-    expect(element('.secret').textContent).toContain('VIGIE_KEY=vigie_abc');
+    // La clé vient une fois la réussite montrée sur le bouton.
+    await vi.waitFor(() => {
+      expect(element('.secret').textContent).toContain('VIGIE_KEY=vigie_abc');
+    }, 2000);
   });
 
   it('modifie une appli sans perdre la saisie pendant une actualisation', async () => {
@@ -146,7 +148,7 @@ describe('Vigie', () => {
     name.value = 'Grand phare';
     name.dispatchEvent(new Event('input'));
 
-    TestBed.inject(DashboardStore).refresh();
+    TestBed.inject(DashboardStore).reload();
     page.detectChanges();
     await sent();
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
@@ -167,7 +169,9 @@ describe('Vigie', () => {
     await sent();
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView({ name: 'Grand phare' })] });
     await page.whenStable();
-    expect(TestBed.inject(Router).url).toBe('/applis/phare/link');
+    await vi.waitFor(() => {
+      expect(TestBed.inject(Router).url).toBe('/applis/phare/link');
+    }, 2000);
   });
 
   it('garde la nouvelle clé à l’écran quand l’état se rafraîchit', async () => {
@@ -215,7 +219,7 @@ describe('Vigie', () => {
     await page.whenStable();
     expect(element('.plot i.bad').style.height).toBe('100%');
 
-    TestBed.inject(DashboardStore).refresh();
+    TestBed.inject(DashboardStore).reload();
     await answer('/api/state', { now: NOW, apps: [appView({ reportAt: '2026-12-24T12:05:00.000Z' })] });
     await answer(history, days);
     await page.whenStable();

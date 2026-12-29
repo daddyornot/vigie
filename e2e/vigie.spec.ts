@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { State } from '../shared/contract.ts';
 
 test.beforeEach(async ({ page }) => {
   const errors: string[] = [];
@@ -90,7 +91,7 @@ test('le thème sombre se choisit et se retient', async ({ page }) => {
   await page.getByRole('radio', { name: 'Sombre' }).check();
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Sombre' })).toBeChecked();
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(27, 15, 23)');
+  await expect(page.locator('body')).toHaveCSS('color', 'rgb(251, 243, 247)');
 });
 
 test('la recherche s’ouvre au clavier et mène aux réglages d’une appli', async ({ page }) => {
@@ -105,4 +106,56 @@ test('au doigt, la valeur d’une heure reste affichée', async ({ page, hasTouc
   test.skip(!hasTouch, 'Écran tactile seulement');
   await page.locator('.bars span').nth(12).tap();
   await expect(page.locator('.chart figcaption').first()).toHaveText(/^Vers /);
+});
+
+test('annonce ce qui change entre deux actualisations, et l’œil suit', async ({ page }) => {
+  const state = async () => (await page.request.get('/api/state')).json() as Promise<State>;
+  await expect(page.locator('.eye')).toHaveClass(/points/);
+  await expect(page.locator('.news-item')).toHaveCount(0);
+
+  const next = await state();
+  for (const a of next.apps) a.points = a.points.filter((p) => p.title !== 'E-mails');
+  await page.route('/api/state', (route) => route.fulfill({ json: next }));
+  await page.getByRole('button', { name: 'Actualiser' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 points à régler');
+  await expect(page.locator('.news-item')).toContainText('N’est plus signalé');
+
+  await page.unroute('/api/state');
+  await page.route('/api/state', (route) => route.fulfill({ status: 500 }));
+  await page.getByRole('button', { name: 'Actualiser' }).click();
+  await expect(page.locator('.eye')).toHaveClass(/unsure/);
+  await expect(page.locator('.ring.unknown').first()).toBeVisible();
+});
+
+test('une carte repliée n’est plus atteignable au clavier', async ({ page }) => {
+  const card = page.locator('.card').first();
+  await expect(card.locator('.rubric').first()).toBeVisible();
+  await card.locator('.card-head').click();
+  await expect(card.locator('.rubric').first()).toBeHidden();
+  await expect(card.locator('.fold')).toHaveAttribute('inert', '');
+});
+
+test('un essai de notification montre l’envoi, puis la réussite ou l’échec', async ({ page }) => {
+  await page.goto('/reglages');
+  const button = page.locator('app-notification-panel app-action-button');
+  let error: string | null = null;
+  await page.route('/api/notifications/test', async (route) => {
+    await new Promise((done) => setTimeout(done, 300));
+    await route.fulfill({ json: [{ channel: 'ntfy', error }] });
+  });
+  await button.click();
+  await expect(button).toHaveClass(/busy/);
+  await expect(button.getByRole('button')).toHaveAccessibleName('Essai envoyé');
+  await expect(button.getByRole('button')).toHaveAccessibleName('Envoyer un essai');
+  error = 'réponse 401';
+  await button.click();
+  await expect(button.getByRole('button')).toHaveAccessibleName('Échec');
+  await expect(page.getByText('ntfy : réponse 401')).toBeVisible();
+});
+
+test('un formulaire incomplet ramène au champ à corriger', async ({ page }) => {
+  await page.goto('/ajouter');
+  await page.getByRole('button', { name: 'Ajouter l’appli' }).click();
+  await expect(page.getByLabel('Nom')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'À corriger' })).toBeVisible();
 });

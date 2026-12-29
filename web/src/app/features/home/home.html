@@ -1,7 +1,21 @@
 <div class="page">
   <div class="heading">
-    <h1>{{ title() }}</h1>
-    <p class="muted">{{ scope() }}</p>
+    <div class="watch">
+      <app-eye [look]="look()" [beat]="store.now()" />
+      <h1><app-live-text [text]="title()" /></h1>
+    </div>
+    <div class="scope">
+      <p class="muted">{{ scope() }}</p>
+      <app-action-button
+        label="Actualiser"
+        busy="Actualisation…"
+        done="Actualisé"
+        icon="refresh"
+        [compact]="true"
+        [state]="refresh.step()"
+        (click)="refresh.ask()"
+      />
+    </div>
   </div>
 
   @if (urgent().length) {

@@ -24,15 +24,35 @@
       </div>
     </dl>
     <div class="actions">
-      <button type="button" class="button" [disabled]="busy()" (click)="app().hasKey ? askRenew.open() : renew()">
-        {{ app().hasKey ? 'Remplacer la clé' : 'Créer une clé' }}
-      </button>
-      @if (app().hasKey) {
-        <button type="button" class="button" [disabled]="busy()" (click)="askRevoke.open()">Révoquer la clé</button>
+      <app-action-button
+        icon="key"
+        done="Clé créée"
+        [label]="app().hasKey ? 'Remplacer la clé' : 'Créer une clé'"
+        [state]="renewing.step()"
+        [disabled]="busy() && renewing.step() !== 'busy'"
+        (click)="app().hasKey ? askRenew.open() : renew()"
+      />
+      @if (app().hasKey || revoking.step() !== 'idle') {
+        <app-action-button
+          icon="stop"
+          label="Révoquer la clé"
+          done="Clé révoquée"
+          [state]="revoking.step()"
+          [disabled]="busy() && revoking.step() !== 'busy'"
+          (click)="askRevoke.open()"
+        />
       }
     </div>
     <div class="danger">
-      <button type="button" class="button" [disabled]="busy()" (click)="askRemove.open()">Retirer de Vigie</button>
+      <app-action-button
+        icon="trash"
+        label="Retirer de Vigie"
+        busy="Retrait…"
+        done="Appli retirée"
+        [state]="removing.step()"
+        [disabled]="busy() && removing.step() !== 'busy'"
+        (click)="askRemove.open()"
+      />
       <small>Efface ses mesures ici. L’appli n’est pas touchée.</small>
     </div>
     @if (failure()) {

@@ -9,7 +9,7 @@
     <ul class="panel log">
       @for (a of rows(); track a.app.id) {
         <li>
-          <app-disc [app]="a.app" />
+          <app-disc [app]="a.app" [live]="a.app" />
           <span class="stack">
             <strong
               ><a [routerLink]="['/applis', a.app.id]">{{ a.app.name }}</a></strong

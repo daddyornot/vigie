@@ -63,9 +63,18 @@
 .card.open {
   padding: 26px 28px 20px;
 }
+.card:has(> .fold) {
+  gap: 0;
+}
+.card .fold-in > :first-child {
+  padding-top: 22px;
+}
+.card .rubrics {
+  padding-top: 18px;
+}
 .card .text-link {
   align-self: flex-start;
-  margin: -12px 0 -6px 90px;
+  margin: 0 0 -6px 90px;
 }
 .card-top {
   display: flex;

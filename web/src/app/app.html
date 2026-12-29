@@ -17,7 +17,14 @@
           Impossible de charger tes applis pour le moment.
         }
       </p>
-      <button type="button" class="button" (click)="store.refresh()">Réessayer</button>
+      <app-action-button
+        label="Réessayer"
+        busy="Nouvel essai…"
+        done="Rechargé"
+        icon="refresh"
+        [state]="retry.step()"
+        (click)="retry.ask()"
+      />
     }
   </div>
 }
@@ -26,6 +33,8 @@
   @if (store.ready()) {
     <router-outlet />
   } @else if (!store.error()) {
-    <p class="page loading" role="status">Chargement de tes applis…</p>
+    <p class="page loading" role="status"><app-eye look="scan" />Chargement de tes applis…</p>
   }
 </main>
+
+<app-news-strip />

@@ -1,5 +1,5 @@
 import { HttpClient, httpResource } from '@angular/common/http';
-import { computed, inject, linkedSignal, Service } from '@angular/core';
+import { computed, inject, linkedSignal, Service, signal } from '@angular/core';
 import type { AppInput, AppView, Point, State } from '@contract';
 import { firstValueFrom, tap } from 'rxjs';
 import { formatAgo, formatWhen } from './format';
@@ -23,6 +23,11 @@ export class DashboardStore {
   readonly error = this.resource.error;
   readonly ready = computed(() => this.state() !== undefined);
   readonly now = computed(() => Date.parse(this.state()?.now ?? '') || Date.now());
+  /** Avance entre deux actualisations, à l'heure du serveur : un âge affiché ne se fige pas. */
+  private readonly tick = signal(Date.now());
+  private readonly offset = computed(() => this.now() - Date.now());
+  readonly clock = computed(() => Math.max(this.now(), this.tick() + this.offset()));
+  readonly isLoading = this.resource.isLoading;
   readonly apps = computed<AppView[]>(() => this.state()?.apps ?? []);
   readonly points = computed<Point[]>(() =>
     this.apps()
@@ -32,10 +37,14 @@ export class DashboardStore {
 
   /** L'âge d'une donnée n'est sûr que si l'état est frais : après un échec, on donne l'heure. */
   since(iso: string): string {
-    return this.error() ? formatWhen(iso, Date.now()).toLowerCase() : formatAgo(iso, this.now());
+    return this.error() ? formatWhen(iso, Date.now()).toLowerCase() : formatAgo(iso, this.clock());
   }
 
-  refresh(): void {
+  advance(): void {
+    this.tick.set(Date.now());
+  }
+
+  reload(): void {
     this.resource.reload();
   }
 
@@ -64,6 +73,6 @@ export class DashboardStore {
   }
 
   private send<T>(request: ReturnType<typeof this.http.get<T>>): Promise<T> {
-    return firstValueFrom(request.pipe(tap(() => this.refresh())));
+    return firstValueFrom(request.pipe(tap(() => this.reload())));
   }
 }

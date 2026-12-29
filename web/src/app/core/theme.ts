@@ -18,7 +18,13 @@ export class ThemeChoice {
 
   choose(theme: Theme): void {
     this.chosen.set(theme);
-    this.root.dataset['theme'] = theme;
+    const apply = () => {
+      this.root.dataset['theme'] = theme;
+    };
+    // Un fondu plutôt qu'un éclair, là où le navigateur sait faire.
+    const doc = this.root.ownerDocument;
+    if ('startViewTransition' in doc) doc.startViewTransition(apply);
+    else apply();
     try {
       localStorage.setItem(KEY, theme);
     } catch {
