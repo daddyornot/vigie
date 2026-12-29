@@ -53,11 +53,13 @@ Elle ne redemande rien. L'adresse est gardée dans `server/wrangler.local.json`,
 
 Dans ta copie du dépôt, **Actions, Mise en ligne, Run workflow** fait la même chose. À régler une fois, dans **Settings, Secrets and variables, Actions** :
 
-| Où        | Nom                     | Valeur                                                                                                               |
-| --------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Variables | `VIGIE_DOMAIN`          | l'adresse de Vigie                                                                                                   |
-| Variables | `CLOUDFLARE_ACCOUNT_ID` | l'identifiant de ton compte Cloudflare                                                                               |
-| Secrets   | `CLOUDFLARE_API_TOKEN`  | un jeton limité à ce compte et à ce domaine : D1, Workers Scripts et Workers Routes en modification, Zone en lecture |
+| Où      | Nom                     | Valeur                                                                                                               |
+| ------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Secrets | `VIGIE_DOMAIN`          | l'adresse de Vigie                                                                                                   |
+| Secrets | `CLOUDFLARE_ACCOUNT_ID` | l'identifiant de ton compte Cloudflare                                                                               |
+| Secrets | `CLOUDFLARE_API_TOKEN`  | un jeton limité à ce compte et à ce domaine : D1, Workers Scripts et Workers Routes en modification, Zone en lecture |
+
+Mets bien les trois dans **Secrets**, pas dans **Variables** : les journaux d'un dépôt public sont publics, et GitHub n'y masque que les secrets.
 
 ## Quitter Cloudflare
 

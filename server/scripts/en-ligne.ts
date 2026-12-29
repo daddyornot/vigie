@@ -16,6 +16,8 @@ export interface Tools {
   read(file: string): string | null;
   write(file: string, content: string): void;
   say: (text: string) => void;
+  /** Masque une valeur dans les journaux publics de GitHub Actions. */
+  hide: (value: string) => void;
   /** `null` : personne pour répondre, comme dans GitHub Actions. */
   ask: Ask | null;
   domain: string | undefined;
@@ -132,7 +134,9 @@ async function setSecrets(t: Tools, domain: string): Promise<void> {
 
 export async function goOnline(t: Tools): Promise<void> {
   const domain = await findDomain(t);
+  t.hide(domain);
   const databaseId = findDatabase(t);
+  t.hide(databaseId);
   const config = parse(t.read(BASE) ?? '');
   config.routes = [{ pattern: domain, custom_domain: true }];
   config.d1_databases = config.d1_databases.map((d) => ({ ...d, database_id: databaseId }));
@@ -181,6 +185,9 @@ if (import.meta.main) {
       read: (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null),
       write: writeFileSync,
       say: console.log,
+      hide: (value) => {
+        if (process.env['GITHUB_ACTIONS']) console.log(`::add-mask::${value}`);
+      },
       ask: process.stdin.isTTY ? ask : null,
       domain: process.env['VIGIE_DOMAIN'],
     });
