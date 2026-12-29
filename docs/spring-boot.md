@@ -77,6 +77,8 @@ class MonVigie implements VigieReporter {
 
 Ce que dit cette classe l'emporte sur les annotations, qui l'emportent sur ce qui est deviné.
 
+Sauvegarde lancée par le cron du serveur : [une ligne suffit](serveur.md), sans code.
+
 ## Réglages facultatifs
 
 Dans `application.yaml` :

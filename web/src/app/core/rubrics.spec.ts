@@ -14,6 +14,13 @@ const point = (over: Partial<Point> = {}): Point => ({
 });
 
 describe('rubriques', () => {
+  it('montre les scripts du serveur parmi les tâches, même sans rapport', () => {
+    const app = appView({ report: null, scripts: [{ id: 'script:s', label: 'Sauvegarde', state: 'ok' }] });
+    const at = Date.parse('2026-12-24T12:00:00Z');
+    expect(rubricsOf(app, at).find((r) => r.id === 'jobs')).toMatchObject({ value: 'Tout est passé', note: '1 tâche suivie' });
+    expect(itemsOf(app, 'jobs', at).map((i) => i.title)).toEqual(['Sauvegarde']);
+  });
+
   it('ne montre que ce que l’appli envoie', () => {
     expect(rubricsOf(appView({ report: null, uptime: null }), now).map((r) => r.id)).toEqual(['health', 'link']);
     const full = appView({ report: { v: 1, version: '1', clients: { label: 'Clubs', items: [] }, jobs: [], features: [] } });

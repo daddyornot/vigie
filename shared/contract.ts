@@ -116,6 +116,8 @@ export interface AppView extends AppInput {
   status: AppStatus;
   points: Point[];
   report: Report | null;
+  /** Scripts planifiés suivis à part du rapport, par `vigie run`. */
+  scripts: Job[];
   reportAt: string | null;
   refusal: { at: string; why: string } | null;
   /** Champs du dernier rapport que Vigie ne connaît pas. Leur contenu n'est pas gardé. */

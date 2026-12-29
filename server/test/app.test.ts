@@ -16,7 +16,7 @@ afterAll(() => proxy.dispose());
 
 /** Une vraie base D1 locale, vidée puis recréée par les mêmes migrations qu'en ligne. */
 async function freshD1(): Promise<Db> {
-  const tables = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'log', 'app'];
+  const tables = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'script', 'log', 'app'];
   await proxy.env.DB.batch(tables.map((t) => proxy.env.DB.prepare(`DROP TABLE IF EXISTS ${t}`)));
   for (const sql of migrations()) {
     const statements = sql
@@ -239,6 +239,22 @@ describe.each([
     now += 5 * MIN;
     await send(key);
     expect((await view())[0]).toMatchObject({ ignored: [], status: 'ok' });
+  });
+
+  it('suit un script planifié à côté du rapport, et l’oublie avec l’appli', async () => {
+    const { id, key } = await add();
+    await send(key);
+    const run = { v: 1, label: 'Sauvegarde', everyMinutes: 60, ok: false, durationMs: 2000, detail: 'Arrêt avec le code 1.' };
+    for (let i = 0; i < 12; i++) {
+      now += MIN;
+      expect(await store.ran(id, { ...run, v: 1 }, now)).toBe(true);
+    }
+    const [a] = await view();
+    expect(a).toMatchObject({ report: REPORT, scripts: [{ id: 'script:sauvegarde', state: 'failed', durationMs: 2000 }] });
+    expect(a!.scripts[0]!.runs).toHaveLength(10);
+    expect(await store.lastScriptAt(id)).toBe(now);
+    await call('DELETE', `/api/apps/${id}`);
+    expect(await db.all('SELECT * FROM script')).toEqual([]);
   });
 
   it('modifie une appli sans toucher à son identifiant, sa clé ni son historique', async () => {

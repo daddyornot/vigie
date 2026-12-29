@@ -1,4 +1,5 @@
-import type { AppInput, AppView, DayView, LogEntry, Report, State } from '../../../shared/contract.ts';
+import type { AppInput, AppView, DayView, Job, JobRun, LogEntry, Report, State } from '../../../shared/contract.ts';
+import type { ScriptRun } from '../domain/script.ts';
 import { pointsOf, statusOf } from '../domain/status.ts';
 import type { Db, Statement } from './db.ts';
 
@@ -8,6 +9,8 @@ const DAY = 24 * HOUR;
 const UPTIME_DAYS = 30;
 const KEEP_HISTORY_DAYS = 3 * 365;
 const KEEP_LOG_DAYS = 365;
+const KEEP_RUNS = 10;
+const MAX_SCRIPTS = 20;
 
 interface AppRow {
   id: string;
@@ -25,6 +28,15 @@ interface AppRow {
   probe_at: number | null;
   probe_ok: number | null;
   probe_ms: number | null;
+}
+
+interface ScriptRow {
+  app_id: string;
+  id: string;
+  label: string;
+  every: number;
+  detail: string | null;
+  runs: string;
 }
 
 export interface Sender {
@@ -47,6 +59,29 @@ export interface Alert {
 const iso = (ms: number) => new Date(ms).toISOString();
 const isoOr = (ms: number | null) => (ms === null ? null : iso(ms));
 
+const slug = (text: string, fallback: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 40)
+    .replace(/^-|-$/g, '') || fallback;
+
+/** Un script suivi se montre comme une tâche de l'appli. */
+function scriptJob(row: ScriptRow): Job {
+  const runs = JSON.parse(row.runs) as JobRun[];
+  const last = runs[0];
+  const job: Job = { id: `script:${row.id}`, label: row.label, state: last?.state ?? 'never', runs };
+  if (row.detail) job.detail = row.detail;
+  if (last) {
+    job.lastAt = last.at;
+    job.nextAt = iso(Date.parse(last.at) + row.every);
+    if (last.durationMs !== undefined) job.durationMs = last.durationMs;
+  }
+  return job;
+}
+
 function group<T extends { app_id: string }>(rows: T[]): (id: string) => T[] {
   const m = new Map<string, T[]>();
   for (const r of rows) m.set(r.app_id, [...(m.get(r.app_id) ?? []), r]);
@@ -64,7 +99,7 @@ export class Store {
   }
 
   async state(now: number): Promise<State> {
-    const [apps, days, outages, activity, versions] = await Promise.all([
+    const [apps, days, outages, activity, versions, scripts] = await Promise.all([
       this.db.all<AppRow>(
         `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms
          FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id ORDER BY a.created_at, a.id`,
@@ -83,11 +118,13 @@ export class Store {
         `SELECT app_id, since, version FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY since DESC) AS n FROM version)
          WHERE n <= 10 ORDER BY since DESC`,
       ),
+      this.db.all<ScriptRow>('SELECT app_id, id, label, every, detail, runs FROM script ORDER BY label'),
     ]);
     const daysOf = group(days),
       outagesOf = group(outages),
       activityOf = group(activity),
-      versionsOf = group(versions);
+      versionsOf = group(versions),
+      scriptsOf = group(scripts);
 
     return {
       now: iso(now),
@@ -106,6 +143,7 @@ export class Store {
           icon: a.icon,
           healthUrl: a.health_url,
           report,
+          scripts: scriptsOf(a.id).map(scriptJob),
           reportAt: isoOr(a.received_at),
           refusal: a.refused_at === null ? null : { at: iso(a.refused_at), why: a.refused_why ?? '' },
           ignored: a.ignored ? (JSON.parse(a.ignored) as string[]) : [],
@@ -170,14 +208,7 @@ export class Store {
   // ---------- Applis ----------
 
   async addApp(input: AppInput, keyHash: string, now: number): Promise<string> {
-    const base =
-      input.name
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 40) || 'appli';
+    const base = slug(input.name, 'appli');
     const taken = new Set((await this.db.all<{ id: string }>('SELECT id FROM app')).map((r) => r.id));
     let id = base;
     for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
@@ -229,7 +260,7 @@ export class Store {
 
   async removeApp(app: { id: string; name: string }, now: number): Promise<void> {
     // Écrit table par table : la suppression en cascade dépend d'un réglage de SQLite.
-    const children = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert'];
+    const children = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'script'];
     await this.db.write(
       ...children.map((t): Statement => [`DELETE FROM ${t} WHERE app_id = ?`, app.id]),
       ['DELETE FROM app WHERE id = ?', app.id],
@@ -303,6 +334,40 @@ export class Store {
     // Une ligne au premier refus, pas une toutes les 5 minutes.
     if (!app.refused) writes.push(this.log(now, app, `Rapport refusé. ${why}`));
     await this.db.write(...writes);
+  }
+
+  // ---------- Scripts planifiés ----------
+
+  async lastScriptAt(appId: string): Promise<number> {
+    const [r] = await this.db.all<{ at: number | null }>('SELECT MAX(received_at) AS at FROM script WHERE app_id = ?', appId);
+    return r?.at ?? 0;
+  }
+
+  /** Rend `false` si l'appli suit déjà trop de scripts. L'heure est celle de Vigie : l'horloge du serveur peut être fausse. */
+  async ran(appId: string, run: ScriptRun, now: number): Promise<boolean> {
+    const id = slug(run.label, 'script');
+    const rows = await this.db.all<{ id: string; runs: string }>('SELECT id, runs FROM script WHERE app_id = ?', appId);
+    const known = rows.find((r) => r.id === id);
+    if (!known && rows.length >= MAX_SCRIPTS) return false;
+    const last: JobRun = { at: iso(now - run.durationMs), state: run.ok ? 'ok' : 'failed', durationMs: run.durationMs };
+    const runs = [last, ...(known ? (JSON.parse(known.runs) as JobRun[]) : [])].slice(0, KEEP_RUNS);
+    await this.db.write([
+      `INSERT INTO script (app_id, id, label, every, detail, runs, received_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (app_id, id) DO UPDATE SET label = excluded.label, every = excluded.every, detail = excluded.detail,
+         runs = excluded.runs, received_at = excluded.received_at`,
+      appId,
+      id,
+      run.label,
+      run.everyMinutes * 60_000,
+      run.detail ?? null,
+      JSON.stringify(runs),
+      now,
+    ]);
+    return true;
+  }
+
+  async forgetScript(appId: string, label: string): Promise<void> {
+    await this.db.write(['DELETE FROM script WHERE app_id = ? AND id = ?', appId, slug(label, 'script')]);
   }
 
   // ---------- Contrôle externe ----------

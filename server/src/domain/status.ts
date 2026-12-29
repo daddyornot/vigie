@@ -8,7 +8,7 @@ export const LATE_AFTER = 15 * MIN;
 /** Au-delà, c'est le contrôle externe lui-même qui ne passe plus. */
 export const PROBE_STALE_AFTER = 20 * MIN;
 
-type Facts = Pick<AppView, 'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe'>;
+type Facts = Pick<AppView, 'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe' | 'scripts'>;
 
 const age = (now: number, iso: string) => now - Date.parse(iso);
 
@@ -90,6 +90,16 @@ export function pointsOf(a: Facts, now: number): Point[] {
     for (const c of r.clients?.items ?? [])
       if (c.status.level !== 'ok')
         add(c.status.level === 'bad' ? 2 : 1, 'clients', c.id, `${c.name} : ${c.status.label.toLowerCase()}`, c.note ?? '');
+  }
+  for (const s of a.scripts) {
+    if (s.state === 'failed') add(2, 'jobs', s.id, s.label, s.detail ?? 'Le dernier passage a échoué.');
+    else if (s.nextAt && s.lastAt) {
+      const every = Date.parse(s.nextAt) - Date.parse(s.lastAt);
+      // La nouvelle n'arrive qu'à la fin du passage. Les 5 % couvrent aussi le changement d'heure pour un script quotidien.
+      const late = age(now, s.nextAt);
+      if (late > LATE_AFTER + (s.durationMs ?? 0) + every / 20)
+        add(2, 'jobs', s.id, s.label, `Ce script ne passe plus. Son passage est attendu depuis ${since(late)}.`);
+    }
   }
   return out.sort((x, y) => y.weight - x.weight);
 }

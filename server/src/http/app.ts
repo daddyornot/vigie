@@ -1,11 +1,12 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { COLORS, ICONS, type AppInput, type Delivery, type Notifications } from '../../../shared/contract.ts';
 import { hashKey, keyFrom, newKey } from '../domain/keys.ts';
 import { parseReport } from '../domain/report.ts';
+import { parseScript } from '../domain/script.ts';
 import { deliver } from '../notify/channels.ts';
 import type { Notifier } from '../notify/notifier.ts';
-import type { Store } from '../store/store.ts';
+import type { Sender, Store } from '../store/store.ts';
 
 /** Dit si la personne derrière la requête est le propriétaire. Toute erreur vaut non. */
 export type IsOwner = (request: Request) => Promise<boolean>;
@@ -54,14 +55,32 @@ export function createApp(deps: Deps): Hono {
 
   // ---------- Applis : une clé, un seul droit, déposer son rapport ----------
 
+  /** Un passage de script. Il ne remplace pas le rapport de l'appli et ne compte pas dans son rythme. */
+  const script = async (c: Context, sender: Sender, size: number) => {
+    const at = now();
+    if (at - (await store.lastScriptAt(sender.id)) < MIN_GAP) {
+      c.header('Retry-After', String(MIN_GAP / 1000));
+      return c.json({ error: 'Trop de passages en même temps.' }, 429);
+    }
+    if (size > MAX_BYTES) return c.json({ error: 'Message trop long.' }, 422);
+    const parsed = parseScript(await c.req.text());
+    if (!parsed.ok) return c.json({ error: parsed.why }, 422);
+    if ('forget' in parsed.message) await store.forgetScript(sender.id, parsed.message.label);
+    else if (!(await store.ran(sender.id, parsed.message, at))) return c.json({ error: 'Trop de scripts suivis pour cette appli.' }, 422);
+    return c.body(null, 204);
+  };
+
   app.post('/ingest/report', async (c) => {
     const key = keyFrom(c.req.header('Authorization'));
     const sender = key && (await store.sender(await hashKey(key)));
     if (!sender) return c.json({ error: 'Clé inconnue ou révoquée.' }, 401);
+    const size = Number(c.req.header('Content-Length') ?? Number.NaN);
+    // Même adresse que le rapport : la page de connexion ne laisse passer que celle-là.
+    if (c.req.query('type') === 'script')
+      return Number.isFinite(size) ? script(c, sender, size) : c.json({ error: 'Taille du message manquante.' }, 411);
     const at = now();
     if (at - sender.lastAt < MIN_GAP) return c.json({ error: 'Trop de rapports. Un toutes les 5 minutes suffit.' }, 429);
 
-    const size = Number(c.req.header('Content-Length') ?? Number.NaN);
     if (!Number.isFinite(size)) return c.json({ error: 'Taille du rapport manquante.' }, 411);
     const parsed = size > MAX_BYTES ? ({ ok: false, why: 'Rapport de plus de 128 Ko.' } as const) : parseReport(await c.req.text());
     if (!parsed.ok) {

@@ -1,0 +1,183 @@
+#!/bin/sh
+# Donne à Vigie des nouvelles d'un serveur et de ses scripts planifiés.
+# Aucun texte affiché par un script n'est envoyé : seulement son nom, sa durée et son code de sortie.
+# Il ne faut que curl. Guide : https://github.com/daddyornot/vigie/blob/main/docs/serveur.md
+set -u
+
+ETC="${VIGIE_ENV_FILE:-/etc/vigie.env}"
+
+usage() {
+  cat <<'EOF'
+vigie run "Nom" 24h commande...   lance la commande et dit à Vigie si elle a réussi
+                                  24h : écart entre deux passages (30m, 24h, 7d)
+vigie server                      envoie l'état du serveur
+vigie forget "Nom"                ne suit plus ce script
+
+VIGIE_URL et VIGIE_KEY : dans l'environnement, dans le .env du dossier courant, ou dans /etc/vigie.env.
+EOF
+}
+
+say() { echo "vigie : $*" >&2; }
+
+# Lit une variable dans un fichier, sans jamais l'exécuter.
+from_file() {
+  [ -r "$2" ] || return 0
+  sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$1=//p" "$2" | tail -n 1 | tr -d "\"'\r" | sed 's/[[:space:]]*$//'
+}
+
+# settings [fichier...] : l'environnement d'abord, puis le premier fichier qui a la valeur.
+settings() {
+  url="${VIGIE_URL:-}"
+  key="${VIGIE_KEY:-}"
+  for file in "$@"; do
+    [ -n "$url" ] || url="$(from_file VIGIE_URL "$file")"
+    [ -n "$key" ] || key="$(from_file VIGIE_KEY "$file")"
+  done
+  if [ -z "$url" ] || [ -z "$key" ]; then
+    say "VIGIE_URL ou VIGIE_KEY manque : rien n'est envoyé."
+    return 1
+  fi
+  case "$url" in
+    https://* | http://localhost:* | http://127.0.0.1:*) ;;
+    *) say "VIGIE_URL doit commencer par https://"; return 1 ;;
+  esac
+  case "$key" in
+    *[!a-z0-9_]*) say "VIGIE_KEY n'a pas la forme d'une clé."; return 1 ;;
+  esac
+}
+
+# send <suite de l'adresse> <message>. La clé passe par l'entrée de curl : elle ne se voit pas dans « ps ».
+send() {
+  answer="$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
+    curl -sS -K - -m 20 --retry 3 --retry-max-time 120 -w '\n%{http_code}' \
+      -H 'Content-Type: application/json' --data-raw "$2" "${url%/}/ingest/report$1")" || {
+    say "Vigie est injoignable."
+    return 1
+  }
+  code="$(printf '%s\n' "$answer" | tail -n 1)"
+  case "$code" in
+    204) return 0 ;;
+    3*) say "Vigie demande une connexion. Voir la deuxième application dans docs/installer.md." ;;
+    *) say "refusé ($code) $(printf '%s\n' "$answer" | sed '$d')" ;;
+  esac
+  return 1
+}
+
+# Un texte entre guillemets, pour du JSON.
+json() { printf '"%s"' "$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/[\\"]/\\&/g')"; }
+
+minutes() {
+  number="${1%?}"
+  case "$number" in '' | *[!0-9]* | 0* | ??????*) return 1 ;; esac
+  case "$1" in
+    *m) echo "$number" ;;
+    *h) echo $((number * 60)) ;;
+    *d | *j) echo $((number * 1440)) ;;
+    *) return 1 ;;
+  esac
+}
+
+run() {
+  if [ $# -lt 3 ] || [ -z "$1" ]; then
+    usage >&2
+    exit 2
+  fi
+  name="$1"
+  every="$(minutes "$2")" || {
+    say "« $2 » n'est pas une durée. Exemples : 30m, 24h, 7d."
+    exit 2
+  }
+  shift 2
+  start="$(date +%s)"
+  "$@"
+  status=$?
+  took=$(($(date +%s) - start))
+  [ "$took" -ge 0 ] || took=0
+  # Quoi qu'il arrive à l'envoi, le résultat rendu est celui de la commande.
+  if settings ./.env "$ETC"; then
+    if [ "$status" -eq 0 ]; then result='"ok":true'; else result="\"ok\":false,\"detail\":\"Arrêt avec le code $status.\""; fi
+    send '?type=script' "{\"v\":1,\"label\":$(json "$name"),\"everyMinutes\":$every,\"durationMs\":$((took * 1000)),$result}" || true
+  fi
+  exit "$status"
+}
+
+forget() {
+  if [ $# -ne 1 ] || [ -z "$1" ]; then
+    usage >&2
+    exit 2
+  fi
+  settings ./.env "$ETC" && send '?type=script' "{\"v\":1,\"label\":$(json "$1"),\"forget\":true}"
+}
+
+# level <valeur> <à surveiller> <à régler>
+level() { if [ "$1" -ge "$3" ]; then echo bad; elif [ "$1" -ge "$2" ]; then echo warn; else echo ok; fi; }
+
+check() { checks="$checks${checks:+,}{\"id\":\"$1\",\"label\":\"$2\",\"level\":\"$3\",\"value\":$(json "$4")}"; }
+metric() { metrics="$metrics${metrics:+,}{\"id\":\"$1\",\"label\":\"$2\",\"value\":$3,\"unit\":\"percent\"}"; }
+
+# Le disque le plus plein, sans les disques fictifs.
+fullest_disk() {
+  df -P 2>/dev/null | awk '
+    NR > 1 && ($6 == "/" || ($1 ~ /^\/dev\// && $1 !~ /^\/dev\/loop/ && $6 !~ /^\/(boot|etc)/)) {
+      used = $5 + 0
+      if (!found || used > max) { max = used; where = $6; found = 1 }
+    }
+    END { if (found) print max, where }'
+}
+
+containers() {
+  command -v docker >/dev/null 2>&1 || return 0
+  list="$(docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null)" || {
+    check containers Conteneurs warn "Docker ne répond pas, ou « vigie » n'a pas le droit de le lire"
+    return 0
+  }
+  # Les codes 0, 130 et 143 sont ceux d'un arrêt demandé.
+  broken="$(printf '%s\n' "$list" | awk -F'|' '
+    $2 == "restarting" || $2 == "dead" || $3 ~ /unhealthy/ || ($2 == "exited" && $3 !~ /^Exited \((0|130|143)\)/) {
+      n++; names = names (n > 1 ? ", " : "") $1
+    }
+    END { if (n) print substr(names, 1, 90) }')"
+  if [ -n "$broken" ]; then
+    check containers Conteneurs bad "En panne : $broken"
+  else
+    check containers Conteneurs ok "$(printf '%s\n' "$list" | awk -F'|' '$2 == "running" { n++ } END { print n + 0 }') en marche"
+  fi
+}
+
+server() {
+  # Le serveur a sa propre clé : jamais celle d'une appli, lue dans le dossier courant.
+  settings "$ETC" || exit 1
+  checks=''
+  metrics=''
+  disk="$(fullest_disk)"
+  if [ -n "$disk" ]; then
+    used="${disk%% *}"
+    check disk Disque "$(level "$used" 80 90)" "$used % utilisés sur ${disk#* }"
+    metric disk Disque "$used"
+  fi
+  used="$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2; ok = 1 } END { if (t && ok) printf "%d", (t - a) * 100 / t }' /proc/meminfo 2>/dev/null)"
+  if [ -n "$used" ]; then
+    check memory Mémoire "$(level "$used" 90 95)" "$used % utilisés"
+    metric memory Mémoire "$used"
+  fi
+  cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+  used="$(awk -v n="$cores" '{ printf "%d", $3 * 100 / n }' /proc/loadavg 2>/dev/null)"
+  if [ -n "$used" ]; then
+    # Une charge élevée ralentit sans rien casser : à surveiller seulement.
+    check load Charge "$(level "$used" 200 1000000)" "$used % du processeur sur 15 minutes"
+    metric load Charge "$used"
+  fi
+  containers
+  [ ! -e /var/run/reboot-required ] || check reboot Redémarrage warn "Attendu après une mise à jour du système"
+  send '' "{\"v\":1,\"version\":$(json "$(uname -r | cut -c1-40)"),\"checks\":[$checks],\"metrics\":[$metrics]}"
+}
+
+command="${1:-}"
+[ $# -eq 0 ] || shift
+case "$command" in
+  run) run "$@" ;;
+  server) server ;;
+  forget) forget "$@" ;;
+  help | --help | -h) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

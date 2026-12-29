@@ -35,6 +35,8 @@ export interface Item {
 }
 
 const isBad = (app: AppView, rubric: Rubric, key: string) => app.points.some((p) => p.rubric === rubric && p.key === key);
+/** Les tâches de l'appli, puis les scripts planifiés de son serveur. */
+const jobsOf = (app: AppView): Job[] => [...(app.report?.jobs ?? []), ...app.scripts];
 const whyOf = (app: AppView, rubric: Rubric, key: string) =>
   app.points
     .filter((p) => p.rubric === rubric && p.key === key)
@@ -59,10 +61,11 @@ export function rubricsOf(app: AppView, now: number): RubricView[] {
       note: bad ? `${formatNumber(bad)} à regarder` : 'Rien à signaler',
     });
   }
-  if (r?.jobs) {
-    const failed = r.jobs.filter((j) => j.state === 'failed').length;
-    const late = r.jobs.filter((j) => isLate(app, j)).length;
-    const unknown = r.jobs.filter((j) => j.state === 'unknown').length;
+  const jobs = jobsOf(app);
+  if (r?.jobs || jobs.length) {
+    const failed = jobs.filter((j) => j.state === 'failed').length;
+    const late = jobs.filter((j) => isLate(app, j)).length;
+    const unknown = jobs.filter((j) => j.state === 'unknown').length;
     out.push({
       id: 'jobs',
       label: 'Tâches',
@@ -74,7 +77,7 @@ export function rubricsOf(app: AppView, now: number): RubricView[] {
           : unknown
             ? plural(unknown, 'sans nouvelles', 'sans nouvelles')
             : 'Tout est passé',
-      note: plural(r.jobs.length, 'tâche suivie', 'tâches suivies'),
+      note: plural(jobs.length, 'tâche suivie', 'tâches suivies'),
     });
   }
   if (r?.features) {
@@ -137,7 +140,7 @@ export function itemsOf(app: AppView, rubric: Rubric, now: number): Item[] {
     case 'clients':
       return (r?.clients?.items ?? []).map(clientItem);
     case 'jobs':
-      return (r?.jobs ?? []).map((j) => jobItem(app, j, now));
+      return jobsOf(app).map((j) => jobItem(app, j, now));
     case 'features':
       return (r?.features ?? []).map(featureItem);
     case 'health':
