@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { seedReports } from './helpers.ts';
 import { parseReport } from '../src/domain/report.ts';
@@ -16,7 +17,7 @@ describe('parseReport', () => {
   });
 
   it('accepte sans rien ignorer le rapport de référence du starter Spring Boot', () => {
-    const raw = readFileSync(new URL('./rapport-spring-boot.json', import.meta.url), 'utf8');
+    const raw = readFileSync(join(import.meta.dirname, 'rapport-spring-boot.json'), 'utf8');
     expect(parseReport(raw)).toEqual({ ok: true, report: JSON.parse(raw) as unknown, ignored: [] });
   });
 

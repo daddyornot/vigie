@@ -3,9 +3,9 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "packageManager": "pnpm@10.28.0",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
-    "node": ">=22.22.3"
+    "node": ">=26.0.0"
   },
   "scripts": {
     "dev": "pnpm --parallel --filter server --filter web dev",
@@ -18,14 +18,14 @@
     "e2e": "playwright test"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.0",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.1",
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.12",
     "angular-eslint": "^22.9.0",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "prettier": "^3.10.3",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.77.0"
+    "typescript-eslint": "^8.79.0"
   }
 }

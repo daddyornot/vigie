@@ -12,7 +12,7 @@ Chacun installe la sienne, gratuitement, sur son compte Cloudflare.
 
 ## Essayer
 
-Sans compte, avec des applis inventées. Il faut Node 22.22.3 ou plus récent, et [pnpm](https://pnpm.io/fr/installation).
+Sans compte, avec des applis inventées. Il faut Node 26 ou plus récent, et [pnpm](https://pnpm.io/fr/installation).
 
 ```bash
 git clone https://github.com/daddyornot/vigie.git

@@ -33,18 +33,18 @@ jobs:
   starter:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      matrix:
-        # Les versions de Spring Boot en service dans les applis.
-        spring-boot: ['4.1.2', '4.2.0']
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 25
           cache: maven
-      - run: mvn -B verify -Dspring-boot.version=${{ matrix.spring-boot }}
+      - run: mvn -B verify
+        working-directory: clients/spring-boot
+      # Le jar déjà construit, sans le recompiler : c'est lui que recevra une appli restée sur cette version.
+      - name: Essayer avec la plus ancienne version de Spring Boot acceptée
+        run: mvn -B surefire:test -Dspring-boot.version=4.1.2
         working-directory: clients/spring-boot
 
   parcours:
