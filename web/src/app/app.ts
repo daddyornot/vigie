@@ -1,17 +1,22 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, DOCUMENT, inject } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
+import { Reload } from './core/action';
 import { DashboardStore } from './core/dashboard-store';
 import { formatWhen } from './core/format';
 import { sessionEnded } from './core/session';
 import { ThemeChoice } from './core/theme';
 import { Navigation } from './layout/navigation';
+import { NewsStrip } from './layout/news-strip';
 import { Search } from './layout/search';
+import { ActionButton } from './shared/action-button';
+import { Eye } from './shared/eye';
 
 const REFRESH_EVERY = 120_000;
+const CLOCK_EVERY = 10_000;
 
 @Component({
   selector: 'app-root',
-  imports: [Navigation, RouterOutlet, Search],
+  imports: [ActionButton, Eye, Navigation, NewsStrip, RouterOutlet, Search],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './app.html',
 })
@@ -19,6 +24,7 @@ export class App {
   protected readonly store = inject(DashboardStore);
   protected readonly ended = computed(() => sessionEnded(this.store.error()));
   protected readonly asOf = computed(() => formatWhen(new Date(this.store.now()).toISOString(), Date.now()).toLowerCase());
+  protected readonly retry = new Reload(this.store);
   private readonly document = inject(DOCUMENT);
 
   constructor() {
@@ -26,12 +32,16 @@ export class App {
     inject(ThemeChoice);
     // Rien ne part quand l'onglet est caché ; au retour, on actualise tout de suite.
     const refresh = () => {
-      if (!this.document.hidden) this.store.refresh();
+      if (!this.document.hidden) this.store.reload();
     };
     const timer = setInterval(refresh, REFRESH_EVERY);
+    const clock = setInterval(() => {
+      if (!this.document.hidden) this.store.advance();
+    }, CLOCK_EVERY);
     this.document.addEventListener('visibilitychange', refresh);
     inject(DestroyRef).onDestroy(() => {
       clearInterval(timer);
+      clearInterval(clock);
       this.document.removeEventListener('visibilitychange', refresh);
     });
   }

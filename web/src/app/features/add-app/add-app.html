@@ -6,6 +6,12 @@
     <a class="button start" [routerLink]="['/applis', c.id]">Voir {{ c.name }}</a>
   } @else {
     <h1>Ajouter une appli</h1>
-    <app-app-form action="Ajouter l’appli" failed="L’appli n’a pas été ajoutée. Vérifie les champs et réessaie." [save]="add" />
+    <app-app-form
+      action="Ajouter l’appli"
+      done="Appli ajoutée"
+      failed="L’appli n’a pas été ajoutée. Vérifie les champs et réessaie."
+      [save]="add"
+      (saved)="created.set(added)"
+    />
   }
 </div>

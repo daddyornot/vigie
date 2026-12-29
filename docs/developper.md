@@ -22,7 +22,7 @@
 - `server/src/cloudflare` : **tout ce qui est propre à Cloudflare**.
 - `server/src/node` et `server/src/demo` : version locale avec données inventées.
 - `server/scripts/en-ligne.ts` : installation et mise à jour.
-- `web` : écran Angular.
+- `web` : écran Angular. Ses [composants vivants](composants.md) sont à réutiliser avant d'en créer.
 - `clients/spring-boot` : starter Spring Boot. Java 21 ou plus et Maven ; `mvn verify` dans ce dossier.
 
 ## Publier le starter

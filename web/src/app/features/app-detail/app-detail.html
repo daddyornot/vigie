@@ -1,7 +1,7 @@
 <div class="page">
   @if (app(); as a) {
     <div class="app-title">
-      <app-disc [app]="a" />
+      <app-disc [app]="a" [live]="a" />
       <div class="stack">
         <h1>{{ a.name }}</h1>
         <p class="muted">{{ age() }}</p>
@@ -18,7 +18,7 @@
       </div>
     </div>
 
-    <nav class="tabs" aria-label="Rubriques">
+    <nav class="tabs glide" aria-label="Rubriques">
       @for (r of rubrics(); track r.id) {
         <a
           class="tab"

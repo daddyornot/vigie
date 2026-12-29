@@ -2,12 +2,14 @@ import { HttpClient, httpResource } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import type { Delivery, Notifications } from '@contract';
 import { firstValueFrom } from 'rxjs';
+import { Action } from '../../core/action';
+import { ActionButton } from '../../shared/action-button';
 import { StatusLine } from '../../shared/status-line';
 
 /** Les canaux réglés sur le serveur, et de quoi les essayer avant d'en avoir besoin. */
 @Component({
   selector: 'app-notification-panel',
-  imports: [StatusLine],
+  imports: [ActionButton, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (settings.hasValue()) {
@@ -16,7 +18,14 @@ import { StatusLine } from '../../shared/status-line';
         <div class="panel notifications">
           @if (names()) {
             <p>Vigie te prévient sur {{ names() }} quand un problème apparaît, puis quand il est réglé.</p>
-            <button type="button" class="button start" [disabled]="busy()" (click)="test()">Envoyer un essai</button>
+            <app-action-button
+              label="Envoyer un essai"
+              busy="Envoi…"
+              done="Essai envoyé"
+              icon="send"
+              [state]="sending.step()"
+              (click)="test()"
+            />
           } @else {
             <p>Aucun canal n’est réglé : Vigie ne te préviendra de rien.</p>
           }
@@ -36,18 +45,17 @@ export class NotificationPanel {
   protected readonly names = computed(() =>
     this.settings.hasValue() ? new Intl.ListFormat('fr').format(this.settings.value().channels) : '',
   );
-  protected readonly busy = signal(false);
+  protected readonly sending = new Action();
   protected readonly results = signal<Delivery[]>([]);
 
   protected async test(): Promise<void> {
-    this.busy.set(true);
-    this.results.set([]);
-    try {
-      this.results.set(await firstValueFrom(this.http.post<Delivery[]>('/api/notifications/test', null)));
-    } catch {
-      this.results.set([{ channel: 'Vigie', error: 'l’essai n’a pas abouti' }]);
-    } finally {
-      this.busy.set(false);
-    }
+    await this.sending.run(async () => {
+      this.results.set([]);
+      const results = await firstValueFrom(this.http.post<Delivery[]>('/api/notifications/test', null)).catch((): Delivery[] => [
+        { channel: 'Vigie', error: 'l’essai n’a pas abouti' },
+      ]);
+      this.results.set(results);
+      if (results.some((d) => d.error)) throw new Error('Un canal n’a pas marché');
+    });
   }
 }

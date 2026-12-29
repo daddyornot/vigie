@@ -1,7 +1,7 @@
 <div class="card-top">
   <h2 class="card-title">
     <button type="button" class="card-head" [attr.aria-expanded]="open()" (click)="toggled.emit()">
-      <app-disc [app]="app()" />
+      <app-disc [app]="app()" [live]="app()" />
       <span class="stack">
         <strong>{{ app().name }}</strong>
         <small>{{ summary() }}</small>
@@ -12,25 +12,25 @@
   <app-status-line [tone]="tone()" [text]="status()" />
 </div>
 
-@if (open() && chart(); as c) {
-  <figure class="chart" (pointerleave)="leave($event)">
-    <div class="bars" aria-hidden="true">
-      @for (b of c.bars; track $index) {
-        <span [class.on]="hour() === $index" (pointerenter)="hour.set($index)">
-          <i [style.height.%]="b.height" [class.now]="$last"></i>
-        </span>
-      }
-    </div>
-    <div class="axis" aria-hidden="true">
-      @for (t of c.ticks; track $index) {
-        <span>{{ t }}</span>
-      }
-    </div>
-    <figcaption>{{ c.bars[hour() ?? -1]?.text ?? c.total }}</figcaption>
-  </figure>
-}
+<app-fold [open]="open()">
+  @if (chart(); as c) {
+    <figure class="chart" (pointerleave)="leave($event)">
+      <div class="bars" aria-hidden="true">
+        @for (b of c.bars; track $index) {
+          <span [class.on]="hour() === $index" (pointerenter)="hour.set($index)">
+            <i [style.height.%]="b.height" [class.now]="$last"></i>
+          </span>
+        }
+      </div>
+      <div class="axis" aria-hidden="true">
+        @for (t of c.ticks; track $index) {
+          <span>{{ t }}</span>
+        }
+      </div>
+      <figcaption>{{ c.bars[hour() ?? -1]?.text ?? c.total }}</figcaption>
+    </figure>
+  }
 
-@if (open()) {
   <ul class="rubrics">
     @for (r of rubrics(); track r.id) {
       <li>
@@ -48,7 +48,7 @@
       </li>
     }
   </ul>
-}
+</app-fold>
 @if (app().status === 'waiting') {
   <a class="text-link" [routerLink]="['/applis', app().id, 'link']">Brancher cette appli</a>
 }

@@ -4,8 +4,8 @@ import { ChangeDetectionStrategy, Component, ElementRef, input, output, viewChil
   selector: 'app-confirm-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <dialog #dialog class="dialog" aria-labelledby="confirm-title">
-      <h2 id="confirm-title">{{ question() }}</h2>
+    <dialog #dialog class="dialog" [attr.aria-label]="question()">
+      <h2>{{ question() }}</h2>
       <p>{{ effect() }}</p>
       <div class="actions">
         <button type="button" class="button primary" (click)="accept()">{{ action() }}</button>

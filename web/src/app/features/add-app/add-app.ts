@@ -15,7 +15,9 @@ export class AddApp {
   private readonly store = inject(DashboardStore);
   protected readonly created = signal<(NewKey & { name: string }) | null>(null);
 
+  protected added: (NewKey & { name: string }) | null = null;
+
   protected readonly add = async (input: AppInput): Promise<void> => {
-    this.created.set({ ...(await this.store.add(input)), name: input.name });
+    this.added = { ...(await this.store.add(input)), name: input.name };
   };
 }

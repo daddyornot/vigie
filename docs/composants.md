@@ -1,0 +1,24 @@
+# Composants vivants
+
+Un mouvement répond à un geste ou montre un changement réel. Rien ne bouge pour décorer, et le mouvement ne dit jamais plus que les mots à côté.
+
+| Composant           | Ce qu'il montre                                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app-eye`           | L'état général. Ouvert : il veille. Baissé : des points à régler. Grand ouvert : une panne. Fermé : Vigie ne sait pas.                                           |
+| `app-disc` + `live` | L'âge du dernier rapport : l'anneau se vide en 15 minutes et se remplit à chaque nouveau. En pointillés : aucune nouvelle fiable.                                |
+| `app-live-text`     | Un texte ou un nombre qui vient de changer. Rien ne bouge au premier affichage.                                                                                  |
+| `app-fold`          | Un contenu qui se déplie. Fermé, il est hors de portée du clavier.                                                                                               |
+| `app-action-button` | Une action, du clic au résultat : cercle qui tourne, coche verte ou croix rouge, avec les mots. L'état vient d'une `Action` ou d'un `Reload` (`core/action.ts`). |
+| `app-news-strip`    | Ce qui a changé depuis la dernière actualisation. Il dit « n'est plus signalé », jamais « réglé ». Une seule fois, dans `app.html`.                              |
+| Classe `glide`      | Sur un groupe d'onglets : le fond glisse vers l'élément `.on`.                                                                                                   |
+
+## Règles
+
+- Styles dans `web/src/styles/motion.css`. Durées : `--fast` pour un geste, `--calm` pour un changement.
+- Toute action qui prend du temps passe par `app-action-button`. L'écran garde aussi son message en cas d'échec : le bouton, lui, redevient prêt.
+- Une seule pastille `live` par appli et par écran : c'est elle qui fait le trajet d'un écran à l'autre.
+- Si l'appareil demande moins de mouvement, tout s'arrête et rien ne manque.
+
+## Couleurs sombres
+
+Chaque teinte donne sa couleur (`--h`, `--tone`) dans `tokens.css`, et les surfaces s'en déduisent. Plus une surface est au premier plan, plus elle est claire : fond, `--quiet`, `--surface`, `--button`, `--selected`. Prends la suivante plutôt qu'une nouvelle couleur.

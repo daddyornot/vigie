@@ -1,7 +1,20 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  inject,
+  input,
+  linkedSignal,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { form, FormField, maxLength, pattern, required, submit } from '@angular/forms/signals';
 import { COLORS, ICONS, type AppInput, type AppView, type Color } from '@contract';
+import { Action, seen } from '../core/action';
 import { DashboardStore } from '../core/dashboard-store';
+import { ActionButton } from './action-button';
 import { AppDisc } from './app-disc';
 import { Icon } from './icon';
 import { StatusLine } from './status-line';
@@ -9,7 +22,7 @@ import { StatusLine } from './status-line';
 /** Nom, couleur, icône et adresse d'une appli, avec leur aperçu. Sert à l'ajout comme à la modification. */
 @Component({
   selector: 'app-app-form',
-  imports: [AppDisc, FormField, Icon, StatusLine],
+  imports: [ActionButton, AppDisc, FormField, Icon, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './app-form.html',
 })
@@ -18,8 +31,11 @@ export class AppForm {
   /** Appli à modifier. Absente pour un ajout. */
   readonly app = input<AppView>();
   readonly action = input.required<string>();
+  readonly done = input.required<string>();
   readonly failed = input.required<string>();
   readonly save = input.required<(value: AppInput) => Promise<void>>();
+  /** C'est enregistré, et la personne a pu le voir. */
+  readonly saved = output();
 
   protected readonly colors = COLORS;
   protected readonly icons = ICONS;
@@ -36,6 +52,10 @@ export class AppForm {
     pattern(app.healthUrl, /^https:\/\/[^\s/]+\.[^\s]+$/, { message: 'L’adresse doit commencer par https://' });
   });
   protected readonly name = computed(() => this.model().name.trim() || 'Sans nom');
+  protected readonly sending = new Action();
+  protected readonly refusal = signal('');
+  private readonly destroyed = inject(DestroyRef);
+  private kept = false;
   protected readonly failure = signal('');
 
   private initial(): AppInput & { healthUrl: string } {
@@ -49,16 +69,29 @@ export class AppForm {
     return this.store.apps().some((a) => a.color === color && a.id !== this.app()?.id);
   }
 
-  protected send(event: Event): void {
+  protected async send(event: Event): Promise<void> {
     event.preventDefault();
+    if (this.kept) return;
     this.failure.set('');
-    void submit(this.fields, async () => {
-      const m = this.model();
-      try {
-        await this.save()({ ...m, name: m.name.trim(), healthUrl: m.healthUrl.trim() || null });
-      } catch {
-        this.failure.set(this.failed());
-      }
+    this.refusal.set('À corriger');
+    this.kept = await this.sending.run(async () => {
+      await submit(this.fields, async () => {
+        const m = this.model();
+        try {
+          await this.save()({ ...m, name: m.name.trim(), healthUrl: m.healthUrl.trim() || null });
+          this.refusal.set('');
+        } catch {
+          this.refusal.set('Échec');
+          this.failure.set(this.failed());
+        }
+      });
+      if (this.refusal()) throw new Error('Rien n’est enregistré');
     });
+    if (!this.kept) {
+      this.fields().errorSummary()[0]?.fieldTree().focusBoundControl();
+      return;
+    }
+    await seen();
+    if (!this.destroyed.destroyed) this.saved.emit();
   }
 }

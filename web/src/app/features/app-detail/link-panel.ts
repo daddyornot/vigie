@@ -1,15 +1,17 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import type { AppView } from '@contract';
+import { Action } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
 import { formatWhen } from '../../core/format';
+import { ActionButton } from '../../shared/action-button';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { KeyNotice } from '../../shared/key-notice';
 import { StatusLine } from '../../shared/status-line';
 
 @Component({
   selector: 'app-link-panel',
-  imports: [ConfirmDialog, KeyNotice, StatusLine],
+  imports: [ActionButton, ConfirmDialog, KeyNotice, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './link-panel.html',
 })
@@ -24,41 +26,37 @@ export class LinkPanel {
     // Sans cette comparaison, chaque actualisation effacerait la clé avant qu'elle soit copiée.
     computation: (id, previous) => (previous?.source === id ? previous.value : ''),
   });
-  protected readonly busy = signal(false);
+  protected readonly renewing = new Action();
+  protected readonly revoking = new Action();
+  protected readonly removing = new Action();
+  protected readonly busy = computed(() => [this.renewing, this.revoking, this.removing].some((a) => a.step() === 'busy'));
   protected readonly failure = signal('');
   protected readonly problems = computed(() => this.app().points.filter((p) => p.rubric === 'link'));
   protected readonly when = (iso: string | null) => (iso ? formatWhen(iso, this.store.now()) : 'Jamais');
 
   protected renew(): Promise<void> {
-    return this.run(async () => {
+    return this.run(this.renewing, async () => {
       const { key } = await this.store.renewKey(this.app().id);
       this.newKey.set(key);
     });
   }
 
   protected revoke(): Promise<void> {
-    return this.run(async () => {
+    return this.run(this.revoking, async () => {
       await this.store.revokeKey(this.app().id);
       this.newKey.set('');
     });
   }
 
   protected remove(): Promise<void> {
-    return this.run(async () => {
+    return this.run(this.removing, async () => {
       await this.store.remove(this.app().id);
       await this.router.navigateByUrl('/');
     });
   }
 
-  private async run(action: () => Promise<void>): Promise<void> {
-    this.busy.set(true);
+  private async run(action: Action, work: () => Promise<void>): Promise<void> {
     this.failure.set('');
-    try {
-      await action();
-    } catch {
-      this.failure.set('L’action n’a pas abouti. Réessaie dans un instant.');
-    } finally {
-      this.busy.set(false);
-    }
+    if (!(await action.run(work))) this.failure.set('L’action n’a pas abouti. Réessaie dans un instant.');
   }
 }
