@@ -12,6 +12,7 @@ export const appView = (over: Partial<AppView> = {}): AppView => ({
   status: 'ok',
   points: [],
   report: { v: 1, version: '1.0.0' },
+  scripts: [],
   reportAt: NOW,
   refusal: null,
   ignored: [],

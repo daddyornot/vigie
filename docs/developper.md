@@ -24,6 +24,7 @@
 - `server/scripts/en-ligne.ts` : installation et mise à jour.
 - `web` : écran Angular.
 - `clients/spring-boot` : starter Spring Boot. Java 21 ou plus et Maven ; `mvn verify` dans ce dossier.
+- `clients/script/vigie` : script du serveur, en `sh` sans dépendance. `server/test/script.test.ts` le fait parler au vrai serveur.
 
 ## Publier le starter
 

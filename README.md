@@ -41,6 +41,7 @@ VIGIE_KEY=vigie_…
 ```
 
 - **Spring Boot** : ajoute [une dépendance](docs/spring-boot.md), et c'est tout. Santé, tâches, batchs et version partent seuls.
+- **Serveur et sauvegardes** : [un petit script](docs/serveur.md), une ligne à ajouter au cron.
 - **Autre chose** : [un simple envoi](docs/rapport.md), toutes les 5 minutes.
 
 ## En savoir plus

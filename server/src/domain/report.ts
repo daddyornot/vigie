@@ -10,7 +10,7 @@ import type { Report } from '../../../shared/contract.ts';
 const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 const PHONE = /(?:\+33|\b0)\s?[1-9](?:[\s.-]?\d{2}){4}\b/;
 
-const text = (max: number) =>
+export const text = (max: number) =>
   z
     .string()
     .trim()
@@ -22,7 +22,7 @@ const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}$/, 'identifiant i
 const date = z.iso.datetime({ offset: true, error: 'date attendue avec son fuseau, par exemple 2026-12-24T08:00:00Z' });
 const level = z.enum(['ok', 'warn', 'bad']);
 const count = z.number().int().min(0).max(1_000_000_000);
-const duration = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const duration = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 /** Deux éléments d'une même liste ne peuvent pas porter le même identifiant : l'écran les confondrait. */
 const listOf = <T extends z.ZodType<{ id: string }>>(item: T, max: number) =>
@@ -125,6 +125,12 @@ function dropUnknown(json: unknown, issues: z.core.$ZodIssue[]): string[] {
 }
 
 /** Le motif du refus cite le champ fautif, jamais sa valeur : elle pourrait être la donnée à ne pas garder. */
+export function whyOf(issue: z.core.$ZodIssue | undefined, whole: string): string {
+  const where = issue?.path.map(String).join('.').slice(0, 80) || whole;
+  const clear = issue && (issue.code === 'custom' || /attendue|invalide|vide|plus de/.test(issue.message));
+  return `${where} : ${clear ? issue.message : 'valeur manquante ou invalide'}`;
+}
+
 export function parseReport(raw: string): Parsed {
   let json: unknown;
   try {
@@ -139,10 +145,5 @@ export function parseReport(raw: string): Parsed {
     if (ignored.length) r = reportSchema.safeParse(json);
   }
   if (r.success) return { ok: true, report: r.data, ignored };
-  const issue = r.error.issues[0];
-  if (!issue) return { ok: false, why: 'Rapport invalide.' };
-  const where = issue.path.map(String).join('.').slice(0, 80) || 'rapport';
-  const why =
-    issue.code === 'custom' || /attendue|invalide|vide|plus de/.test(issue.message) ? issue.message : 'valeur manquante ou invalide';
-  return { ok: false, why: `${where} : ${why}` };
+  return { ok: false, why: whyOf(r.error.issues[0], 'rapport') };
 }

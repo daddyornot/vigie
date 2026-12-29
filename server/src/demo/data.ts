@@ -214,6 +214,12 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
       await deliver(store, hash, { ...report, activity: { label: 'pages vues', count: visits(new Date(at).getUTCHours() + 1) } }, at);
     }
   }
+  const [first] = alive;
+  if (first)
+    for (let d = 3; d >= 0; d--) {
+      const run = { v: 1, label: 'Sauvegarde de la base', everyMinutes: 24 * 60, ok: true, durationMs: 41_000 + d * 1000 } as const;
+      await store.ran(first.id, run, now - d * DAY - 5 * HOUR);
+    }
   const tick = async (at: number) => {
     for (const a of alive) {
       await deliver(store, a.hash, a.report(at), at);
