@@ -18,6 +18,7 @@ function setup(over: {
   const files: Record<string, string> = { 'wrangler.jsonc': BASE, ...(over.saved ? { 'wrangler.local.json': over.saved } : {}) };
   const calls: string[] = [];
   const said: string[] = [];
+  const hidden: string[] = [];
   let sent: unknown;
   const tools: Tools = {
     wrangler(args, input) {
@@ -35,6 +36,7 @@ function setup(over: {
     read: (file) => files[file] ?? null,
     write: (file, content) => (files[file] = content),
     say: (text) => said.push(text),
+    hide: (value) => hidden.push(value),
     ask:
       answers &&
       (async () => {
@@ -44,7 +46,7 @@ function setup(over: {
       }),
     domain: over.domain,
   };
-  return { tools, calls, said, sent: () => sent, config: () => parse(files['wrangler.local.json']!) };
+  return { tools, calls, said, hidden, sent: () => sent, config: () => parse(files['wrangler.local.json']!) };
 }
 
 const ALL = ['ACCESS_TEAM', 'ACCESS_AUD', 'OWNER_EMAILS'];
@@ -100,5 +102,6 @@ describe('mise en ligne', () => {
     await goOnline(s.tools);
     expect(s.said.join('\n')).toContain('Il manque : ACCESS_AUD, OWNER_EMAILS');
     expect(s.calls).not.toContain('secret bulk');
+    expect(s.hidden).toEqual(['vigie.exemple.fr', 'id-vigie']);
   });
 });
