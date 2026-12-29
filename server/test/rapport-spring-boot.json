@@ -1,0 +1,54 @@
+{
+  "v": 1,
+  "version": "1.9.0",
+  "checks": [
+    { "id": "stripe", "label": "Paiements", "level": "ok", "value": "Répond" },
+    { "id": "mail", "label": "E-mails", "level": "warn", "value": "2 refusés \"ce matin\"" },
+    { "id": "vigie:report", "label": "Rapport incomplet", "level": "warn", "value": "Partie illisible : VigieReportTest" }
+  ],
+  "backup": {
+    "lastAt": "2026-12-24T12:00:00Z",
+    "maxAgeHours": 1.5,
+    "remoteOk": true,
+    "sizeBytes": 90177536,
+    "restoreTestedAt": "2026-12-24T12:00:00Z",
+    "restoreOk": true
+  },
+  "jobs": [
+    {
+      "id": "factures",
+      "label": "Factures",
+      "state": "failed",
+      "lastAt": "2026-12-24T12:00:00Z",
+      "nextAt": "2026-12-25T03:00:00Z",
+      "durationMs": 14000,
+      "counts": { "read": 12, "written": 10, "skipped": 2 },
+      "failedStep": "envoi",
+      "runs": [{ "at": "2026-12-24T12:00:00Z", "state": "failed", "durationMs": 14000 }]
+    },
+    { "id": "rappels", "label": "Rappels", "state": "suspended", "detail": "Suspendue à la main" },
+    { "id": "purge", "label": "purge", "state": "unknown", "detail": "Purge des accès" }
+  ],
+  "features": [
+    { "id": "push", "label": "Notifications", "state": "on" },
+    { "id": "tournois", "label": "Tournois", "state": "pilot", "detail": "2 clubs pilotes" }
+  ],
+  "clients": {
+    "label": "Clubs",
+    "items": [
+      {
+        "id": "lac",
+        "name": "Club du Lac",
+        "status": { "label": "Formule dépassée", "level": "warn" },
+        "note": "7 équipes pour 6 incluses.",
+        "gauges": [{ "label": "Équipes", "used": 7, "max": 6 }],
+        "facts": [{ "label": "Formule", "value": "Moyenne" }]
+      }
+    ]
+  },
+  "metrics": [
+    { "id": "clubs", "label": "Clubs", "value": 7, "unit": "count" },
+    { "id": "cpu", "label": "Processeur", "value": 12.5, "unit": "percent" }
+  ],
+  "activity": { "label": "pages vues", "count": 12 }
+}

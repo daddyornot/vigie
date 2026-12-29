@@ -1,0 +1,225 @@
+import type { AppInput, Report } from '../../../shared/contract.ts';
+import { hashKey, newKey } from '../domain/keys.ts';
+import type { Store } from '../store/store.ts';
+
+/** Données entièrement inventées, pour développer et montrer l'écran sans toucher aux vraies applis. */
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+
+const boutique = (now: number): Report => {
+  const at = (ms: number) => new Date(now - ms).toISOString();
+  return {
+    v: 1,
+    version: '1.13.0',
+    activity: { label: 'pages vues', count: 6 },
+    backup: {
+      lastAt: at(47 * MIN),
+      maxAgeHours: 2,
+      remoteOk: true,
+      sizeBytes: 432_013_312,
+      restoreTestedAt: at(23 * DAY),
+      restoreOk: true,
+    },
+    checks: [
+      { id: 'db', label: 'Base de données', level: 'ok', value: '41 % du disque' },
+      { id: 'accounts', label: 'Connexion des comptes', level: 'ok', value: 'Répond' },
+      { id: 'stripe', label: 'Paiements Stripe', level: 'ok', value: 'Dernier message il y a 12 min' },
+      { id: 'sendcloud', label: 'Livraison Sendcloud', level: 'ok', value: 'Répond' },
+      { id: 'calendar', label: 'Agenda Google', level: 'ok', value: 'Synchronisé' },
+      { id: 'mail', label: 'E-mails', level: 'warn', value: '2 refusés depuis ce matin' },
+    ],
+    metrics: [{ id: 'disk', label: 'Disque', value: 41, unit: 'percent' }],
+    jobs: [
+      {
+        id: 'reminders',
+        label: 'Rappels de rendez-vous',
+        state: 'failed',
+        detail: '10 envoyés, 2 refusés par la messagerie',
+        lastAt: at(6 * HOUR),
+        nextAt: at(-18 * HOUR),
+        durationMs: 14_200,
+        counts: { read: 12, written: 10, skipped: 2 },
+        failedStep: 'envoi',
+        runs: [
+          { at: at(6 * HOUR), state: 'failed', durationMs: 14_200 },
+          { at: at(30 * HOUR), state: 'ok', durationMs: 9_800 },
+          { at: at(54 * HOUR), state: 'ok', durationMs: 10_100 },
+        ],
+      },
+      {
+        id: 'invoices',
+        label: 'Rattrapage des factures',
+        state: 'ok',
+        detail: '3 factures produites',
+        lastAt: at(8 * HOUR),
+        nextAt: at(-16 * HOUR),
+        durationMs: 73_000,
+        counts: { read: 3, written: 3, skipped: 0 },
+      },
+      { id: 'accounting', label: 'Export comptable', state: 'ok', lastAt: at(12 * HOUR), nextAt: at(-12 * HOUR) },
+      {
+        id: 'stripe',
+        label: 'Rapprochement avec Stripe',
+        state: 'ok',
+        detail: 'Aucun écart',
+        lastAt: at(11 * HOUR),
+        nextAt: at(-13 * HOUR),
+      },
+      { id: 'subscriptions', label: 'Suivi des abonnements', state: 'ok', lastAt: at(10 * HOUR), nextAt: at(-14 * HOUR) },
+      { id: 'events', label: 'Rappels d’événements', state: 'suspended', detail: 'Suspendue à la main' },
+    ],
+    features: [
+      { id: 'payments', label: 'Paiements par carte', state: 'on' },
+      { id: 'promo', label: 'Codes promo', state: 'on' },
+      { id: 'loyalty', label: 'Échange de points de fidélité', state: 'on' },
+      {
+        id: 'events',
+        label: 'Événements et inscriptions',
+        state: 'off',
+        detail: 'Les inscriptions sont fermées. Celles déjà faites restent.',
+      },
+      { id: 'signup', label: 'Création de comptes', state: 'on' },
+    ],
+  };
+};
+
+const FORMULES = { Petite: [3, 10], Moyenne: [6, 20], Grosse: [12, 40] } as const;
+
+const club = (
+  id: string,
+  name: string,
+  plan: keyof typeof FORMULES,
+  teams: number,
+  players: number,
+  status = 'Actif',
+  level: 'ok' | 'warn' | 'bad' = 'ok',
+  note?: string,
+) => ({
+  id,
+  name,
+  status: { label: status, level },
+  ...(note ? { note } : {}),
+  gauges: [
+    { label: 'Équipes', used: teams, max: FORMULES[plan][0] },
+    { label: 'Joueurs individuels', used: players, max: FORMULES[plan][1] },
+  ],
+  facts: [
+    { label: 'Formule', value: plan },
+    { label: 'Dernière Journée', value: '20 déc.' },
+  ],
+});
+
+const smash = (now: number): Report => {
+  const at = (ms: number) => new Date(now - ms).toISOString();
+  return {
+    v: 1,
+    version: '1.9.0',
+    activity: { label: 'pages vues', count: 9 },
+    backup: {
+      lastAt: at(12 * HOUR),
+      maxAgeHours: 26,
+      remoteOk: true,
+      sizeBytes: 90_177_536,
+      restoreTestedAt: at(3 * DAY),
+      restoreOk: true,
+    },
+    checks: [
+      { id: 'db', label: 'Base de données', level: 'ok', value: '12 % du disque' },
+      { id: 'live', label: 'Scores en direct', level: 'ok', value: '0 spectateur en ce moment' },
+      { id: 'mail', label: 'E-mails', level: 'ok', value: 'Tous partis' },
+    ],
+    metrics: [
+      { id: 'disk', label: 'Disque', value: 12, unit: 'percent' },
+      { id: 'clubs', label: 'Clubs', value: 7, unit: 'count' },
+    ],
+    jobs: [
+      { id: 'access', label: 'Nettoyage des accès expirés', state: 'ok', lastAt: at(9 * HOUR), nextAt: at(-15 * HOUR) },
+      {
+        id: 'players',
+        label: 'Anonymisation des joueurs partis',
+        state: 'ok',
+        detail: 'Rien à faire',
+        lastAt: at(9 * HOUR),
+        nextAt: at(-15 * HOUR),
+      },
+    ],
+    features: [
+      { id: 'tournaments', label: 'Tournois', state: 'pilot', detail: 'Ouverte à 2 clubs pilotes' },
+      { id: 'marker', label: 'Marqueur point par point', state: 'on' },
+      { id: 'push', label: 'Notifications', state: 'on' },
+    ],
+    clients: {
+      label: 'Clubs',
+      items: [
+        club('lac', 'Club du Lac', 'Moyenne', 5, 14),
+        club('montclair', 'AS Montclair', 'Moyenne', 7, 16, 'Formule dépassée', 'warn', '7 Équipes pour 6 incluses.'),
+        club('valmont', 'Club de Valmont', 'Petite', 0, 0, 'Essai à l’arrêt', 'warn', 'Inscrit depuis 24 jours, aucune Journée créée.'),
+        club('rive', 'Entente Rive-Gauche', 'Grosse', 9, 31),
+        club('ardoise', 'Club Ardoise', 'Petite', 3, 9),
+        club('haute', 'Club Haute-Combe', 'Petite', 2, 7, 'En essai'),
+        club('sapiniere', 'US Sapinière', 'Moyenne', 4, 17),
+      ],
+    },
+  };
+};
+
+const APPS: { input: AppInput; report?: (now: number) => Report; ms: number }[] = [
+  {
+    input: { name: 'Smash', color: 'miel', icon: 'raquette', healthUrl: 'https://smash.example/api/health' },
+    report: smash,
+    ms: 95,
+  },
+  {
+    input: { name: 'La Boutique', color: 'terre', icon: 'lune', healthUrl: 'https://boutique.example/health' },
+    report: boutique,
+    ms: 180,
+  },
+  { input: { name: 'Mon blog', color: 'rose', icon: 'flacon', healthUrl: null }, ms: 0 },
+];
+
+/** Fréquentation plausible : creuse la nuit, un pic le midi, un autre le soir. */
+const visits = (hour: number) => Math.round(4 + 70 * Math.exp(-((hour - 20) ** 2) / 6) + 40 * Math.exp(-((hour - 12) ** 2) / 6));
+
+async function deliver(store: Store, hash: string, report: Report, at: number): Promise<void> {
+  const sender = await store.sender(hash);
+  if (sender) await store.accept(sender, report, at);
+}
+
+/** Remplit la base puis rend de quoi envoyer les rapports suivants. */
+export async function seed(store: Store, now: number): Promise<(at: number) => Promise<void>> {
+  const alive: { id: string; name: string; hash: string; report: (now: number) => Report; ms: number }[] = [];
+  for (const [i, a] of APPS.entries()) {
+    const hash = await hashKey(newKey());
+    const id = await store.addApp(a.input, hash, now - 40 * DAY + i);
+    if (!a.report) continue;
+    alive.push({ id, name: a.input.name, hash, report: a.report, ms: a.ms });
+    for (let d = 24; d >= 1; d--) {
+      const { metrics = [], version } = a.report(now);
+      const past = metrics.map((m) => ({ ...m, value: Math.round(m.value * (1 - d / 60)) }));
+      const count = 480 + Math.round(90 * Math.sin(d)) - 6 * d;
+      const old = a.report === smash ? '1.8.3' : '1.12.2';
+      await deliver(
+        store,
+        hash,
+        { v: 1, version: d > 9 ? old : version, metrics: past, activity: { label: 'pages vues', count } },
+        now - d * DAY,
+      );
+    }
+    for (let d = 29; d >= 1; d--) await store.probed({ id, name: a.input.name, down: false }, true, a.ms, now - d * DAY);
+    for (let h = 23; h >= 1; h--) {
+      const at = now - h * HOUR;
+      const report = a.report(now);
+      await deliver(store, hash, { ...report, activity: { label: 'pages vues', count: visits(new Date(at).getUTCHours() + 1) } }, at);
+    }
+  }
+  const tick = async (at: number) => {
+    for (const a of alive) {
+      await deliver(store, a.hash, a.report(at), at);
+      await store.probed({ id: a.id, name: a.name, down: false }, true, a.ms, at);
+    }
+  };
+  await tick(now);
+  return tick;
+}

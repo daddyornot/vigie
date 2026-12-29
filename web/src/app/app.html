@@ -1,0 +1,31 @@
+<a class="skip" href="#content">Aller au contenu</a>
+<header class="top">
+  <app-navigation />
+  <app-search />
+</header>
+
+@if (store.error()) {
+  <div class="notice" role="alert">
+    @if (ended()) {
+      <p>Ta session est terminée. Recharge la page pour te reconnecter.</p>
+      <button type="button" class="button" (click)="reload()">Recharger</button>
+    } @else {
+      <p>
+        @if (store.ready()) {
+          L’actualisation a échoué. Les données affichées datent d’{{ asOf() }}.
+        } @else {
+          Impossible de charger tes applis pour le moment.
+        }
+      </p>
+      <button type="button" class="button" (click)="store.refresh()">Réessayer</button>
+    }
+  </div>
+}
+
+<main id="content" tabindex="-1">
+  @if (store.ready()) {
+    <router-outlet />
+  } @else if (!store.error()) {
+    <p class="page loading" role="status">Chargement de tes applis…</p>
+  }
+</main>

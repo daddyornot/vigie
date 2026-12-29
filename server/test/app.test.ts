@@ -1,0 +1,426 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPlatformProxy } from 'wrangler';
+import type { AppInput, DayView, LogEntry, State } from '../../shared/contract.ts';
+import { d1 } from '../src/cloudflare/d1.ts';
+import { announce } from '../src/domain/alerts.ts';
+import { probeAll } from '../src/domain/probe.ts';
+import { createApp } from '../src/http/app.ts';
+import { migrations, sqlite } from '../src/node/sqlite.ts';
+import type { Message, Notifier } from '../src/notify/notifier.ts';
+import type { Db } from '../src/store/db.ts';
+import { Store } from '../src/store/store.ts';
+import { MIN, NOW } from './helpers.ts';
+
+const proxy = await getPlatformProxy<{ DB: D1Database }>({ configPath: 'wrangler.jsonc', persist: false });
+afterAll(() => proxy.dispose());
+
+/** Une vraie base D1 locale, vidée puis recréée par les mêmes migrations qu'en ligne. */
+async function freshD1(): Promise<Db> {
+  const tables = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'log', 'app'];
+  await proxy.env.DB.batch(tables.map((t) => proxy.env.DB.prepare(`DROP TABLE IF EXISTS ${t}`)));
+  for (const sql of migrations()) {
+    const statements = sql
+      .replace(/--.*$/gm, '')
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    await proxy.env.DB.batch(statements.map((s) => proxy.env.DB.prepare(s)));
+  }
+  return d1(proxy.env.DB);
+}
+
+const INPUT: AppInput = { name: 'L’Étoile', color: 'terre', icon: 'lune', healthUrl: 'https://a.example/health' };
+const REPORT = { v: 1, version: '1.0.0', activity: { label: 'pages vues', count: 3 } };
+
+// Le même contrat sur les deux bases : c'est ce qui rend le déménagement possible.
+describe.each([
+  ['SQLite', async () => sqlite()],
+  ['Cloudflare D1', freshD1],
+])('tableau de bord sur %s', (_, open) => {
+  let now: number, owner: boolean, db: Db, store: Store, app: ReturnType<typeof createApp>;
+  beforeEach(async () => {
+    now = NOW;
+    owner = true;
+    db = await open();
+    store = new Store(db);
+    app = createApp({ store, isOwner: async () => owner, now: () => now });
+  });
+
+  const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = { 'Sec-Fetch-Site': 'same-origin' }) =>
+    app.request(path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const send = (key: string, body: unknown = REPORT) => {
+    const raw = typeof body === 'string' ? body : JSON.stringify(body);
+    return app.request('/ingest/report', {
+      method: 'POST',
+      body: raw,
+      headers: { Authorization: `Bearer ${key}`, 'Content-Length': String(new TextEncoder().encode(raw).length) },
+    });
+  };
+  const add = async (over: Partial<AppInput> = {}) =>
+    (await call('POST', '/api/apps', { ...INPUT, ...over })).json<{ id: string; key: string }>();
+  const view = async () => (await (await call('GET', '/api/state')).json<State>()).apps;
+  const journal = async () => (await (await call('GET', '/api/journal')).json<LogEntry[]>()).map((l) => l.text);
+
+  it('ajoute une appli, reçoit son rapport et l’affiche', async () => {
+    const { id, key } = await add();
+    expect(id).toBe('l-etoile');
+    expect((await view())[0]).toMatchObject({ status: 'waiting', hasKey: true, report: null });
+    expect((await send(key)).status).toBe(204);
+    const [a] = await view();
+    expect(a).toMatchObject({ status: 'ok', report: REPORT, reportAt: new Date(NOW).toISOString(), versions: [{ version: '1.0.0' }] });
+    expect(a!.activity!.hours.at(-1)).toBe(3);
+  });
+
+  it('garde les versions et les pannes d’une appli même si une autre en a beaucoup', async () => {
+    const calm = await add();
+    const busy = await add({ name: 'Essais' });
+    await send(calm.key);
+    const target = { id: calm.id, name: 'L’Étoile', down: false };
+    await store.probed(target, false, 10, now);
+    await store.probed({ ...target, down: true }, true, 10, now + MIN);
+    await db.write([
+      `INSERT INTO version (app_id, since, version)
+       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201) SELECT ?, ? + i, 'essai-' || i FROM n`,
+      busy.id,
+      now,
+    ]);
+    const all = await view();
+    const [a, b] = [calm, busy].map((x) => all.find((v) => v.id === x.id));
+    expect(a!.versions).toHaveLength(1);
+    expect(a!.outages).toHaveLength(1);
+    expect(b!.versions).toHaveLength(10);
+    expect(b!.versions[0]!.version).toBe('essai-201');
+  });
+
+  it('ne garde de la clé que son empreinte et ne la montre qu’une fois', async () => {
+    const { key } = await add();
+    const seen = JSON.stringify([await view(), await journal()]);
+    expect(seen).not.toContain(key);
+    expect(seen).not.toContain('key_hash');
+  });
+
+  it('ferme l’écran à toute autre personne, y compris si le contrôle plante', async () => {
+    owner = false;
+    for (const [m, p] of [
+      ['GET', '/api/state'],
+      ['GET', '/api/journal'],
+      ['GET', '/api/notifications'],
+      ['POST', '/api/notifications/test'],
+      ['GET', '/api/apps/x/history'],
+      ['POST', '/api/apps'],
+      ['DELETE', '/api/apps/x'],
+      ['PUT', '/api/apps/x'],
+      ['POST', '/api/apps/x/key'],
+      ['GET', '/api/inconnu'],
+    ] as const)
+      expect((await call(m, p)).status, `${m} ${p}`).toBe(401);
+    const broken = createApp({ store, isOwner: () => Promise.reject(new Error('x')), now: () => now });
+    expect((await broken.request('/api/state')).status).toBe(401);
+  });
+
+  it('refuse une action venue d’un autre site', async () => {
+    expect((await call('POST', '/api/apps', INPUT, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
+    expect((await call('POST', '/api/apps', INPUT, {})).status).toBe(403);
+    expect(await view()).toEqual([]);
+  });
+
+  it('refuse les clés fausses, remplacées ou révoquées', async () => {
+    const { id, key } = await add();
+    expect((await app.request('/ingest/report', { method: 'POST' })).status).toBe(401);
+    expect((await send('au hasard')).status).toBe(401);
+    expect((await send(`vigie_${'0'.repeat(64)}`)).status).toBe(401);
+    const { key: second } = await (await call('POST', `/api/apps/${id}/key`)).json<{ key: string }>();
+    expect((await send(key)).status).toBe(401);
+    expect((await send(second)).status).toBe(204);
+    await call('DELETE', `/api/apps/${id}/key`);
+    now += 5 * MIN;
+    expect((await send(second)).status).toBe(401);
+    expect((await view())[0]).toMatchObject({ hasKey: false });
+  });
+
+  it('la clé d’une appli ne touche que cette appli', async () => {
+    const a = await add();
+    const b = await add();
+    expect(b.id).toBe('l-etoile-2');
+    await send(a.key);
+    expect((await view()).map((x) => x.status)).toEqual(['ok', 'waiting']);
+  });
+
+  it('garde le dernier bon rapport quand le suivant est refusé, et ne le note qu’une fois', async () => {
+    const { key } = await add();
+    await send(key);
+    for (let i = 0; i < 3; i++) {
+      now += 5 * MIN;
+      expect((await send(key, { ...REPORT, version: 'lea@exemple.fr' })).status).toBe(422);
+    }
+    const [a] = await view();
+    expect(a).toMatchObject({ report: REPORT, refusal: { why: 'version : ressemble à une adresse e-mail' } });
+    expect((await journal()).filter((t) => t.startsWith('Rapport refusé'))).toHaveLength(1);
+    now += 5 * MIN;
+    await send(key);
+    expect((await view())[0]!.status).toBe('ok');
+    expect((await journal())[0]).toBe('Rapports de nouveau acceptés');
+  });
+
+  it('freine les envois trop rapprochés et refuse les rapports énormes', async () => {
+    const { key } = await add();
+    await send(key);
+    now += 10_000;
+    expect((await send(key)).status).toBe(429);
+    now += 5 * MIN;
+    expect((await send(key, 'x'.repeat(200_000))).status).toBe(422);
+  });
+
+  it('additionne l’activité par heure et retient les changements de version', async () => {
+    const { key } = await add();
+    await send(key);
+    now += 5 * MIN;
+    await send(key);
+    now += 60 * MIN;
+    await send(key, { ...REPORT, version: '1.1.0' });
+    const [a] = await view();
+    expect(a!.activity!.hours.slice(-2)).toEqual([6, 3]);
+    expect(a!.versions.map((v) => v.version)).toEqual(['1.1.0', '1.0.0']);
+  });
+
+  it('garde un relevé par jour, même après le ménage, sans perdre une mesure absente du dernier rapport', async () => {
+    const { id, key } = await add();
+    const metric = (id: string, value: number) => ({ id, label: id, value, unit: 'count' });
+    await send(key, { ...REPORT, metrics: [metric('clubs', 2), metric('disk', 40)] });
+    now += 5 * MIN;
+    await send(key, { ...REPORT, metrics: [metric('disk', 41)] });
+    now += 24 * 60 * MIN;
+    await send(key, { v: 1, version: '1.0.0', metrics: [metric('disk', 42)] });
+    now += 5 * MIN;
+    await send(key, { v: 1, version: '1.0.0' });
+    now += 60 * 24 * 60 * MIN;
+    await store.tidy(now);
+    const rows = await db.all<{ metrics: string; activity: number | null }>('SELECT metrics, activity FROM history ORDER BY day');
+    expect(rows.map((r) => ({ activity: r.activity, metrics: JSON.parse(r.metrics) as unknown }))).toEqual([
+      { activity: 6, metrics: { clubs: { label: 'clubs', value: 2, unit: 'count' }, disk: { label: 'disk', value: 41, unit: 'count' } } },
+      { activity: null, metrics: { disk: { label: 'disk', value: 42, unit: 'count' } } },
+    ]);
+    await call('DELETE', `/api/apps/${id}`);
+    expect(await db.all('SELECT * FROM history')).toEqual([]);
+  });
+
+  it('rend l’historique jour par jour, mesures et contrôles réunis', async () => {
+    const { id, key } = await add();
+    await add({ name: 'Autre' });
+    const disk = (value: number) => [{ id: 'disk', label: 'Disque', value, unit: 'percent' }];
+    await send(key, { ...REPORT, metrics: disk(40) });
+    now += 24 * 60 * MIN;
+    await store.probed({ id, name: 'L’Étoile', down: false }, true, 10, now);
+    now += 24 * 60 * MIN;
+    await send(key, { v: 1, version: '1.0.0', metrics: disk(42) });
+    const history = async (query = '') => (await call('GET', `/api/apps/${id}/history${query}`)).json<DayView[]>();
+    const today = { day: '2026-12-26', metrics: { disk: { label: 'Disque', value: 42, unit: 'percent' } }, activity: null, probes: null };
+    expect(await history()).toEqual([
+      { day: '2026-12-24', metrics: { disk: { label: 'Disque', value: 40, unit: 'percent' } }, activity: 3, probes: null },
+      { day: '2026-12-25', metrics: {}, activity: null, probes: { total: 1, good: 1 } },
+      today,
+    ]);
+    expect(await history('?days=1')).toEqual([today]);
+    for (const days of ['0', '367', '1.5', 'x']) expect((await call('GET', `/api/apps/${id}/history?days=${days}`)).status).toBe(400);
+    expect((await call('GET', '/api/apps/inconnue/history')).status).toBe(404);
+  });
+
+  it('filtre le journal sur une appli', async () => {
+    const { id } = await add();
+    await add({ name: 'Autre' });
+    const lines = await (await call('GET', `/api/journal?appli=${id}`)).json<LogEntry[]>();
+    expect(lines.map((l) => l.appId)).toEqual([id]);
+  });
+
+  it('suit une appli plus récente que Vigie, en signalant ce qu’elle ignore', async () => {
+    const { key } = await add();
+    expect((await send(key, { ...REPORT, mood: 'x' })).status).toBe(204);
+    expect((await view())[0]).toMatchObject({ report: REPORT, ignored: ['mood'], status: 'attention' });
+    now += 5 * MIN;
+    await send(key);
+    expect((await view())[0]).toMatchObject({ ignored: [], status: 'ok' });
+  });
+
+  it('modifie une appli sans toucher à son identifiant, sa clé ni son historique', async () => {
+    const { id, key } = await add();
+    await send(key);
+    const next = { ...INPUT, name: 'Comète', color: 'miel' as const };
+    expect((await call('PUT', `/api/apps/${id}`, next)).status).toBe(204);
+    now += 5 * MIN;
+    expect((await send(key)).status).toBe(204);
+    expect((await view())[0]).toMatchObject({ ...next, id, versions: [{ version: '1.0.0' }] });
+    expect(await journal()).toContain('Appli renommée, avant : L’Étoile');
+    expect((await call('PUT', `/api/apps/${id}`, { ...next, name: '' })).status).toBe(400);
+    expect((await call('PUT', '/api/apps/inconnue', next)).status).toBe(404);
+  });
+
+  it('oublie le dernier contrôle quand l’adresse change, et ferme la coupure en cours', async () => {
+    const { id } = await add();
+    await probeAll(
+      store,
+      async () => new Response(null, { status: 500 }),
+      () => now,
+    );
+    await call('PUT', `/api/apps/${id}`, { ...INPUT, color: 'miel' });
+    expect((await view())[0]).toMatchObject({ status: 'down', outages: [{ to: null }] });
+    await call('PUT', `/api/apps/${id}`, { ...INPUT, healthUrl: null });
+    expect((await view())[0]).toMatchObject({ status: 'waiting', probe: null, outages: [{ to: new Date(now).toISOString() }] });
+  });
+
+  describe('notifications', () => {
+    let sent: Message[], broken: boolean, channel: Notifier, key: string, id: string;
+    const failing = { ...REPORT, jobs: [{ id: 'j', label: 'Factures', state: 'failed', failedStep: 'envoi' }] };
+    const pass = async (body: unknown = REPORT) => {
+      now += 5 * MIN;
+      await send(key, body);
+      sent = [];
+      return announce(store, [channel], now);
+    };
+    beforeEach(async () => {
+      broken = false;
+      channel = {
+        name: 'essai',
+        send: async (m) => {
+          if (broken) throw new Error('réponse 500');
+          sent.push(m);
+        },
+      };
+      ({ id, key } = await add({ healthUrl: null }));
+    });
+
+    it('prévient une fois au deuxième passage, puis une fois quand c’est réglé', async () => {
+      await pass(failing);
+      expect(sent).toEqual([]);
+      await pass(failing);
+      expect(sent).toEqual([{ title: 'L’Étoile : Factures', body: 'Arrêt à l’étape « envoi ».', priority: 'normal' }]);
+      await pass(failing);
+      expect(sent).toEqual([]);
+      await pass();
+      expect(sent).toEqual([{ title: 'L’Étoile : réglé', body: 'Factures, après 15 min.', priority: 'low' }]);
+      await pass();
+      expect(sent).toEqual([]);
+    });
+
+    it('ne dit rien d’un problème passager ni d’un point mineur', async () => {
+      const minor = { ...REPORT, checks: [{ id: 'm', label: 'E-mails', level: 'warn', value: '2 refusés' }] };
+      for (const body of [failing, REPORT, minor, minor, minor]) {
+        await pass(body);
+        expect(sent).toEqual([]);
+      }
+    });
+
+    it('regroupe en un message, urgent si l’appli est tombée', async () => {
+      await call('PUT', `/api/apps/${id}`, INPUT);
+      const target = { id, name: INPUT.name, down: false };
+      for (let i = 0; i < 2; i++) {
+        await store.probed({ ...target, down: i > 0 }, false, 1, now + 5 * MIN);
+        await pass(failing);
+      }
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ title: 'L’Étoile : 2 points à régler', priority: 'high' });
+      expect(sent[0]!.body).toMatch(/ne répond plus.*\n.*Factures/);
+    });
+
+    it('retente quand aucun canal ne marche, et ne le note qu’une fois', async () => {
+      await pass(failing);
+      broken = true;
+      expect(await pass(failing)).toBe(false);
+      expect(await pass(failing)).toBe(false);
+      expect((await journal()).filter((t) => t === 'Notification non envoyée par essai : réponse 500')).toHaveLength(1);
+      broken = false;
+      expect(await pass(failing)).toBe(true);
+      expect(sent).toHaveLength(1);
+      broken = true;
+      expect(await pass()).toBe(false);
+      broken = false;
+      await pass();
+      expect(sent[0]!.title).toBe('L’Étoile : réglé');
+    });
+
+    it('oublie les alertes d’une appli retirée', async () => {
+      await pass(failing);
+      expect(await store.alerts()).toHaveLength(1);
+      await call('DELETE', `/api/apps/${id}`);
+      expect(await store.alerts()).toEqual([]);
+    });
+
+    it('essaie chaque canal à la demande et dit lequel échoue', async () => {
+      const bad: Notifier = { name: 'cassé', send: () => Promise.reject(new Error('réponse 401')) };
+      app = createApp({ store, isOwner: async () => owner, now: () => now, channels: [channel, bad] });
+      expect(await (await call('GET', '/api/notifications')).json()).toEqual({ channels: ['essai', 'cassé'] });
+      expect(await (await call('POST', '/api/notifications/test')).json()).toEqual([
+        { channel: 'essai', error: null },
+        { channel: 'cassé', error: 'réponse 401' },
+      ]);
+    });
+  });
+
+  it('contrôle les applis de l’extérieur et compte la disponibilité', async () => {
+    await add();
+    await add({ name: 'Sans adresse', healthUrl: null });
+    const reply = vi.fn<() => Promise<Response>>();
+    const pass = async (...codes: number[]) => {
+      reply.mockReset();
+      for (const c of codes) reply.mockResolvedValueOnce(new Response(null, { status: c }));
+      await probeAll(store, reply, () => now);
+      now += 5 * MIN;
+    };
+    await pass(200);
+    await pass(500, 200); // raté isolé, rattrapé par la vérification
+    expect((await view())[0]!.outages).toEqual([]);
+    await pass(500, 302);
+    await pass(500, 500);
+    now -= 5 * MIN;
+    expect((await view())[0]).toMatchObject({ status: 'down', uptime: 0.5, outages: [{ to: null }] });
+    now += 5 * MIN;
+    await pass(200);
+    const [a] = await view();
+    expect(a!.probe!.ok).toBe(true);
+    expect(a!.outages).toEqual([{ from: new Date(NOW + 10 * MIN).toISOString(), to: new Date(NOW + 20 * MIN).toISOString() }]);
+    expect(await journal()).toEqual(expect.arrayContaining(['Ne répond plus', 'Répond de nouveau']));
+  });
+
+  it('compte une adresse injoignable comme une panne', async () => {
+    await add();
+    await probeAll(
+      store,
+      () => Promise.reject(new Error('dns')),
+      () => now,
+    );
+    expect((await view())[0]!.status).toBe('down');
+  });
+
+  it('retire une appli et toutes ses données, en gardant sa trace au journal', async () => {
+    const { id, key } = await add();
+    await send(key);
+    expect((await call('DELETE', `/api/apps/${id}`)).status).toBe(204);
+    expect(await view()).toEqual([]);
+    expect((await send(key)).status).toBe(401);
+    expect((await journal())[0]).toBe('Appli retirée');
+    expect((await call('DELETE', `/api/apps/${id}`)).status).toBe(404);
+  });
+
+  it.each([{ name: ' ' }, { healthUrl: 'http://a.example' }, { healthUrl: 'javascript:alert(1)' }, { color: 'fluo' }, { role: 'admin' }])(
+    'refuse une appli mal remplie (%o)',
+    async (over) => {
+      expect((await call('POST', '/api/apps', { ...INPUT, ...over })).status).toBe(400);
+    },
+  );
+
+  it('fait le ménage sans toucher aux données récentes', async () => {
+    const { key } = await add();
+    await send(key);
+    await probeAll(
+      store,
+      async () => new Response(null),
+      () => now,
+    );
+    await store.tidy(now);
+    expect((await view())[0]).toMatchObject({ uptime: 1, activity: { label: 'pages vues' } });
+    now += 40 * 24 * 60 * MIN;
+    await store.tidy(now);
+    const [a] = await view();
+    expect(a).toMatchObject({ uptime: null, status: 'silent' });
+    expect(a!.activity!.hours.every((h) => h === 0)).toBe(true);
+  });
+});

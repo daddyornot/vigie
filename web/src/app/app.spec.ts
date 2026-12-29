@@ -1,0 +1,235 @@
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter, Router, withComponentInputBinding } from '@angular/router';
+import type { AppView } from '@contract';
+import { App } from './app';
+import { routes } from './app.routes';
+import { DashboardStore } from './core/dashboard-store';
+import { formatTime } from './core/format';
+import { askForPlainRefusal } from './core/session';
+import { appView, NOW } from './testing';
+
+describe('Vigie', () => {
+  let http: HttpTestingController;
+  let page: ComponentFixture<App>;
+  const text = () => (page.nativeElement as HTMLElement).textContent.replace(/\s+/g, ' ');
+  const element = (selector: string) => (page.nativeElement as HTMLElement).querySelector<HTMLElement>(selector)!;
+
+  beforeEach(() => {
+    localStorage.clear();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(withInterceptors([askForPlainRefusal])),
+        provideHttpClientTesting(),
+        provideRouter(routes, withComponentInputBinding()),
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    page = TestBed.createComponent(App);
+    page.detectChanges();
+  });
+
+  async function show(apps: AppView[], url = '/') {
+    await TestBed.inject(Router).navigateByUrl(url);
+    http.expectOne('/api/state').flush({ now: NOW, apps });
+    await page.whenStable();
+  }
+
+  it('demande un refus lisible quand la session est finie, et le dit', async () => {
+    const request = http.expectOne('/api/state');
+    expect(request.request.headers.get('X-Requested-With')).toBe('XMLHttpRequest');
+    request.flush(null, { status: 401, statusText: 'Unauthorized' });
+    await page.whenStable();
+    expect(text()).toContain('Ta session est terminée');
+  });
+
+  it('garde les dernières données quand une actualisation échoue, sans le cacher', async () => {
+    await show([appView()]);
+    expect(element('h1').textContent).toBe('Tout va bien');
+    expect(text()).toContain('Rapport à l’instant');
+    TestBed.inject(DashboardStore).refresh();
+    await Promise.resolve();
+    page.detectChanges();
+    http.expectOne('/api/state').flush(null, { status: 500, statusText: 'Erreur' });
+    await page.whenStable();
+    expect(text()).toContain('L’actualisation a échoué');
+    // L'âge ne serait plus vrai : on donne l'heure.
+    expect(text()).toContain(`, ${formatTime(NOW)}`);
+    expect(text()).toContain('Phare');
+  });
+
+  it('essaie les notifications et dit quel canal ne marche pas', async () => {
+    await TestBed.inject(Router).navigateByUrl('/reglages');
+    const requests = async () => {
+      page.detectChanges();
+      await new Promise((done) => setTimeout(done));
+    };
+    await requests();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
+    await requests();
+    await requests();
+    http.expectOne('/api/notifications').flush({ channels: ['ntfy', 'Telegram'] });
+    await page.whenStable();
+    expect(text()).toContain('ntfy et Telegram');
+    element('.notifications button').click();
+    http.expectOne('/api/notifications/test').flush([
+      { channel: 'ntfy', error: null },
+      { channel: 'Telegram', error: 'réponse 401' },
+    ]);
+    await page.whenStable();
+    expect(text()).toContain('ntfy : envoyé');
+    expect(text()).toContain('Telegram : réponse 401');
+  });
+
+  it('mène d’un point urgent à son détail', async () => {
+    const app = appView({
+      status: 'attention',
+      report: { v: 1, version: '1', jobs: [{ id: 'relance', label: 'Relances', state: 'failed', detail: 'Messagerie muette' }] },
+      points: [{ appId: 'phare', rubric: 'jobs', key: 'relance', title: 'Relances', why: 'Messagerie muette', weight: 2 }],
+    });
+    await show([app]);
+    element('a.point').click();
+    await page.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/applis/phare/jobs?voir=relance');
+    expect(element('#sheet-title').textContent).toBe('Relances');
+    expect(element('.sheet').textContent).toContain('En échec');
+  });
+
+  it('trouve une ligne sans les accents', async () => {
+    await show([appView({ report: { v: 1, version: '1', features: [{ id: 'f', label: 'Événements', state: 'off' }] } })]);
+    const search = element('#search') as HTMLInputElement;
+    search.value = 'evenements phare';
+    search.dispatchEvent(new Event('input'));
+    await page.whenStable();
+    expect(element('.hits a').textContent).toContain('Événements');
+  });
+
+  it('retient les cartes fermées', async () => {
+    await show([appView()]);
+    expect(element('.card').classList).toContain('open');
+    element('.card-head').click();
+    await page.whenStable();
+    expect(element('.card').classList).not.toContain('open');
+    expect(localStorage.getItem('vigie.cards')).toBe('{"phare":false}');
+  });
+
+  it('ajoute une appli et montre sa clé une fois', async () => {
+    await show([], '/ajouter');
+    const sent = () => new Promise((done) => setTimeout(done));
+    const submit = () => element('form').dispatchEvent(new Event('submit', { cancelable: true }));
+    submit();
+    await page.whenStable();
+    expect(text()).toContain('Donne un nom à l’appli.');
+
+    const name = element('#name') as HTMLInputElement;
+    name.value = ' Phare ';
+    name.dispatchEvent(new Event('input'));
+    submit();
+    // La page n'est « stable » qu'une fois la réponse reçue : on laisse seulement partir la requête.
+    await sent();
+    const request = http.expectOne('/api/apps');
+    expect(request.request.body).toEqual({ name: 'Phare', color: 'terre', icon: 'tasse', healthUrl: null });
+    request.flush({ id: 'phare', key: 'vigie_abc' });
+    await sent();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
+    await page.whenStable();
+    expect(element('.secret').textContent).toContain('VIGIE_KEY=vigie_abc');
+  });
+
+  it('modifie une appli sans perdre la saisie pendant une actualisation', async () => {
+    const sent = () => new Promise((done) => setTimeout(done));
+    await show([appView()], '/applis/phare/modifier');
+    const name = element('#name') as HTMLInputElement;
+    expect(name.value).toBe('Phare');
+    expect((element('#health') as HTMLInputElement).value).toBe('https://phare.example/health');
+    name.value = 'Grand phare';
+    name.dispatchEvent(new Event('input'));
+
+    TestBed.inject(DashboardStore).refresh();
+    page.detectChanges();
+    await sent();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
+    await page.whenStable();
+    expect(name.value).toBe('Grand phare');
+
+    element('form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await sent();
+    const request = http.expectOne('/api/apps/phare');
+    expect(request.request.method).toBe('PUT');
+    expect(request.request.body).toEqual({
+      name: 'Grand phare',
+      color: 'ciel',
+      icon: 'route',
+      healthUrl: 'https://phare.example/health',
+    });
+    request.flush(null);
+    await sent();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView({ name: 'Grand phare' })] });
+    await page.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/applis/phare/link');
+  });
+
+  it('garde la nouvelle clé à l’écran quand l’état se rafraîchit', async () => {
+    const sent = () => new Promise((done) => setTimeout(done));
+    await show([appView({ hasKey: false })], '/applis/phare/link');
+    [...(page.nativeElement as HTMLElement).querySelectorAll('button')].find((b) => b.textContent.includes('Créer une clé'))!.click();
+    await sent();
+    http.expectOne('/api/apps/phare/key').flush({ id: 'phare', key: 'vigie_abc' });
+    await sent();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
+    await page.whenStable();
+    expect(element('.secret').textContent).toContain('VIGIE_KEY=vigie_abc');
+  });
+
+  it('montre une tâche qui ne passe plus', async () => {
+    const app = appView({
+      status: 'attention',
+      report: { v: 1, version: '1', jobs: [{ id: 'relance', label: 'Relances', state: 'ok', nextAt: '2026-12-24T08:00:00.000Z' }] },
+      points: [{ appId: 'phare', rubric: 'jobs', key: 'relance', title: 'Relances', why: 'Attendue depuis 4 h.', weight: 2 }],
+    });
+    await show([app], '/applis/phare/jobs?voir=relance');
+    expect(text()).toContain('En retard');
+    expect(element('.sheet').textContent).toContain('Attendue depuis 4 h.');
+  });
+
+  it('recharge les mesures au rapport suivant, et montre un jour entier de panne', async () => {
+    // Le nombre de tours avant l'envoi dépend du chargement de l'écran : on attend la requête elle-même.
+    const answer = async (url: string, body: object) => {
+      for (let i = 0; i < 50; i++) {
+        page.detectChanges();
+        const [request] = http.match(url);
+        if (request) {
+          request.flush(body);
+          return;
+        }
+        await new Promise((done) => setTimeout(done, 5));
+      }
+      throw new Error(`Jamais demandé : ${url}`);
+    };
+    const history = '/api/apps/phare/history?days=30';
+    const days = [{ day: '2026-12-24', metrics: {}, activity: null, probes: { total: 288, good: 0 } }];
+    await TestBed.inject(Router).navigateByUrl('/applis/phare/metrics');
+    await answer('/api/state', { now: NOW, apps: [appView()] });
+    await answer(history, days);
+    await page.whenStable();
+    expect(element('.plot i.bad').style.height).toBe('100%');
+
+    TestBed.inject(DashboardStore).refresh();
+    await answer('/api/state', { now: NOW, apps: [appView({ reportAt: '2026-12-24T12:05:00.000Z' })] });
+    await answer(history, days);
+    await page.whenStable();
+  });
+
+  it('mène à la recherche avec « / », même tapé avec Maj', async () => {
+    await show([appView()]);
+    document.body.append(page.nativeElement as HTMLElement);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', shiftKey: true, bubbles: true }));
+    expect(document.activeElement?.id).toBe('search');
+  });
+
+  it('dit clairement qu’une appli n’existe pas', async () => {
+    await show([appView()], '/applis/inconnue');
+    expect(text()).toContain('Appli introuvable');
+  });
+});

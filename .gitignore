@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+.angular/
+.wrangler/
+.dev.vars*
+.env*
+wrangler.local.json
+*.sqlite*
+coverage/
+test-results/
+playwright-report/

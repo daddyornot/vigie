@@ -1,0 +1,86 @@
+<div class="add">
+  <form class="form" novalidate (submit)="send($event)">
+    <div>
+      <label for="name">Nom</label>
+      <input id="name" type="text" autocomplete="off" aria-describedby="name-error" [formField]="fields.name" />
+      <p id="name-error" class="error">
+        @if (fields.name().touched()) {
+          {{ fields.name().errors()[0]?.message }}
+        }
+      </p>
+    </div>
+
+    <fieldset>
+      <legend>Couleur</legend>
+      <div class="colors">
+        @for (c of colors; track c) {
+          <label [class]="'color tint-' + c">
+            <input type="radio" [value]="c" [formField]="fields.color" />
+            <i></i>
+            <span class="stack">
+              <span class="color-name">{{ c }}</span>
+              <small>{{ taken(c) ? 'Déjà prise' : 'Libre' }}</small>
+            </span>
+          </label>
+        }
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Icône</legend>
+      <div class="icons">
+        @for (i of icons; track i) {
+          <label class="icon-choice">
+            <input type="radio" [value]="i" [formField]="fields.icon" />
+            <app-icon [name]="i" /><span class="sr-only">{{ i }}</span>
+          </label>
+        }
+      </div>
+    </fieldset>
+
+    <div>
+      <label for="health">Adresse à contrôler (facultatif)</label>
+      <input
+        id="health"
+        type="url"
+        inputmode="url"
+        autocomplete="off"
+        placeholder="https://"
+        aria-describedby="health-help health-error"
+        [formField]="fields.healthUrl"
+      />
+      <p id="health-help" class="muted">Vigie l’ouvre toutes les 5 minutes, de l’extérieur. Elle doit répondre 200.</p>
+      <p id="health-error" class="error">
+        @if (fields.healthUrl().touched()) {
+          {{ fields.healthUrl().errors()[0]?.message }}
+        }
+      </p>
+    </div>
+
+    <div class="actions">
+      <button type="submit" class="button primary" [disabled]="fields().submitting()">{{ action() }}</button>
+      <ng-content />
+    </div>
+    @if (failure()) {
+      <p role="alert">{{ failure() }}</p>
+    }
+  </form>
+
+  <aside aria-label="Aperçu">
+    <h2>Aperçu</h2>
+    <div [class]="'card tint-' + model().color">
+      <div class="card-head">
+        <app-disc [app]="model()" />
+        <span class="stack">
+          <strong>{{ name() }}</strong>
+          @if (!app()) {
+            <small>Aucun rapport reçu</small>
+          }
+        </span>
+      </div>
+      @if (!app()) {
+        <app-status-line tone="none" text="En attente du premier rapport" />
+      }
+    </div>
+  </aside>
+</div>

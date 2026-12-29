@@ -1,0 +1,26 @@
+<div class="page">
+  <div class="heading">
+    <h1>{{ title() }}</h1>
+    <p class="muted">{{ scope() }}</p>
+  </div>
+
+  @if (urgent().length) {
+    <section class="urgent" aria-label="Points à régler">
+      <app-point-list [points]="urgent()" />
+      @if (more()) {
+        <a class="text-link" routerLink="/points">{{ more() }}</a>
+      }
+    </section>
+  }
+
+  @if (apps().length) {
+    <div class="cards">
+      @for (app of apps(); track app.id) {
+        <app-card [app]="app" [open]="cards.isOpen(app)" (toggled)="cards.toggle(app)" />
+      }
+    </div>
+  } @else {
+    <p>Donne-lui un nom et une couleur : tu recevras la clé qui lui permet d’envoyer ses rapports.</p>
+    <a class="button primary start" routerLink="/ajouter">Ajouter une appli</a>
+  }
+</div>

@@ -1,0 +1,26 @@
+import type { AppView } from '@contract';
+
+export const NOW = '2026-12-24T12:00:00.000Z';
+
+/** Une appli en ordre, à modifier selon le cas testé. */
+export const appView = (over: Partial<AppView> = {}): AppView => ({
+  id: 'phare',
+  name: 'Phare',
+  color: 'ciel',
+  icon: 'route',
+  healthUrl: 'https://phare.example/health',
+  status: 'ok',
+  points: [],
+  report: { v: 1, version: '1.0.0' },
+  reportAt: NOW,
+  refusal: null,
+  ignored: [],
+  hasKey: true,
+  keyAt: NOW,
+  probe: { at: NOW, ok: true, ms: 80 },
+  uptime: 1,
+  outages: [],
+  activity: null,
+  versions: [{ version: '1.0.0', since: NOW }],
+  ...over,
+});

@@ -1,0 +1,167 @@
+/** Types échangés entre les applis, le serveur et l'écran. Aucun code ici : seulement des formes. */
+
+export type Level = 'ok' | 'warn' | 'bad';
+
+// ---------- Ce qu'une appli envoie ----------
+
+export interface Check {
+  id: string;
+  label: string;
+  level: Level;
+  value: string;
+}
+
+export interface Backup {
+  lastAt: string | null;
+  /** Au-delà de cet âge, la sauvegarde est en retard. */
+  maxAgeHours: number;
+  remoteOk: boolean;
+  sizeBytes?: number;
+  restoreTestedAt?: string;
+  restoreOk?: boolean;
+}
+
+export interface Job {
+  id: string;
+  label: string;
+  /** `unknown` : l'appli ne sait pas, par exemple après un redémarrage. À ne pas confondre avec `never`. */
+  state: 'ok' | 'failed' | 'running' | 'never' | 'suspended' | 'unknown';
+  detail?: string;
+  lastAt?: string;
+  nextAt?: string;
+  /** Durée du dernier passage. */
+  durationMs?: number;
+  /** Éléments traités au dernier passage. */
+  counts?: { read: number; written: number; skipped: number };
+  /** Étape où le dernier passage s'est arrêté. */
+  failedStep?: string;
+  /** Derniers passages, du plus récent au plus ancien. */
+  runs?: JobRun[];
+}
+
+export interface JobRun {
+  at: string;
+  state: 'ok' | 'failed' | 'running';
+  durationMs?: number;
+}
+
+export interface Feature {
+  id: string;
+  label: string;
+  state: 'on' | 'pilot' | 'off';
+  detail?: string;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  status: { label: string; level: Level };
+  note?: string;
+  gauges?: { label: string; used: number; max: number }[];
+  facts?: { label: string; value: string }[];
+}
+
+/** Un nombre à suivre dans le temps. Vigie en garde la dernière valeur de chaque jour, sous cet identifiant. */
+export interface Metric {
+  id: string;
+  label: string;
+  value: number;
+  unit: 'count' | 'percent' | 'bytes';
+}
+
+export interface Report {
+  v: 1;
+  version: string;
+  checks?: Check[];
+  backup?: Backup;
+  jobs?: Job[];
+  features?: Feature[];
+  /** Pour les applis qui ont des clients à gérer. `label` est leur nom au pluriel, par exemple « Clubs ». */
+  clients?: { label: string; items: Client[] };
+  metrics?: Metric[];
+  /** Usage depuis le rapport précédent, par exemple 12 « pages vues ». */
+  activity?: { label: string; count: number };
+}
+
+// ---------- Ce que l'écran reçoit ----------
+
+export type AppStatus = 'ok' | 'attention' | 'down' | 'silent' | 'waiting';
+export type Rubric = 'clients' | 'jobs' | 'features' | 'health' | 'metrics' | 'versions' | 'link';
+
+export const COLORS = ['terre', 'miel', 'rose', 'sauge', 'ciel', 'lilas', 'menthe', 'corail', 'ardoise'] as const;
+export type Color = (typeof COLORS)[number];
+
+export const ICONS = ['lune', 'raquette', 'flacon', 'tasse', 'feuille', 'route', 'photo', 'facture'] as const;
+export type IconName = (typeof ICONS)[number];
+
+export interface AppInput {
+  name: string;
+  color: Color;
+  icon: IconName;
+  healthUrl: string | null;
+}
+
+export interface Point {
+  appId: string;
+  rubric: Rubric;
+  key: string;
+  title: string;
+  why: string;
+  /** 3 : l'appli est touchée ; 2 : à régler vite ; 1 : à surveiller. */
+  weight: 1 | 2 | 3;
+}
+
+export interface AppView extends AppInput {
+  id: string;
+  status: AppStatus;
+  points: Point[];
+  report: Report | null;
+  reportAt: string | null;
+  refusal: { at: string; why: string } | null;
+  /** Champs du dernier rapport que Vigie ne connaît pas. Leur contenu n'est pas gardé. */
+  ignored: string[];
+  hasKey: boolean;
+  keyAt: string | null;
+  probe: { at: string; ok: boolean; ms: number } | null;
+  /** Part des contrôles réussis sur 30 jours, entre 0 et 1. */
+  uptime: number | null;
+  outages: { from: string; to: string | null }[];
+  /** 24 valeurs, de la plus ancienne heure à l'heure en cours. */
+  activity: { label: string; hours: number[] } | null;
+  versions: { version: string; since: string }[];
+}
+
+/** Le relevé d'un jour (UTC). Un jour sans aucune donnée est absent de la liste. */
+export interface DayView {
+  /** Par exemple « 2026-12-24 ». */
+  day: string;
+  metrics: Record<string, Omit<Metric, 'id'>>;
+  /** Total du jour, `null` si l'appli n'en envoie pas. */
+  activity: number | null;
+  /** Contrôles externes du jour, `null` s'il n'y en a pas eu. */
+  probes: { total: number; good: number } | null;
+}
+
+export interface State {
+  now: string;
+  apps: AppView[];
+}
+
+export interface LogEntry {
+  id: number;
+  at: string;
+  appId: string | null;
+  appName: string | null;
+  text: string;
+}
+
+/** Noms des canaux réglés sur le serveur. Leurs réglages ne sont jamais envoyés à l'écran. */
+export interface Notifications {
+  channels: string[];
+}
+
+export interface Delivery {
+  channel: string;
+  /** `null` si le message est parti. */
+  error: string | null;
+}

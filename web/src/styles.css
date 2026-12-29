@@ -1,0 +1,11 @@
+/*
+ * Styles communs plutôt que par composant : Angular injecterait ces derniers dans la page,
+ * ce que la politique de sécurité (public/_headers) interdit.
+ */
+@import '@fontsource-variable/gabarito/index.css';
+@import './styles/tokens.css';
+@import './styles/base.css';
+@import './styles/layout.css';
+@import './styles/home.css';
+@import './styles/detail.css';
+@import './styles/add.css';

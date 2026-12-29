@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import type { AppView, Report } from '../../shared/contract.ts';
+import { pointsOf, statusOf } from '../src/domain/status.ts';
+import { MIN, NOW } from './helpers.ts';
+
+const ago = (min: number) => new Date(NOW - min * MIN).toISOString();
+const HOUR = 60;
+
+function look(over: Partial<AppView> = {}, report: Partial<Report> = {}) {
+  const a = {
+    id: 'a',
+    name: 'Appli',
+    healthUrl: 'https://a.example',
+    reportAt: ago(1),
+    refusal: null,
+    ignored: [],
+    probe: { at: ago(1), ok: true, ms: 80 },
+    report: { v: 1 as const, version: '1', ...report },
+    ...over,
+  };
+  const points = pointsOf(a, NOW);
+  return { status: statusOf(a, points, NOW), titles: points.map((p) => p.title) };
+}
+
+describe('état d’une appli', () => {
+  it('va bien quand tout est frais et sans point', () => {
+    expect(look()).toEqual({ status: 'ok', titles: [] });
+  });
+
+  it('ne dit jamais « tout va bien » sans rapport récent', () => {
+    expect(look({ reportAt: ago(15) }).status).toBe('ok');
+    expect(look({ reportAt: ago(16) })).toEqual({ status: 'silent', titles: ['Plus de nouvelles'] });
+  });
+
+  it('attend le premier rapport', () => {
+    expect(look({ reportAt: null, report: null, probe: null })).toEqual({ status: 'waiting', titles: [] });
+  });
+
+  it('place la panne avant tout le reste, même sans rapport', () => {
+    const down = { at: ago(1), ok: false, ms: 0 };
+    expect(look({ probe: down }, { jobs: [{ id: 'j', label: 'Tâche', state: 'failed' }] })).toEqual({
+      status: 'down',
+      titles: ['Appli ne répond plus', 'Tâche'],
+    });
+    expect(look({ probe: down, reportAt: null, report: null }).status).toBe('down');
+    expect(look({ probe: down, reportAt: ago(60) }).status).toBe('down');
+  });
+
+  it('signale un contrôle externe arrêté au lieu de croire son dernier résultat', () => {
+    expect(look({ probe: { at: ago(21), ok: true, ms: 1 } })).toEqual({
+      status: 'attention',
+      titles: ['Le contrôle externe ne passe plus'],
+    });
+  });
+
+  it('signale un rapport refusé, puis l’oublie dès le suivant accepté', () => {
+    expect(look({ refusal: { at: ago(0), why: 'x' } })).toEqual({ status: 'attention', titles: ['Rapport refusé'] });
+    expect(look({ refusal: { at: ago(5), why: 'x' } }).status).toBe('ok');
+    expect(look({ refusal: { at: ago(5), why: 'x' }, reportAt: null, report: null }).status).toBe('attention');
+  });
+
+  it.each([
+    ['en retard', { lastAt: ago(27 * HOUR), maxAgeHours: 26, remoteOk: true }, ['Sauvegarde en retard']],
+    ['à l’heure', { lastAt: ago(25 * HOUR), maxAgeHours: 26, remoteOk: true }, []],
+    ['absente', { lastAt: null, maxAgeHours: 26, remoteOk: false }, ['Aucune sauvegarde']],
+    ['sans copie distante', { lastAt: ago(1), maxAgeHours: 26, remoteOk: false }, ['Pas de copie hors du serveur']],
+    ['non restaurable', { lastAt: ago(1), maxAgeHours: 26, remoteOk: true, restoreOk: false }, ['Test de restauration raté']],
+  ])('sauvegarde %s', (_, backup, titles) => {
+    expect(look({}, { backup }).titles).toEqual(titles);
+  });
+
+  it.each([
+    ['à l’heure', { state: 'ok', nextAt: ago(-60) }, []],
+    ['tout juste passée', { state: 'ok', nextAt: ago(15) }, []],
+    ['arrêtée', { state: 'ok', nextAt: ago(17) }, ['J']],
+    ['jamais partie', { state: 'never', nextAt: ago(3 * HOUR) }, ['J']],
+    ['inconnue et attendue', { state: 'unknown', nextAt: ago(3 * HOUR) }, ['J']],
+    ['inconnue après un redémarrage', { state: 'unknown', nextAt: ago(-60) }, []],
+    ['suspendue', { state: 'suspended', nextAt: ago(3 * HOUR) }, []],
+    ['en cours', { state: 'running', nextAt: ago(3 * HOUR) }, []],
+  ] as const)('tâche %s', (_, job, titles) => {
+    expect(look({}, { jobs: [{ id: 'j', label: 'J', ...job }] }).titles).toEqual(titles);
+  });
+
+  it('n’accuse pas les tâches d’une appli muette', () => {
+    expect(look({ reportAt: ago(60) }, { jobs: [{ id: 'j', label: 'J', state: 'ok', nextAt: ago(30) }] }).titles).toEqual([
+      'Plus de nouvelles',
+    ]);
+  });
+
+  it('signale les champs ignorés', () => {
+    expect(look({ ignored: ['mood'] })).toEqual({ status: 'attention', titles: ['Champs ignorés'] });
+  });
+
+  it('ne compte pas une fonction coupée ni une tâche suspendue comme un problème', () => {
+    expect(
+      look({}, { features: [{ id: 'f', label: 'F', state: 'off' }], jobs: [{ id: 'j', label: 'J', state: 'suspended' }] }).status,
+    ).toBe('ok');
+  });
+});

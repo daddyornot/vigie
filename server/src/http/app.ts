@@ -1,0 +1,142 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { COLORS, ICONS, type AppInput, type Delivery, type Notifications } from '../../../shared/contract.ts';
+import { hashKey, keyFrom, newKey } from '../domain/keys.ts';
+import { parseReport } from '../domain/report.ts';
+import { deliver } from '../notify/channels.ts';
+import type { Notifier } from '../notify/notifier.ts';
+import type { Store } from '../store/store.ts';
+
+/** Dit si la personne derrière la requête est le propriétaire. Toute erreur vaut non. */
+export type IsOwner = (request: Request) => Promise<boolean>;
+
+export interface Deps {
+  store: Store;
+  isOwner: IsOwner;
+  now: () => number;
+  /** Canaux de notification réglés sur ce serveur. */
+  channels?: readonly Notifier[];
+}
+
+const MAX_BYTES = 128 * 1024;
+/** Une clé volée ne doit pas pouvoir épuiser les écritures gratuites de la base. */
+const MIN_GAP = 30_000;
+
+/** Un an suffit à l'écran et borne la lecture. */
+const MAX_DAYS = 366;
+
+const BAD_INPUT = 'Vérifie le nom et l’adresse de contrôle : elle doit commencer par https://';
+const appInput: z.ZodType<AppInput> = z.strictObject({
+  name: z.string().trim().min(1).max(40),
+  color: z.enum(COLORS),
+  icon: z.enum(ICONS),
+  healthUrl: z
+    .url({ protocol: /^https$/ })
+    .max(300)
+    .nullable(),
+});
+
+export function createApp(deps: Deps): Hono {
+  const { store, now, channels = [] } = deps;
+  const app = new Hono();
+
+  app.use(async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Robots-Tag', 'noindex, nofollow');
+  });
+  app.onError((e, c) => {
+    console.error(e instanceof Error ? `${e.name}: ${e.message}` : 'erreur inconnue');
+    return c.json({ error: 'Erreur du tableau de bord.' }, 500);
+  });
+  app.notFound((c) => c.json({ error: 'Introuvable.' }, 404));
+
+  // ---------- Applis : une clé, un seul droit, déposer son rapport ----------
+
+  app.post('/ingest/report', async (c) => {
+    const key = keyFrom(c.req.header('Authorization'));
+    const sender = key && (await store.sender(await hashKey(key)));
+    if (!sender) return c.json({ error: 'Clé inconnue ou révoquée.' }, 401);
+    const at = now();
+    if (at - sender.lastAt < MIN_GAP) return c.json({ error: 'Trop de rapports. Un toutes les 5 minutes suffit.' }, 429);
+
+    const size = Number(c.req.header('Content-Length') ?? Number.NaN);
+    if (!Number.isFinite(size)) return c.json({ error: 'Taille du rapport manquante.' }, 411);
+    const parsed = size > MAX_BYTES ? ({ ok: false, why: 'Rapport de plus de 128 Ko.' } as const) : parseReport(await c.req.text());
+    if (!parsed.ok) {
+      await store.refuse(sender, parsed.why, at);
+      return c.json({ error: parsed.why }, 422);
+    }
+    await store.accept(sender, parsed.report, at, parsed.ignored);
+    return c.body(null, 204);
+  });
+
+  // ---------- Écran : réservé au propriétaire ----------
+
+  app.use('/api/*', async (c, next) => {
+    if (!(await deps.isOwner(c.req.raw).catch(() => false))) return c.json({ error: 'Accès refusé.' }, 401);
+    // Un autre site ne doit pas pouvoir agir avec la session ouverte dans le navigateur.
+    if (c.req.method !== 'GET' && c.req.header('Sec-Fetch-Site') !== 'same-origin') return c.json({ error: 'Requête refusée.' }, 403);
+    await next();
+  });
+
+  app.get('/api/state', async (c) => c.json(await store.state(now())));
+  app.get('/api/journal', async (c) => c.json(await store.journal(c.req.query('appli'))));
+
+  app.get('/api/apps/:id/history', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    const days = Number(c.req.query('days') ?? 90);
+    if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS) return c.json({ error: 'Période invalide.' }, 400);
+    return c.json(await store.history(found.id, days, now()));
+  });
+
+  app.get('/api/notifications', (c) => c.json<Notifications>({ channels: channels.map((n) => n.name) }));
+  app.post('/api/notifications/test', async (c) =>
+    c.json<Delivery[]>(
+      await deliver(channels, { title: 'Vigie : essai', body: 'Ce canal fonctionne. Rien n’est à régler.', priority: 'normal' }),
+    ),
+  );
+
+  app.post('/api/apps', async (c) => {
+    const input = appInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_INPUT }, 400);
+    const key = newKey();
+    const id = await store.addApp(input.data, await hashKey(key), now());
+    return c.json({ id, key }, 201);
+  });
+
+  app.put('/api/apps/:id', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    const input = appInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_INPUT }, 400);
+    await store.updateApp(found, input.data, now());
+    return c.body(null, 204);
+  });
+
+  app.post('/api/apps/:id/key', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    const key = newKey();
+    await store.setKey(found, await hashKey(key), now());
+    return c.json({ id: found.id, key }, 201);
+  });
+
+  app.delete('/api/apps/:id/key', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    await store.setKey(found, null, now());
+    return c.body(null, 204);
+  });
+
+  app.delete('/api/apps/:id', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    await store.removeApp(found, now());
+    return c.body(null, 204);
+  });
+
+  return app;
+}

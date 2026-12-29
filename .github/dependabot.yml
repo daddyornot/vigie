@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    ignore:
+      # Angular impose sa version de TypeScript : elle monte avec lui.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+    groups:
+      angular: { patterns: ['@angular/*', 'angular-eslint'] }
+      reste: { patterns: ['*'], exclude-patterns: ['@angular/*', 'angular-eslint'] }
+  - package-ecosystem: maven
+    directory: /clients/spring-boot
+    schedule: { interval: monthly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }

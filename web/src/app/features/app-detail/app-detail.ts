@@ -1,0 +1,67 @@
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
+import { Title } from '@angular/platform-browser';
+import { RouterLink } from '@angular/router';
+import { DashboardStore } from '../../core/dashboard-store';
+import { itemsOf, rubricsOf, statusLine, statusTone } from '../../core/rubrics';
+import { AppDisc } from '../../shared/app-disc';
+import { Icon } from '../../shared/icon';
+import { StatusLine } from '../../shared/status-line';
+import { ItemSheet } from './item-sheet';
+import { LinkPanel } from './link-panel';
+import { TrendsPanel } from './trends-panel';
+
+@Component({
+  selector: 'app-detail',
+  imports: [AppDisc, Icon, ItemSheet, LinkPanel, RouterLink, StatusLine, TrendsPanel],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class]': 'tint()' },
+  templateUrl: './app-detail.html',
+})
+export class AppDetail {
+  protected readonly store = inject(DashboardStore);
+  /** Lus dans l'adresse : /applis/:id/:rubric?voir=clé. Le bouton retour du navigateur marche donc partout. */
+  readonly id = input.required<string>();
+  readonly rubric = input<string>();
+  readonly voir = input<string>();
+
+  protected readonly app = computed(() => this.store.app(this.id()));
+  protected readonly tint = computed(() => {
+    const app = this.app();
+    return app ? `tinted tint-${app.color}` : '';
+  });
+  protected readonly status = computed(() => {
+    const app = this.app();
+    return app ? statusLine(app) : '';
+  });
+  protected readonly tone = computed(() => {
+    const app = this.app();
+    return app ? statusTone(app) : 'none';
+  });
+  protected readonly age = computed(() => {
+    const at = this.app()?.reportAt;
+    return at ? `Rapport ${this.store.since(at)}` : 'Aucun rapport reçu';
+  });
+  /** La racine du site contrôlé, pas l'adresse technique du contrôle. */
+  protected readonly site = computed(() => {
+    const url = this.app()?.healthUrl;
+    return url && URL.canParse(url) ? new URL(url).origin : '';
+  });
+  protected readonly rubrics = computed(() => {
+    const app = this.app();
+    return app ? rubricsOf(app, this.store.now()) : [];
+  });
+  protected readonly current = computed(() => this.rubrics().find((r) => r.id === this.rubric()) ?? this.rubrics()[0]);
+  protected readonly items = computed(() => {
+    const app = this.app();
+    const current = this.current();
+    return app && current ? itemsOf(app, current.id, this.store.now()).sort((x, y) => Number(y.bad) - Number(x.bad)) : [];
+  });
+  protected readonly item = computed(() => this.items().find((i) => i.key === this.voir()));
+
+  constructor() {
+    const title = inject(Title);
+    effect(() => {
+      title.setTitle(`${this.app()?.name ?? 'Appli introuvable'}, Vigie`);
+    });
+  }
+}

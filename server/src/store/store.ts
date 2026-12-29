@@ -1,0 +1,392 @@
+import type { AppInput, AppView, DayView, LogEntry, Report, State } from '../../../shared/contract.ts';
+import { pointsOf, statusOf } from '../domain/status.ts';
+import type { Db, Statement } from './db.ts';
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** Fenêtre de la disponibilité affichée. */
+const UPTIME_DAYS = 30;
+const KEEP_HISTORY_DAYS = 3 * 365;
+const KEEP_LOG_DAYS = 365;
+
+interface AppRow {
+  id: string;
+  name: string;
+  color: AppInput['color'];
+  icon: AppInput['icon'];
+  health_url: string | null;
+  key_hash: string | null;
+  key_at: number | null;
+  body: string | null;
+  received_at: number | null;
+  refused_at: number | null;
+  refused_why: string | null;
+  ignored: string | null;
+  probe_at: number | null;
+  probe_ok: number | null;
+  probe_ms: number | null;
+}
+
+export interface Sender {
+  id: string;
+  name: string;
+  /** Dernier envoi, accepté ou non. */
+  lastAt: number;
+  refused: boolean;
+}
+
+/** Un point à régler, vu par les notifications. */
+export interface Alert {
+  appId: string;
+  key: string;
+  title: string;
+  since: number;
+  announced: boolean;
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const isoOr = (ms: number | null) => (ms === null ? null : iso(ms));
+
+function group<T extends { app_id: string }>(rows: T[]): (id: string) => T[] {
+  const m = new Map<string, T[]>();
+  for (const r of rows) m.set(r.app_id, [...(m.get(r.app_id) ?? []), r]);
+  return (id) => m.get(id) ?? [];
+}
+
+export class Store {
+  private readonly db: Db;
+  constructor(db: Db) {
+    this.db = db;
+  }
+
+  private log(at: number, app: { id: string; name: string }, text: string): Statement {
+    return ['INSERT INTO log (at, app_id, app_name, text) VALUES (?, ?, ?, ?)', at, app.id, app.name, text];
+  }
+
+  async state(now: number): Promise<State> {
+    const [apps, days, outages, activity, versions] = await Promise.all([
+      this.db.all<AppRow>(
+        `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms
+         FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id ORDER BY a.created_at, a.id`,
+      ),
+      this.db.all<{ app_id: string; total: number; good: number }>(
+        'SELECT app_id, SUM(total) AS total, SUM(good) AS good FROM probe_day WHERE day > ? GROUP BY app_id',
+        Math.floor(now / DAY) - UPTIME_DAYS,
+      ),
+      this.db.all<{ app_id: string; from_at: number; to_at: number | null }>(
+        // Par appli : une appli bavarde ne doit pas effacer l'historique des autres.
+        `SELECT app_id, from_at, to_at FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY from_at DESC) AS n FROM outage)
+         WHERE n <= 5 ORDER BY from_at DESC`,
+      ),
+      this.db.all<{ app_id: string; hour: number; count: number }>('SELECT * FROM activity WHERE hour > ?', Math.floor(now / HOUR) - 24),
+      this.db.all<{ app_id: string; since: number; version: string }>(
+        `SELECT app_id, since, version FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY since DESC) AS n FROM version)
+         WHERE n <= 10 ORDER BY since DESC`,
+      ),
+    ]);
+    const daysOf = group(days),
+      outagesOf = group(outages),
+      activityOf = group(activity),
+      versionsOf = group(versions);
+
+    return {
+      now: iso(now),
+      apps: apps.map((a): AppView => {
+        const report = a.body ? (JSON.parse(a.body) as Report) : null;
+        const d = daysOf(a.id)[0];
+        const hours = Array<number>(24).fill(0);
+        for (const h of activityOf(a.id)) {
+          const i = h.hour - Math.floor(now / HOUR) + 23;
+          if (i >= 0 && i < 24) hours[i] = h.count;
+        }
+        const facts = {
+          id: a.id,
+          name: a.name,
+          color: a.color,
+          icon: a.icon,
+          healthUrl: a.health_url,
+          report,
+          reportAt: isoOr(a.received_at),
+          refusal: a.refused_at === null ? null : { at: iso(a.refused_at), why: a.refused_why ?? '' },
+          ignored: a.ignored ? (JSON.parse(a.ignored) as string[]) : [],
+          probe: a.health_url && a.probe_at !== null ? { at: iso(a.probe_at), ok: a.probe_ok === 1, ms: a.probe_ms ?? 0 } : null,
+        };
+        const points = pointsOf(facts, now);
+        return {
+          ...facts,
+          points,
+          status: statusOf(facts, points, now),
+          hasKey: a.key_hash !== null,
+          keyAt: isoOr(a.key_at),
+          uptime: d?.total ? d.good / d.total : null,
+          outages: outagesOf(a.id).map((o) => ({ from: iso(o.from_at), to: isoOr(o.to_at) })),
+          activity: report?.activity ? { label: report.activity.label, hours } : null,
+          versions: versionsOf(a.id).map((v) => ({ version: v.version, since: iso(v.since) })),
+        };
+      }),
+    };
+  }
+
+  /** Les relevés des derniers jours, aujourd'hui compris, du plus ancien au plus récent. */
+  async history(appId: string, days: number, now: number): Promise<DayView[]> {
+    const after = Math.floor(now / DAY) - days;
+    const [measures, probes] = await Promise.all([
+      this.db.all<{ day: number; metrics: string; activity: number | null }>(
+        'SELECT day, metrics, activity FROM history WHERE app_id = ? AND day > ?',
+        appId,
+        after,
+      ),
+      this.db.all<{ day: number; total: number; good: number }>(
+        'SELECT day, total, good FROM probe_day WHERE app_id = ? AND day > ?',
+        appId,
+        after,
+      ),
+    ]);
+    const byDay = new Map<number, DayView>();
+    const at = (day: number) => {
+      const view = byDay.get(day) ?? { day: iso(day * DAY).slice(0, 10), metrics: {}, activity: null, probes: null };
+      byDay.set(day, view);
+      return view;
+    };
+    for (const m of measures) Object.assign(at(m.day), { metrics: JSON.parse(m.metrics) as DayView['metrics'], activity: m.activity });
+    for (const p of probes) at(p.day).probes = { total: p.total, good: p.good };
+    return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+  }
+
+  /** Les 100 dernières lignes, toutes applis confondues ou pour une seule. */
+  async journal(appId?: string): Promise<LogEntry[]> {
+    const rows = await this.db.all<{ id: number; at: number; app_id: string | null; app_name: string | null; text: string }>(
+      `SELECT * FROM log ${appId === undefined ? '' : 'WHERE app_id = ?'} ORDER BY at DESC, id DESC LIMIT 100`,
+      ...(appId === undefined ? [] : [appId]),
+    );
+    return rows.map((r) => ({ id: r.id, at: iso(r.at), appId: r.app_id, appName: r.app_name, text: r.text }));
+  }
+
+  async find(id: string): Promise<{ id: string; name: string; healthUrl: string | null } | null> {
+    const sql = 'SELECT id, name, health_url AS healthUrl FROM app WHERE id = ?';
+    return (await this.db.all<{ id: string; name: string; healthUrl: string | null }>(sql, id))[0] ?? null;
+  }
+
+  // ---------- Applis ----------
+
+  async addApp(input: AppInput, keyHash: string, now: number): Promise<string> {
+    const base =
+      input.name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 40) || 'appli';
+    const taken = new Set((await this.db.all<{ id: string }>('SELECT id FROM app')).map((r) => r.id));
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    await this.db.write(
+      [
+        'INSERT INTO app (id, name, color, icon, health_url, created_at, key_hash, key_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        id,
+        input.name,
+        input.color,
+        input.icon,
+        input.healthUrl,
+        now,
+        keyHash,
+        now,
+      ],
+      this.log(now, { id, name: input.name }, 'Appli ajoutée'),
+    );
+    return id;
+  }
+
+  /** L'identifiant ne change pas, même si le nom change : l'historique et les liens restent valables. */
+  async updateApp(app: { id: string; name: string; healthUrl: string | null }, input: AppInput, now: number): Promise<void> {
+    const writes: Statement[] = [
+      [
+        'UPDATE app SET name = ?, color = ?, icon = ?, health_url = ? WHERE id = ?',
+        input.name,
+        input.color,
+        input.icon,
+        input.healthUrl,
+        app.id,
+      ],
+      this.log(now, { id: app.id, name: input.name }, input.name === app.name ? 'Appli modifiée' : `Appli renommée, avant : ${app.name}`),
+    ];
+    // Le dernier contrôle portait sur l'ancienne adresse : il ne dit rien de la nouvelle.
+    if (input.healthUrl !== app.healthUrl)
+      writes.push(
+        ['DELETE FROM probe WHERE app_id = ?', app.id],
+        ['UPDATE outage SET to_at = ? WHERE app_id = ? AND to_at IS NULL', now, app.id],
+      );
+    await this.db.write(...writes);
+  }
+
+  async setKey(app: { id: string; name: string }, keyHash: string | null, now: number): Promise<void> {
+    await this.db.write(
+      ['UPDATE app SET key_hash = ?, key_at = ? WHERE id = ?', keyHash, keyHash && now, app.id],
+      this.log(now, app, keyHash ? 'Clé remplacée' : 'Clé révoquée'),
+    );
+  }
+
+  async removeApp(app: { id: string; name: string }, now: number): Promise<void> {
+    // Écrit table par table : la suppression en cascade dépend d'un réglage de SQLite.
+    const children = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert'];
+    await this.db.write(
+      ...children.map((t): Statement => [`DELETE FROM ${t} WHERE app_id = ?`, app.id]),
+      ['DELETE FROM app WHERE id = ?', app.id],
+      this.log(now, app, 'Appli retirée'),
+    );
+  }
+
+  // ---------- Rapports ----------
+
+  async sender(keyHash: string): Promise<Sender | null> {
+    const [r] = await this.db.all<{ id: string; name: string; received_at: number | null; refused_at: number | null }>(
+      'SELECT a.id, a.name, r.received_at, r.refused_at FROM app a LEFT JOIN report r ON r.app_id = a.id WHERE a.key_hash = ?',
+      keyHash,
+    );
+    if (!r) return null;
+    const got = r.received_at ?? 0,
+      no = r.refused_at ?? 0;
+    return { id: r.id, name: r.name, lastAt: Math.max(got, no), refused: no > got };
+  }
+
+  async accept(app: Sender, report: Report, now: number, ignored: string[] = []): Promise<void> {
+    const [last] = await this.db.all<{ version: string }>(
+      'SELECT version FROM version WHERE app_id = ? ORDER BY since DESC LIMIT 1',
+      app.id,
+    );
+    const writes: Statement[] = [
+      [
+        'INSERT INTO report (app_id, body, received_at, ignored) VALUES (?, ?, ?, ?) ON CONFLICT (app_id) DO UPDATE SET body = excluded.body, received_at = excluded.received_at, ignored = excluded.ignored',
+        app.id,
+        JSON.stringify(report),
+        now,
+        ignored.length ? JSON.stringify(ignored) : null,
+      ],
+    ];
+    if (last?.version !== report.version)
+      writes.push(
+        ['INSERT INTO version (app_id, since, version) VALUES (?, ?, ?)', app.id, now, report.version],
+        this.log(now, app, `Version ${report.version} en ligne`),
+      );
+    if (report.activity)
+      writes.push([
+        'INSERT INTO activity (app_id, hour, count) VALUES (?, ?, ?) ON CONFLICT (app_id, hour) DO UPDATE SET count = count + excluded.count',
+        app.id,
+        Math.floor(now / HOUR),
+        report.activity.count,
+      ]);
+    if (report.activity || report.metrics?.length)
+      writes.push([
+        // json_patch : une mesure absente d'un rapport garde sa valeur du matin.
+        `INSERT INTO history (app_id, day, metrics, activity) VALUES (?, ?, ?, ?) ON CONFLICT (app_id, day) DO UPDATE SET
+           metrics = json_patch(metrics, excluded.metrics),
+           activity = COALESCE(activity + excluded.activity, activity, excluded.activity)`,
+        app.id,
+        Math.floor(now / DAY),
+        JSON.stringify(Object.fromEntries((report.metrics ?? []).map(({ id, ...m }) => [id, m]))),
+        report.activity?.count ?? null,
+      ]);
+    if (app.refused) writes.push(this.log(now, app, 'Rapports de nouveau acceptés'));
+    await this.db.write(...writes);
+  }
+
+  async refuse(app: Sender, why: string, now: number): Promise<void> {
+    const writes: Statement[] = [
+      [
+        'INSERT INTO report (app_id, refused_at, refused_why) VALUES (?, ?, ?) ON CONFLICT (app_id) DO UPDATE SET refused_at = excluded.refused_at, refused_why = excluded.refused_why',
+        app.id,
+        now,
+        why,
+      ],
+    ];
+    // Une ligne au premier refus, pas une toutes les 5 minutes.
+    if (!app.refused) writes.push(this.log(now, app, `Rapport refusé. ${why}`));
+    await this.db.write(...writes);
+  }
+
+  // ---------- Contrôle externe ----------
+
+  async targets(): Promise<{ id: string; name: string; url: string; down: boolean }[]> {
+    const rows = await this.db.all<{ id: string; name: string; url: string; down: number }>(
+      `SELECT id, name, health_url AS url, EXISTS (SELECT 1 FROM outage o WHERE o.app_id = app.id AND o.to_at IS NULL) AS down
+       FROM app WHERE health_url IS NOT NULL`,
+    );
+    return rows.map((r) => ({ ...r, down: r.down === 1 }));
+  }
+
+  async probed(app: { id: string; name: string; down: boolean }, ok: boolean, ms: number, now: number): Promise<void> {
+    const good = ok ? 1 : 0;
+    const writes: Statement[] = [
+      [
+        'INSERT INTO probe (app_id, at, ok, ms) VALUES (?, ?, ?, ?) ON CONFLICT (app_id) DO UPDATE SET at = excluded.at, ok = excluded.ok, ms = excluded.ms',
+        app.id,
+        now,
+        good,
+        ms,
+      ],
+      [
+        'INSERT INTO probe_day (app_id, day, total, good) VALUES (?, ?, 1, ?) ON CONFLICT (app_id, day) DO UPDATE SET total = total + 1, good = good + excluded.good',
+        app.id,
+        Math.floor(now / DAY),
+        good,
+      ],
+    ];
+    if (!ok && !app.down)
+      writes.push(['INSERT INTO outage (app_id, from_at) VALUES (?, ?)', app.id, now], this.log(now, app, 'Ne répond plus'));
+    if (ok && app.down)
+      writes.push(['UPDATE outage SET to_at = ? WHERE app_id = ? AND to_at IS NULL', now, app.id], this.log(now, app, 'Répond de nouveau'));
+    await this.db.write(...writes);
+  }
+
+  // ---------- Notifications ----------
+
+  async alerts(): Promise<Alert[]> {
+    const rows = await this.db.all<{ app_id: string; key: string; title: string; since: number; announced_at: number | null }>(
+      'SELECT * FROM alert ORDER BY since, key',
+    );
+    return rows.map((r) => ({ appId: r.app_id, key: r.key, title: r.title, since: r.since, announced: r.announced_at !== null }));
+  }
+
+  async watch(appId: string, points: { key: string; title: string }[], now: number): Promise<void> {
+    await this.writeAll(
+      points.map((p) => ['INSERT INTO alert (app_id, key, title, since) VALUES (?, ?, ?, ?)', appId, p.key, p.title, now]),
+    );
+  }
+
+  async announced(appId: string, keys: string[], now: number): Promise<void> {
+    await this.writeAll(keys.map((key) => ['UPDATE alert SET announced_at = ? WHERE app_id = ? AND key = ?', now, appId, key]));
+  }
+
+  async forget(appId: string, keys: string[]): Promise<void> {
+    await this.writeAll(keys.map((key) => ['DELETE FROM alert WHERE app_id = ? AND key = ?', appId, key]));
+  }
+
+  /** Une ligne par jour et par motif, pas une toutes les 5 minutes. */
+  async undelivered(channel: string, why: string, now: number): Promise<void> {
+    const text = `Notification non envoyée par ${channel} : ${why}`;
+    await this.db.write([
+      'INSERT INTO log (at, text) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM log WHERE text = ? AND at > ?)',
+      now,
+      text,
+      text,
+      now - DAY,
+    ]);
+  }
+
+  /** D1 refuse un lot vide. */
+  private async writeAll(statements: Statement[]): Promise<void> {
+    if (statements.length) await this.db.write(...statements);
+  }
+
+  /** Garde la base petite. Les versions restent : il y en a peu et leur date sert longtemps. */
+  async tidy(now: number): Promise<void> {
+    await this.db.write(
+      ['DELETE FROM probe_day WHERE day <= ?', Math.floor(now / DAY) - KEEP_HISTORY_DAYS],
+      ['DELETE FROM history WHERE day <= ?', Math.floor(now / DAY) - KEEP_HISTORY_DAYS],
+      ['DELETE FROM activity WHERE hour <= ?', Math.floor(now / HOUR) - 48],
+      ['DELETE FROM outage WHERE to_at IS NOT NULL AND to_at < ?', now - 90 * DAY],
+      ['DELETE FROM log WHERE at < ?', now - KEEP_LOG_DAYS * DAY],
+    );
+  }
+}

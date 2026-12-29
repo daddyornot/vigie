@@ -1,0 +1,78 @@
+<div class="page">
+  @if (app(); as a) {
+    <div class="app-title">
+      <app-disc [app]="a" />
+      <div class="stack">
+        <h1>{{ a.name }}</h1>
+        <p class="muted">{{ age() }}</p>
+      </div>
+      <app-status-line [tone]="tone()" [text]="status()" />
+      <div class="actions">
+        @if (site(); as s) {
+          <a class="button" [href]="s" target="_blank" rel="noreferrer"
+            ><app-icon name="open" />Ouvrir<span class="sr-only"> le site (nouvel onglet)</span></a
+          >
+        }
+        <a class="button" routerLink="/journal" [queryParams]="{ appli: a.id }"><app-icon name="journal" />Journal</a>
+        <a class="button" [routerLink]="['/applis', a.id, 'modifier']"><app-icon name="edit" />Modifier</a>
+      </div>
+    </div>
+
+    <nav class="tabs" aria-label="Rubriques">
+      @for (r of rubrics(); track r.id) {
+        <a
+          class="tab"
+          [routerLink]="['/applis', a.id, r.id]"
+          [class.on]="r.id === current()?.id"
+          [attr.aria-current]="r.id === current()?.id ? 'page' : null"
+        >
+          <app-icon [name]="r.icon" />{{ r.label }}
+          @if (r.bad) {
+            <span class="count">{{ r.bad }}<span class="sr-only"> à régler</span></span>
+          }
+        </a>
+      }
+    </nav>
+
+    @if (current()?.id === 'link') {
+      <app-link-panel [app]="a" />
+    } @else if (current()?.id === 'metrics') {
+      <app-trends-panel [app]="a" />
+    } @else if (items().length) {
+      <div class="split" [class.has-sheet]="item()">
+        <ul class="panel list" [attr.aria-label]="current()?.label">
+          @for (i of items(); track i.key) {
+            <li>
+              <a
+                class="row"
+                [routerLink]="['/applis', a.id, current()?.id]"
+                [queryParams]="{ voir: i.key }"
+                [class.on]="i === item()"
+                [attr.aria-current]="i === item() ? 'true' : null"
+              >
+                <span class="stack">
+                  <strong>{{ i.title }}</strong>
+                  <small>{{ i.sub }}</small>
+                </span>
+                @if (i.bad) {
+                  <app-icon class="bad" name="alert" /><span class="sr-only">À régler</span>
+                }
+                <span class="value">{{ i.value }}</span>
+                <app-icon class="chevron" name="chevron" />
+              </a>
+            </li>
+          }
+        </ul>
+        @if (item(); as i) {
+          <app-item-sheet [item]="i" />
+        }
+      </div>
+    } @else {
+      <p>Rien à montrer ici pour l’instant.</p>
+    }
+  } @else {
+    <h1>Appli introuvable</h1>
+    <p>Elle a peut-être été retirée.</p>
+    <a class="button start" routerLink="/">Revenir à l’accueil</a>
+  }
+</div>

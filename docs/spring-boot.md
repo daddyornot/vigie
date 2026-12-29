@@ -1,0 +1,99 @@
+# Brancher une appli Spring Boot
+
+Le starter envoie le rapport toutes les 5 minutes. Il demande Spring Boot 4.1 ou plus récent et Java 21 ou plus récent.
+
+## 1. La dépendance
+
+```xml
+<dependency>
+    <groupId>xyz.daddyornot</groupId>
+    <artifactId>vigie-spring-boot-starter</artifactId>
+    <version>0.1.0</version>
+</dependency>
+```
+
+## 2. La clé
+
+Dans Vigie, **Ajouter une appli** donne deux lignes. Les mettre dans les variables d'environnement du serveur de l'appli :
+
+```
+VIGIE_URL=https://vigie.mondomaine.fr
+VIGIE_KEY=vigie_…
+```
+
+Sans `VIGIE_KEY`, rien n'est envoyé : l'appli tourne normalement sur ton poste. Avec Docker Compose, ne pas oublier de les transmettre au conteneur (`environment`).
+
+**C'est fini.** Partent tout seuls :
+
+- la version de l'appli ;
+- les contrôles de santé d'Actuator, et le disque suivi dans le temps ;
+- le nombre de requêtes reçues ;
+- chaque batch Spring Batch : dernier passage, durée, éléments lus, écrits et ignorés, étape en échec, 5 derniers passages ;
+- chaque méthode `@Scheduled` qui passe au plus une fois par minute.
+
+Une méthode `@Scheduled` qui porte le nom d'un batch (`scheduleOrderCleanupJob` pour `orderCleanupJob`) lui donne ses horaires : Vigie sait alors signaler un batch qui ne passe plus.
+
+## 3. Les données métier : une annotation
+
+Sur une méthode sans paramètre de n'importe quel composant Spring, repository compris :
+
+```java
+interface ClubJpaRepository extends JpaRepository<ClubEntity, UUID> {
+
+    @Override
+    @VigieMetric("Clubs")
+    long count();
+}
+```
+
+| Annotation                  | La méthode rend | Dans Vigie                                                          |
+| --------------------------- | --------------- | ------------------------------------------------------------------- |
+| `@VigieMetric("Clubs")`     | un nombre       | un chiffre suivi dans le temps                                      |
+| `@VigieFeature("Tournois")` | vrai ou faux    | une fonction active ou coupée                                       |
+| `@VigieCheck("Paiements")`  | vrai ou faux    | un contrôle ; une exception vaut non                                |
+| `@VigieJob("Nettoyage")`    | peu importe     | le nom d'une tâche, à côté de `@Scheduled` ou d'un `@Bean` de batch |
+
+Sans `@VigieJob`, le nom est tiré du code : `ExpiredAccessPurgeJob.run` devient « Expired access purge ».
+
+L'historique est rangé sous « Classe.methode ». Avant de renommer une méthode, fixer l'ancien nom : `@VigieMetric(value = "Clubs", id = "ClubJpaRepository.count")`.
+
+## 4. Les listes : une classe, si besoin
+
+Pour ce qui se parcourt (fonctions en base, clients) ou pour les sauvegardes :
+
+```java
+@Component
+class MonVigie implements VigieReporter {
+
+    @Override
+    public void report(VigieReport r) {
+        flags.list().forEach(f -> r.feature(f.key(), f.label(), f.enabled()));
+        r.backup(lastBackup, Duration.ofHours(26), true);
+    }
+}
+```
+
+`r.job("orderCleanupJob")` complète un batch déjà trouvé : `.label("...")`, `.cron("...")`, ou `.suspended("...")`. **Un batch suspendu à la main doit être dit suspendu**, sinon Vigie le signale en retard.
+
+Ce que dit cette classe l'emporte sur les annotations, qui l'emportent sur ce qui est deviné.
+
+## Réglages facultatifs
+
+Dans `application.yaml` :
+
+```yaml
+vigie:
+  hidden: [mail, ExpiredAccessPurgeJob.run] # tâches ou contrôles à ne pas envoyer
+  checks:
+    stripe: Paiements # renomme un contrôle Actuator
+  jobs:
+    orderCleanupJob: Nettoyage des commandes # renomme une tâche sans toucher au code
+```
+
+## Ce qu'il faut savoir
+
+- **Aucune donnée personnelle.** Le starter n'envoie ni message d'erreur, ni détail d'Actuator, ni paramètre de batch. Un texte qui ressemble à un e-mail ou à un téléphone est bloqué, **mais pas un nom de personne**.
+- Si une classe ou une annotation échoue, le reste part quand même et Vigie affiche « Rapport incomplet ». Le nom de la partie en cause est donné ; l'erreur est dans les journaux de l'appli.
+- Spring oublie le dernier passage d'une méthode `@Scheduled` au redémarrage : elle s'affiche « Sans nouvelles » jusqu'au passage suivant. Si la méthode attrape elle-même ses erreurs, elle paraît réussie. Les batchs n'ont aucun de ces deux défauts.
+- Un batch encore « en cours » mais commencé avant le démarrage de l'appli est donné en échec : un arrêt l'a interrompu.
+- L'envoi a son propre fil et des délais courts. Un problème est écrit une seule fois dans les journaux, à la recherche de « Vigie ».

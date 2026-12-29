@@ -1,0 +1,112 @@
+:root {
+  /* light-dark() suit color-scheme : l'appareil par défaut, sinon le choix fait dans Réglages. */
+  color-scheme: light dark;
+  --font: 'Gabarito Variable', system-ui, sans-serif;
+  --page: light-dark(#fff, #1b0f17);
+  --surface: light-dark(#fff, #35212e);
+  --ink: light-dark(#35192b, #f7ebf1);
+  --on-ink: light-dark(#fff, #35192b);
+  --muted: light-dark(#6d5263, #cbb0c0);
+  --action: light-dark(#6b2350, #a8497f);
+  --action-hover: light-dark(#84305f, #b9578f);
+  --accent-text: light-dark(#6b2350, #f3aed1);
+  --accent-soft: light-dark(#f1d7e5, #55304a);
+  --gauge: light-dark(#6b2350, #dd7fb3);
+  --soft: light-dark(#f5eef2, #2c1a25);
+  --quiet: light-dark(#f8f2f5, #251520);
+  --hover: light-dark(#f5eef2, #3a2432);
+  --button: light-dark(#f3e9ef, #472c3d);
+  --raised: light-dark(#fff, #472c3d);
+  --button-hover: light-dark(#e8d5e0, #5a394e);
+  --selected: light-dark(#f1e4ec, #472c3d);
+  --track: light-dark(#eadfe6, #553c4b);
+  --field-line: light-dark(#8f7283, #a98a9b);
+  --bad: light-dark(#b8360f, #ff9270);
+  --on-bad: light-dark(#fff, #35192b);
+  --good: light-dark(#1d6b48, #74d3a5);
+  --notice: light-dark(#ffe4da, #552a1c);
+  --focus: light-dark(#2b6fe0, #8ab4ff);
+  --shadow: 0 18px 50px light-dark(rgb(53 25 43 / 0.26), rgb(0 0 0 / 0.6));
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* Une teinte par appli : fond, pastille, encre de la pastille, texte secondaire sur ce fond, barres.
+   La page d'une appli prend sa teinte en entier, en-tête compris. */
+.tint-terre,
+body:has(.tinted.tint-terre) {
+  --tint: light-dark(#fae6df, #3d2219);
+  --disc: #a94f35;
+  --disc-ink: #fff;
+  --muted: light-dark(#70483b, #e0b5a6);
+  --bar: light-dark(#a94f35, #d9795c);
+}
+.tint-miel,
+body:has(.tinted.tint-miel) {
+  --tint: light-dark(#fdf0bf, #3a2f0c);
+  --disc: #f5bd00;
+  --disc-ink: #35192b;
+  --muted: light-dark(#66531b, #d9c27c);
+  --bar: light-dark(#a07400, #f5bd00);
+}
+.tint-rose,
+body:has(.tinted.tint-rose) {
+  --tint: light-dark(#fce2eb, #3f1f2b);
+  --disc: #c44877;
+  --disc-ink: #fff;
+  --muted: light-dark(#80405a, #e3afc2);
+  --bar: light-dark(#c44877, #e0709a);
+}
+.tint-sauge,
+body:has(.tinted.tint-sauge) {
+  --tint: light-dark(#e3eed6, #263218);
+  --disc: #5b7a35;
+  --disc-ink: #fff;
+  --muted: light-dark(#4b5d36, #b9cda2);
+  --bar: light-dark(#5b7a35, #93b567);
+}
+.tint-ciel,
+body:has(.tinted.tint-ciel) {
+  --tint: light-dark(#dcecf8, #1a2f3e);
+  --disc: #2f76a8;
+  --disc-ink: #fff;
+  --muted: light-dark(#3c5a6e, #a9c9de);
+  --bar: light-dark(#2f76a8, #5ea6d8);
+}
+.tint-lilas,
+body:has(.tinted.tint-lilas) {
+  --tint: light-dark(#eae4f8, #2c2444);
+  --disc: #7558b5;
+  --disc-ink: #fff;
+  --muted: light-dark(#5b4d7c, #c6b8e8);
+  --bar: light-dark(#7558b5, #a48ae0);
+}
+.tint-menthe,
+body:has(.tinted.tint-menthe) {
+  --tint: light-dark(#d5f0e8, #17342d);
+  --disc: #1f7d69;
+  --disc-ink: #fff;
+  --muted: light-dark(#335f55, #a3d0c4);
+  --bar: light-dark(#1f7d69, #4fb59d);
+}
+.tint-corail,
+body:has(.tinted.tint-corail) {
+  --tint: light-dark(#ffdcd2, #45221a);
+  --disc: #cf4a2c;
+  --disc-ink: #fff;
+  --muted: light-dark(#80402f, #ecb3a4);
+  --bar: light-dark(#cf4a2c, #ef7d60);
+}
+.tint-ardoise,
+body:has(.tinted.tint-ardoise) {
+  --tint: light-dark(#e4e8ee, #272e38);
+  --disc: #53647a;
+  --disc-ink: #fff;
+  --muted: light-dark(#4c596a, #b9c4d2);
+  --bar: light-dark(#53647a, #8fa2ba);
+}

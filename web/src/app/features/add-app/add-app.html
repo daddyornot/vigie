@@ -1,0 +1,11 @@
+<div class="page">
+  @if (created(); as c) {
+    <h1>{{ c.name }} est ajoutée</h1>
+    <app-key-notice [key]="c.key" />
+    <p>Appli Spring Boot : ajoute aussi le starter Vigie à ses dépendances. Le premier rapport apparaîtra tout seul sur l’accueil.</p>
+    <a class="button start" [routerLink]="['/applis', c.id]">Voir {{ c.name }}</a>
+  } @else {
+    <h1>Ajouter une appli</h1>
+    <app-app-form action="Ajouter l’appli" failed="L’appli n’a pas été ajoutée. Vérifie les champs et réessaie." [save]="add" />
+  }
+</div>

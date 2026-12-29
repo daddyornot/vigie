@@ -1,0 +1,42 @@
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, DOCUMENT, inject } from '@angular/core';
+import { RouterOutlet } from '@angular/router';
+import { DashboardStore } from './core/dashboard-store';
+import { formatWhen } from './core/format';
+import { sessionEnded } from './core/session';
+import { ThemeChoice } from './core/theme';
+import { Navigation } from './layout/navigation';
+import { Search } from './layout/search';
+
+const REFRESH_EVERY = 120_000;
+
+@Component({
+  selector: 'app-root',
+  imports: [Navigation, RouterOutlet, Search],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './app.html',
+})
+export class App {
+  protected readonly store = inject(DashboardStore);
+  protected readonly ended = computed(() => sessionEnded(this.store.error()));
+  protected readonly asOf = computed(() => formatWhen(new Date(this.store.now()).toISOString(), Date.now()).toLowerCase());
+  private readonly document = inject(DOCUMENT);
+
+  constructor() {
+    // Applique dès l'ouverture le thème retenu.
+    inject(ThemeChoice);
+    // Rien ne part quand l'onglet est caché ; au retour, on actualise tout de suite.
+    const refresh = () => {
+      if (!this.document.hidden) this.store.refresh();
+    };
+    const timer = setInterval(refresh, REFRESH_EVERY);
+    this.document.addEventListener('visibilitychange', refresh);
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      this.document.removeEventListener('visibilitychange', refresh);
+    });
+  }
+
+  protected reload(): void {
+    this.document.defaultView?.location.reload();
+  }
+}

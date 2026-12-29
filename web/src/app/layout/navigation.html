@@ -1,0 +1,30 @@
+<nav class="nav" aria-label="Navigation">
+  <a class="nav-item" routerLink="/" [class.on]="onHome()" [attr.aria-current]="onHome() ? 'page' : null">
+    <app-icon name="home" /><span>Accueil</span>
+  </a>
+  <button type="button" class="nav-item" popovertarget="apps-menu" [class.on]="onApps()">
+    <app-icon name="apps" /><span>Applis</span>
+  </button>
+  <a class="nav-item" routerLink="/journal" [class.on]="onJournal()" [attr.aria-current]="onJournal() ? 'page' : null">
+    <app-icon name="journal" /><span>Journal</span>
+  </a>
+  <a class="nav-item" routerLink="/reglages" [class.on]="onSettings()" [attr.aria-current]="onSettings() ? 'page' : null">
+    <app-icon name="settings" /><span>Réglages</span>
+  </a>
+</nav>
+
+<div #menu popover id="apps-menu" class="menu" aria-label="Toutes les applis">
+  @for (app of store.apps(); track app.id) {
+    <a class="menu-item" [routerLink]="['/applis', app.id]" (click)="close()">
+      <app-disc [app]="app" />
+      <strong>{{ app.name }}</strong>
+      @if (app.points.length) {
+        <span class="count">{{ app.points.length }}<span class="sr-only"> à régler</span></span>
+      }
+    </a>
+  }
+  @if (!hasApps()) {
+    <p>Aucune appli pour l’instant.</p>
+  }
+  <a class="menu-item add-item" routerLink="/ajouter" (click)="close()"><app-icon name="plus" />Ajouter une appli</a>
+</div>

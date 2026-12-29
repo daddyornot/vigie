@@ -1,0 +1,69 @@
+import { HttpClient, httpResource } from '@angular/common/http';
+import { computed, inject, linkedSignal, Service } from '@angular/core';
+import type { AppInput, AppView, Point, State } from '@contract';
+import { firstValueFrom, tap } from 'rxjs';
+import { formatAgo, formatWhen } from './format';
+
+export interface NewKey {
+  id: string;
+  key: string;
+}
+
+/** L'état de toutes les applis. Une actualisation ratée garde les dernières données et le signale. */
+@Service()
+export class DashboardStore {
+  private readonly http = inject(HttpClient);
+  private readonly resource = httpResource<State>(() => '/api/state');
+
+  private readonly state = linkedSignal<State | undefined, State | undefined>({
+    source: () => (this.resource.hasValue() ? this.resource.value() : undefined),
+    computation: (fresh, previous) => fresh ?? previous?.value,
+  });
+
+  readonly error = this.resource.error;
+  readonly ready = computed(() => this.state() !== undefined);
+  readonly now = computed(() => Date.parse(this.state()?.now ?? '') || Date.now());
+  readonly apps = computed<AppView[]>(() => this.state()?.apps ?? []);
+  readonly points = computed<Point[]>(() =>
+    this.apps()
+      .flatMap((a) => a.points)
+      .sort((a, b) => b.weight - a.weight),
+  );
+
+  /** L'âge d'une donnée n'est sûr que si l'état est frais : après un échec, on donne l'heure. */
+  since(iso: string): string {
+    return this.error() ? formatWhen(iso, Date.now()).toLowerCase() : formatAgo(iso, this.now());
+  }
+
+  refresh(): void {
+    this.resource.reload();
+  }
+
+  app(id: string): AppView | undefined {
+    return this.apps().find((a) => a.id === id);
+  }
+
+  add(input: AppInput): Promise<NewKey> {
+    return this.send(this.http.post<NewKey>('/api/apps', input));
+  }
+
+  async update(id: string, input: AppInput): Promise<void> {
+    await this.send(this.http.put(`/api/apps/${id}`, input));
+  }
+
+  renewKey(id: string): Promise<NewKey> {
+    return this.send(this.http.post<NewKey>(`/api/apps/${id}/key`, null));
+  }
+
+  async revokeKey(id: string): Promise<void> {
+    await this.send(this.http.delete(`/api/apps/${id}/key`));
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.send(this.http.delete(`/api/apps/${id}`));
+  }
+
+  private send<T>(request: ReturnType<typeof this.http.get<T>>): Promise<T> {
+    return firstValueFrom(request.pipe(tap(() => this.refresh())));
+  }
+}

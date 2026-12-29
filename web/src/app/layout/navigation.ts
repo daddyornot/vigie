@@ -1,0 +1,31 @@
+import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, viewChild } from '@angular/core';
+import { isActive, Router, RouterLink } from '@angular/router';
+import { DashboardStore } from '../core/dashboard-store';
+import { AppDisc } from '../shared/app-disc';
+import { Icon } from '../shared/icon';
+
+@Component({
+  selector: 'app-navigation',
+  imports: [AppDisc, Icon, RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './navigation.html',
+})
+export class Navigation {
+  protected readonly store = inject(DashboardStore);
+  private readonly router = inject(Router);
+  private readonly menu = viewChild.required<ElementRef<HTMLElement>>('menu');
+
+  private readonly on = (path: string, paths: 'exact' | 'subset') =>
+    isActive(path, this.router, { paths, queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' });
+  protected readonly onHome = this.on('/', 'exact');
+  protected readonly onApps = this.on('/applis', 'subset');
+  protected readonly onJournal = this.on('/journal', 'exact');
+  private readonly adding = this.on('/ajouter', 'exact');
+  private readonly settings = this.on('/reglages', 'exact');
+  protected readonly onSettings = computed(() => this.adding() || this.settings());
+  protected readonly hasApps = computed(() => this.store.apps().length > 0);
+
+  protected close(): void {
+    this.menu().nativeElement.hidePopover();
+  }
+}

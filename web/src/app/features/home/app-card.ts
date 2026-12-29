@@ -1,0 +1,54 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import type { AppView } from '@contract';
+import { DashboardStore } from '../../core/dashboard-store';
+import { formatHour, formatNumber } from '../../core/format';
+import { rubricsOf, statusLine, statusTone } from '../../core/rubrics';
+import { AppDisc } from '../../shared/app-disc';
+import { Icon } from '../../shared/icon';
+import { StatusLine } from '../../shared/status-line';
+
+@Component({
+  selector: 'app-card',
+  imports: [AppDisc, Icon, RouterLink, StatusLine],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class]': '"card tint-" + app().color', '[class.open]': 'open()' },
+  templateUrl: './app-card.html',
+})
+export class AppCard {
+  private readonly store = inject(DashboardStore);
+  readonly app = input.required<AppView>();
+  readonly open = input.required<boolean>();
+  readonly toggled = output();
+
+  protected readonly rubrics = computed(() => rubricsOf(this.app(), this.store.now()));
+  protected readonly status = computed(() => statusLine(this.app()));
+  protected readonly tone = computed(() => statusTone(this.app()));
+  protected readonly summary = computed(() => {
+    const { reportAt } = this.app();
+    return reportAt ? `Rapport ${this.store.since(reportAt)}` : 'Aucun rapport reçu';
+  });
+  /** Heure survolée ou touchée : la légende donne alors sa valeur. */
+  protected readonly hour = signal<number | null>(null);
+  /** Au doigt, la valeur reste affichée une fois le doigt levé. */
+  protected leave(event: PointerEvent): void {
+    if (event.pointerType !== 'touch') this.hour.set(null);
+  }
+  protected readonly chart = computed(() => {
+    const a = this.app().activity;
+    if (!a) return null;
+    const top = Math.max(1, ...a.hours);
+    const last = a.hours.length - 1;
+    const hourAt = (i: number) => formatHour(this.store.now() - (last - i) * 3_600_000);
+    const sum = a.hours.reduce((x, y) => x + y, 0);
+    const total = `${formatNumber(sum)} ${a.label} en 24 heures`;
+    return {
+      total: sum ? `${total}, surtout vers ${hourAt(a.hours.indexOf(top))}` : total,
+      bars: a.hours.map((h, i) => ({
+        height: (h / top) * 100,
+        text: `${i === last ? 'Heure en cours' : `Vers ${hourAt(i)}`} : ${formatNumber(h)} ${a.label}`,
+      })),
+      ticks: [hourAt(0), hourAt(6), hourAt(12), hourAt(18), 'maintenant'],
+    };
+  });
+}

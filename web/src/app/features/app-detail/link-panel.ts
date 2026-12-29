@@ -1,0 +1,64 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
+import { Router } from '@angular/router';
+import type { AppView } from '@contract';
+import { DashboardStore } from '../../core/dashboard-store';
+import { formatWhen } from '../../core/format';
+import { ConfirmDialog } from '../../shared/confirm-dialog';
+import { KeyNotice } from '../../shared/key-notice';
+import { StatusLine } from '../../shared/status-line';
+
+@Component({
+  selector: 'app-link-panel',
+  imports: [ConfirmDialog, KeyNotice, StatusLine],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './link-panel.html',
+})
+export class LinkPanel {
+  private readonly store = inject(DashboardStore);
+  private readonly router = inject(Router);
+  readonly app = input.required<AppView>();
+
+  /** Oubliée dès qu'on passe à une autre appli. */
+  protected readonly newKey = linkedSignal<string, string>({
+    source: () => this.app().id,
+    // Sans cette comparaison, chaque actualisation effacerait la clé avant qu'elle soit copiée.
+    computation: (id, previous) => (previous?.source === id ? previous.value : ''),
+  });
+  protected readonly busy = signal(false);
+  protected readonly failure = signal('');
+  protected readonly problems = computed(() => this.app().points.filter((p) => p.rubric === 'link'));
+  protected readonly when = (iso: string | null) => (iso ? formatWhen(iso, this.store.now()) : 'Jamais');
+
+  protected renew(): Promise<void> {
+    return this.run(async () => {
+      const { key } = await this.store.renewKey(this.app().id);
+      this.newKey.set(key);
+    });
+  }
+
+  protected revoke(): Promise<void> {
+    return this.run(async () => {
+      await this.store.revokeKey(this.app().id);
+      this.newKey.set('');
+    });
+  }
+
+  protected remove(): Promise<void> {
+    return this.run(async () => {
+      await this.store.remove(this.app().id);
+      await this.router.navigateByUrl('/');
+    });
+  }
+
+  private async run(action: () => Promise<void>): Promise<void> {
+    this.busy.set(true);
+    this.failure.set('');
+    try {
+      await action();
+    } catch {
+      this.failure.set('L’action n’a pas abouti. Réessaie dans un instant.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}

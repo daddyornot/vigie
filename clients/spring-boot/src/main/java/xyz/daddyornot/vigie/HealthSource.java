@@ -1,0 +1,90 @@
+package xyz.daddyornot.vigie;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+import org.springframework.boot.health.contributor.CompositeHealthContributor;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthContributor;
+import org.springframework.boot.health.contributor.HealthContributors;
+import org.springframework.boot.health.contributor.HealthIndicator;
+import org.springframework.boot.health.contributor.Status;
+import xyz.daddyornot.vigie.VigieReport.Level;
+import xyz.daddyornot.vigie.VigieReport.Unit;
+
+/** Les contrôles d'Actuator. Leurs détails ne sont jamais envoyés : ils contiennent des messages d'erreur bruts. */
+final class HealthSource implements Part {
+
+    /** Ils parlent du démarrage de l'appli elle-même : si elle envoie ce rapport, ils n'apprennent rien. */
+    private static final Set<String> SKIPPED = Set.of("ping", "livenessState", "readinessState");
+
+    private static final Map<String, String> LABELS = Map.of(
+            "db", "Base de données",
+            "database", "Base de données",
+            "diskSpace", "Disque",
+            "mail", "E-mails",
+            "redis", "Redis",
+            "ssl", "Certificats");
+
+    private final Supplier<Stream<HealthContributors.Entry>> contributors;
+    private final Map<String, String> labels;
+
+    HealthSource(Supplier<Stream<HealthContributors.Entry>> contributors, Map<String, String> labels) {
+        this.contributors = contributors;
+        this.labels = labels;
+    }
+
+    @Override
+    public String name() {
+        return "santé";
+    }
+
+    @Override
+    public void report(VigieReport report) {
+        for (var entry : contributors.get().toList()) {
+            var name = entry.name();
+            if (SKIPPED.contains(name)) continue;
+            var label = labels.getOrDefault(name, LABELS.getOrDefault(name, name));
+            var health = read(entry.contributor());
+            if (name.equals("diskSpace") && disk(report, label, health)) continue;
+            var status = health.getStatus();
+            report.check(VigieReport.toId(name), label, level(status), words(status));
+        }
+    }
+
+    private static Health read(HealthContributor contributor) {
+        try {
+            return switch (contributor) {
+                case HealthIndicator one -> one.health();
+                case CompositeHealthContributor many -> many.stream()
+                        .map(e -> read(e.contributor()))
+                        .max((a, b) -> level(a.getStatus()).compareTo(level(b.getStatus())))
+                        .orElseGet(() -> Health.unknown().build());
+            };
+        } catch (RuntimeException e) {
+            return Health.unknown().build();
+        }
+    }
+
+    private static boolean disk(VigieReport report, String label, Health health) {
+        if (!(health.getDetails().get("total") instanceof Long total) || !(health.getDetails().get("free") instanceof Long free)) return false;
+        if (total <= 0) return false;
+        long used = Math.round(100d * (total - free) / total);
+        var level = level(health.getStatus());
+        report.check("disk", label, level, used + " % utilisé" + (level == Level.OK ? "" : ", presque plein"));
+        report.metric("disk", label, used, Unit.PERCENT);
+        return true;
+    }
+
+    private static Level level(Status status) {
+        if (Status.UP.equals(status)) return Level.OK;
+        return Status.DOWN.equals(status) || Status.OUT_OF_SERVICE.equals(status) ? Level.BAD : Level.WARN;
+    }
+
+    private static String words(Status status) {
+        if (Status.UP.equals(status)) return "Répond";
+        if (Status.DOWN.equals(status)) return "Ne répond pas";
+        return Status.OUT_OF_SERVICE.equals(status) ? "Hors service" : "État inconnu";
+    }
+}

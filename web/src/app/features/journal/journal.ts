@@ -1,0 +1,84 @@
+import { httpResource } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import type { AppView, LogEntry } from '@contract';
+import { DashboardStore } from '../../core/dashboard-store';
+import { formatDayName, formatTime } from '../../core/format';
+import { AppDisc } from '../../shared/app-disc';
+
+@Component({
+  selector: 'app-journal',
+  imports: [AppDisc, RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="page">
+      <h1>Journal</h1>
+      @if (store.apps().length > 1) {
+        <nav class="tabs" aria-label="Filtrer par appli">
+          <a class="tab" routerLink="/journal" [class.on]="!appli()" [attr.aria-current]="appli() ? null : 'true'">Toutes</a>
+          @for (a of store.apps(); track a.id) {
+            <a
+              class="tab"
+              routerLink="/journal"
+              [queryParams]="{ appli: a.id }"
+              [class.on]="a.id === appli()"
+              [attr.aria-current]="a.id === appli() ? 'true' : null"
+              >{{ a.name }}</a
+            >
+          }
+        </nav>
+      }
+      <p class="muted">Pannes, versions et changements, du plus récent au plus ancien.</p>
+      @if (entries.error()) {
+        <p role="alert">Le journal n’a pas pu être chargé.</p>
+        <button type="button" class="button start" (click)="entries.reload()">Réessayer</button>
+      } @else {
+        @for (d of days(); track d.name) {
+          <section class="day">
+            <h2>{{ d.name }}</h2>
+            <ul class="panel log">
+              @for (e of d.entries; track e.id) {
+                <li>
+                  @if (e.app; as app) {
+                    <app-disc [app]="app" />
+                  }
+                  <span class="stack">
+                    <strong>{{ e.text }}</strong>
+                    @if (e.app) {
+                      <small
+                        ><a [routerLink]="['/applis', e.appId]">{{ e.appName }}</a></small
+                      >
+                    } @else {
+                      <small>{{ e.appName }}</small>
+                    }
+                  </span>
+                  <time [attr.datetime]="e.at">{{ e.time }}</time>
+                </li>
+              }
+            </ul>
+          </section>
+        } @empty {
+          <p>{{ entries.isLoading() ? 'Chargement…' : 'Rien pour l’instant.' }}</p>
+        }
+      }
+    </div>
+  `,
+})
+export class Journal {
+  /** Lue dans l'adresse : /journal?appli=identifiant. */
+  readonly appli = input<string>();
+  protected readonly store = inject(DashboardStore);
+  protected readonly entries = httpResource<LogEntry[]>(() => {
+    const appli = this.appli();
+    return appli ? `/api/journal?appli=${encodeURIComponent(appli)}` : '/api/journal';
+  });
+  protected readonly days = computed(() => {
+    const days: { name: string; entries: (LogEntry & { time: string; app: AppView | undefined })[] }[] = [];
+    for (const e of this.entries.hasValue() ? this.entries.value() : []) {
+      const name = formatDayName(e.at, this.store.now());
+      if (days.at(-1)?.name !== name) days.push({ name, entries: [] });
+      days.at(-1)?.entries.push({ ...e, time: formatTime(e.at), app: e.appId ? this.store.app(e.appId) : undefined });
+    }
+    return days;
+  });
+}

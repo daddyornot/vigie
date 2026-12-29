@@ -1,0 +1,103 @@
+import type { AppStatus, AppView, Point } from '../../../shared/contract.ts';
+
+const MIN = 60_000;
+/** Trois rapports manqués de suite. */
+export const SILENT_AFTER = 15 * MIN;
+/** Une tâche peut durer et le rapport ne passe que toutes les 5 minutes. */
+export const LATE_AFTER = 15 * MIN;
+/** Au-delà, c'est le contrôle externe lui-même qui ne passe plus. */
+export const PROBE_STALE_AFTER = 20 * MIN;
+
+type Facts = Pick<AppView, 'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe'>;
+
+const age = (now: number, iso: string) => now - Date.parse(iso);
+
+export function since(ms: number): string {
+  const min = Math.floor(ms / MIN);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `${h} h`;
+  return `${Math.floor(h / 24)} jours`;
+}
+
+/** Tout ce qui demande une action, du plus grave au moins grave. */
+export function pointsOf(a: Facts, now: number): Point[] {
+  const out: Point[] = [];
+  const add = (weight: Point['weight'], rubric: Point['rubric'], key: string, title: string, why: string) =>
+    out.push({ appId: a.id, weight, rubric, key, title, why });
+
+  if (a.healthUrl && a.probe) {
+    if (age(now, a.probe.at) > PROBE_STALE_AFTER)
+      add(
+        2,
+        'health',
+        'probe',
+        'Le contrôle externe ne passe plus',
+        `Dernier contrôle il y a ${since(age(now, a.probe.at))}. L’état affiché n’est plus sûr.`,
+      );
+    else if (!a.probe.ok) add(3, 'health', 'probe', `${a.name} ne répond plus`, 'Le site n’a pas répondu au dernier contrôle externe.');
+  }
+
+  const refused = a.refusal && (!a.reportAt || a.refusal.at > a.reportAt) ? a.refusal : null;
+  if (refused) add(2, 'link', 'report', 'Rapport refusé', refused.why);
+  else if (a.reportAt && age(now, a.reportAt) > SILENT_AFTER)
+    add(
+      2,
+      'link',
+      'report',
+      'Plus de nouvelles',
+      `Dernier rapport il y a ${since(age(now, a.reportAt))}. Les détails affichés datent de ce moment.`,
+    );
+
+  if (a.ignored.length)
+    add(
+      1,
+      'link',
+      'ignored',
+      'Champs ignorés',
+      `Cette version de Vigie ne les connaît pas : ${a.ignored.join(', ')}. Le reste est bien suivi.`,
+    );
+
+  const r = a.report;
+  if (r) {
+    const b = r.backup;
+    if (b) {
+      if (!b.lastAt) add(2, 'health', 'backup', 'Aucune sauvegarde', 'L’appli n’a signalé aucune sauvegarde réussie.');
+      else if (age(now, b.lastAt) > b.maxAgeHours * 60 * MIN)
+        add(
+          2,
+          'health',
+          'backup',
+          'Sauvegarde en retard',
+          `La dernière date d’il y a ${since(age(now, b.lastAt))}, pour ${b.maxAgeHours} h prévues.`,
+        );
+      if (b.lastAt && !b.remoteOk)
+        add(2, 'health', 'backup', 'Pas de copie hors du serveur', 'La sauvegarde n’existe que sur le serveur de l’appli.');
+      if (b.restoreOk === false)
+        add(2, 'health', 'backup', 'Test de restauration raté', 'La dernière sauvegarde testée n’a pas pu être restaurée.');
+    }
+    for (const c of r.checks ?? []) if (c.level !== 'ok') add(c.level === 'bad' ? 2 : 1, 'health', `check:${c.id}`, c.label, c.value);
+    for (const j of r.jobs ?? []) {
+      if (j.state === 'failed') {
+        const why = j.failedStep ? `Arrêt à l’étape « ${j.failedStep} ».` : 'La dernière exécution a échoué.';
+        add(2, 'jobs', j.id, j.label, j.detail ?? why);
+      } else if (j.nextAt && a.reportAt && (j.state === 'ok' || j.state === 'never' || j.state === 'unknown')) {
+        // Comparé à l'heure du rapport : une appli muette n'a pas forcément des tâches en retard.
+        const late = age(Date.parse(a.reportAt), j.nextAt);
+        if (late > LATE_AFTER) add(2, 'jobs', j.id, j.label, `Cette tâche ne passe plus. Son passage est attendu depuis ${since(late)}.`);
+      }
+    }
+    for (const c of r.clients?.items ?? [])
+      if (c.status.level !== 'ok')
+        add(c.status.level === 'bad' ? 2 : 1, 'clients', c.id, `${c.name} : ${c.status.label.toLowerCase()}`, c.note ?? '');
+  }
+  return out.sort((x, y) => y.weight - x.weight);
+}
+
+/** « ok » exige des nouvelles récentes : sans elles, on ne sait pas, et on le dit. */
+export function statusOf(a: Facts, points: Point[], now: number): AppStatus {
+  if (points.some((p) => p.key === 'probe' && p.weight === 3)) return 'down';
+  if (!a.reportAt) return points.length ? 'attention' : 'waiting';
+  if (age(now, a.reportAt) > SILENT_AFTER) return 'silent';
+  return points.length ? 'attention' : 'ok';
+}

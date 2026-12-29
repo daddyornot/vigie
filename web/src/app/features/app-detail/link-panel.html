@@ -1,0 +1,64 @@
+<div class="link">
+  @if (newKey()) {
+    <app-key-notice [key]="newKey()" />
+  }
+
+  <section class="panel sheet" aria-labelledby="link-title">
+    <h2 id="link-title">Rapports et clé</h2>
+    @for (p of problems(); track p.title) {
+      <app-status-line tone="bad" [text]="p.title" />
+      <p>{{ p.why }}</p>
+    }
+    <dl class="facts">
+      <div>
+        <dt>Dernier rapport accepté</dt>
+        <dd>{{ when(app().reportAt) }}</dd>
+      </div>
+      <div>
+        <dt>Contrôle externe</dt>
+        <dd>{{ app().healthUrl ?? 'Aucune adresse' }}</dd>
+      </div>
+      <div>
+        <dt>Clé</dt>
+        <dd>{{ app().hasKey ? 'Créée : ' + when(app().keyAt) : 'Aucune' }}</dd>
+      </div>
+    </dl>
+    <div class="actions">
+      <button type="button" class="button" [disabled]="busy()" (click)="app().hasKey ? askRenew.open() : renew()">
+        {{ app().hasKey ? 'Remplacer la clé' : 'Créer une clé' }}
+      </button>
+      @if (app().hasKey) {
+        <button type="button" class="button" [disabled]="busy()" (click)="askRevoke.open()">Révoquer la clé</button>
+      }
+    </div>
+    <div class="danger">
+      <button type="button" class="button" [disabled]="busy()" (click)="askRemove.open()">Retirer de Vigie</button>
+      <small>Efface ses mesures ici. L’appli n’est pas touchée.</small>
+    </div>
+    @if (failure()) {
+      <p role="alert">{{ failure() }}</p>
+    }
+  </section>
+</div>
+
+<app-confirm-dialog
+  #askRenew
+  [question]="'Remplacer la clé de ' + app().name + ' ?'"
+  effect="L’ancienne cesse de marcher tout de suite. Les rapports reprennent quand la nouvelle est installée."
+  action="Remplacer la clé"
+  (confirmed)="renew()"
+/>
+<app-confirm-dialog
+  #askRevoke
+  [question]="'Révoquer la clé de ' + app().name + ' ?'"
+  effect="Vigie n’accepte plus ses rapports. L’appli elle-même n’est pas touchée."
+  action="Révoquer la clé"
+  (confirmed)="revoke()"
+/>
+<app-confirm-dialog
+  #askRemove
+  [question]="'Retirer ' + app().name + ' de Vigie ?'"
+  effect="Son dernier rapport et ses mesures sont effacés de Vigie. L’appli elle-même n’est pas touchée."
+  action="Retirer de Vigie"
+  (confirmed)="remove()"
+/>

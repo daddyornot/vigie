@@ -1,0 +1,247 @@
+.urgent {
+  padding: 24px 26px 20px;
+  border-radius: 36px;
+  background: var(--quiet);
+}
+.urgent .text-link {
+  margin-top: 8px;
+}
+.levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+.level {
+  flex: 1 1 380px;
+  min-width: 0;
+}
+.level h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 10px;
+}
+.level.hot h2 .icon {
+  color: var(--bad);
+}
+.points {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+  gap: 8px;
+}
+.point {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 100%;
+  padding: 12px 18px 12px 14px;
+  border-radius: 28px;
+  background: var(--surface);
+}
+.level.hot .point {
+  box-shadow: inset 0 0 0 2px var(--bad);
+}
+.level.hot .point strong {
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 18px 22px;
+  border-radius: 32px;
+  background: var(--tint);
+}
+.card.open {
+  padding: 26px 28px 20px;
+}
+.card .text-link {
+  align-self: flex-start;
+  margin: -12px 0 -6px 90px;
+}
+.card-top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.card-top .card-title {
+  flex: 1;
+  min-width: 0;
+}
+.card-top .card-head {
+  align-items: center;
+}
+.card-top .chevron {
+  order: -1;
+}
+.card-title {
+  font-size: inherit;
+  line-height: inherit;
+}
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 23px;
+  background: none;
+  font-weight: 400;
+}
+.card-head strong {
+  font-size: 20px;
+  line-height: 1.15;
+}
+.card.open .card-head strong {
+  font-size: 26px;
+}
+.card-head .chevron {
+  transition: transform 0.2s;
+}
+.card.open .chevron {
+  transform: rotate(90deg);
+}
+
+.bars {
+  display: flex;
+  height: 84px;
+  border-bottom: 1px solid var(--muted);
+}
+.bars span {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 2px;
+}
+.bars i {
+  flex: 1;
+  border-radius: 4px 4px 0 0;
+  background: var(--bar);
+}
+.bars i.now {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--bar);
+}
+.bars .on i {
+  background: var(--ink);
+}
+.axis {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  padding-top: 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+/* Chaque repère part du bord gauche de sa barre. */
+.chart .axis span {
+  grid-row: 1;
+  width: 0;
+  white-space: nowrap;
+}
+.chart .axis span:nth-child(1) {
+  grid-column: 1;
+}
+.chart .axis span:nth-child(2) {
+  grid-column: 7;
+}
+.chart .axis span:nth-child(3) {
+  grid-column: 13;
+}
+.chart .axis span:nth-child(4) {
+  grid-column: 19;
+}
+.chart .axis span:nth-child(5) {
+  grid-column: 20 / -1;
+  width: auto;
+  text-align: right;
+}
+.chart figcaption {
+  padding-top: 6px;
+}
+
+.rubrics {
+  display: grid;
+  gap: 2px;
+  margin: 0 -12px;
+}
+.rubric {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 14px 6px 12px;
+  border-radius: 23px;
+}
+.rubric .label {
+  flex: 1;
+}
+.rubric small {
+  text-align: right;
+}
+.rubric.alert {
+  background: var(--surface);
+}
+
+@media (hover: hover) {
+  .card-head:hover strong,
+  .rubric:hover .label,
+  .point:hover strong {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-decoration-thickness: 1px;
+  }
+}
+@media (max-width: 1100px) {
+  /* Pas la place à côté de « 18 h » : la barre en creux suffit. */
+  .chart .axis span:nth-child(5) {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .urgent {
+    margin: 0 -4px;
+    padding: 18px 12px 14px;
+    border-radius: 30px;
+  }
+  .urgent > .text-link {
+    margin-left: 10px;
+  }
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .card,
+  .card.open {
+    padding: 16px 18px;
+    border-radius: 26px;
+  }
+  .card .text-link {
+    margin-left: 59px;
+  }
+  .card-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .card-top .chevron {
+    order: 0;
+  }
+  .card-top .status {
+    padding-left: 59px;
+  }
+  .rubric small {
+    display: none;
+  }
+  .card.open .card-head strong {
+    font-size: 23px;
+  }
+}
