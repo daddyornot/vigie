@@ -30,7 +30,7 @@
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- La plus ancienne version utilisée par les applis. La CI vérifie aussi la plus récente. -->
-        <spring-boot.version>4.1.2</spring-boot.version>
+        <spring-boot.version>4.2.1</spring-boot.version>
     </properties>
 
     <dependencyManagement>
