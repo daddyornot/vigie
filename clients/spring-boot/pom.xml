@@ -29,8 +29,8 @@
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <!-- La plus ancienne version utilisée par les applis. La CI vérifie aussi la plus récente. -->
-        <spring-boot.version>4.1.2</spring-boot.version>
+        <!-- La plus récente. La CI essaie aussi le même jar avec la plus ancienne acceptée. -->
+        <spring-boot.version>4.2.1</spring-boot.version>
     </properties>
 
     <dependencyManagement>
@@ -106,7 +106,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.14.1</version>
+                <version>3.16.0</version>
                 <configuration>
                     <parameters>true</parameters>
                     <compilerArgs>
@@ -125,12 +125,12 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.5.4</version>
+                <version>3.7.0</version>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-source-plugin</artifactId>
-                <version>3.3.1</version>
+                <version>3.5.0</version>
                 <executions>
                     <execution>
                         <goals>

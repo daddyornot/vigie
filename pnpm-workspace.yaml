@@ -1,9 +1,9 @@
 packages:
   - server
   - web
-onlyBuiltDependencies:
-  - esbuild
-  - workerd
-  - lmdb
-  - msgpackr-extract
-  - '@parcel/watcher'
+allowBuilds:
+  esbuild: true
+  workerd: true
+  lmdb: true
+  msgpackr-extract: true
+  '@parcel/watcher': true

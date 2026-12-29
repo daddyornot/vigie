@@ -3,7 +3,7 @@
 Il faut :
 
 - un compte [Cloudflare](https://dash.cloudflare.com/sign-up) (l'offre gratuite suffit) avec un domaine dedans ;
-- Node 22.22.3 ou plus récent, et [pnpm](https://pnpm.io/fr/installation).
+- Node 26 ou plus récent, et [pnpm](https://pnpm.io/fr/installation).
 
 ```bash
 git clone https://github.com/daddyornot/vigie.git

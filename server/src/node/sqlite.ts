@@ -1,14 +1,15 @@
 import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Db, Statement } from '../store/db.ts';
 
-const MIGRATIONS = new URL('../../migrations/', import.meta.url);
+const MIGRATIONS = join(import.meta.dirname, '../../migrations');
 
 export const migrations = (): string[] =>
   readdirSync(MIGRATIONS)
     .filter((f) => f.endsWith('.sql'))
     .sort()
-    .map((f) => readFileSync(new URL(f, MIGRATIONS), 'utf8'));
+    .map((f) => readFileSync(join(MIGRATIONS, f), 'utf8'));
 
 /** Base en mémoire, pour la démonstration et les tests. */
 export function sqlite(): Db {

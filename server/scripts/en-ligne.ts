@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { fileURLToPath } from 'node:url';
 
 /** Installe Vigie sur Cloudflare, ou la met à jour. On peut la relancer autant de fois qu'on veut. */
 
@@ -163,8 +163,8 @@ function run(args: string[], input?: string): string {
   return quiet ? r.stdout : '';
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+if (import.meta.main) {
+  process.chdir(join(import.meta.dirname, '..'));
   const ask = async (question: string) => {
     // Ouvert le temps d'une question : sinon il disputerait le clavier à wrangler.
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
