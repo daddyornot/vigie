@@ -80,16 +80,25 @@ function follow(doc: Document, move: Move, transition: ViewTransition): void {
     forget();
     delete doc.documentElement.dataset['move'];
     delete doc.documentElement.dataset['way'];
+    doc.documentElement.style.removeProperty('--dy');
   };
   transition.finished.then(end, end);
 }
 
 const still = (doc: Document) => !('startViewTransition' in doc) || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** Change l'écran en fondu. Si un mouvement est déjà en cours, le changement s'y glisse sans le couper. */
+/** Change l'écran en fondu. */
 export function morph(doc: Document, move: Move, change: () => void): void {
-  if (running || still(doc)) {
+  if (still(doc) || (running && move === 'theme')) {
     change();
+    return;
+  }
+  if (running) {
+    // Des données arrivées en plein mouvement attendent sa fin : apparaître au milieu se verrait comme un éclair.
+    const next = () => {
+      morph(doc, move, change);
+    };
+    running.finished.then(next, next);
     return;
   }
   // Un double-clic arrête le premier fondu : ce n'est pas une erreur.
@@ -109,21 +118,24 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
   const injector = inject(Injector);
   const a = placeOf(from);
   const b = placeOf(to);
-  const move = moveOf(a, b);
+  let move = moveOf(a, b);
   forget();
   if (!move || still(doc)) {
     transition.skipTransition();
     return;
   }
-  const link = touched && performance.now() - touched.at < 2000 ? touched.link : undefined;
+  const back = inject(Router).currentNavigation()?.trigger === 'popstate';
+  const link = !back && touched && performance.now() - touched.at < 2000 ? touched.link : undefined;
   touched = undefined;
-  const find = (selector: string) => doc.querySelector(selector);
+  const find = (selector: string) => (selector ? doc.querySelector(selector) : null);
   const byKey = (attribute: string, key = '') => find(`[${attribute}="${CSS.escape(key)}"]`);
 
   // Avant : ce qui va se transformer.
   if (move === 'in') {
     const point = link?.closest('.point, .news-item');
     const start = point ?? byKey('data-app', b.app);
+    // Rien à agrandir, par exemple en revenant du journal : un passage ordinaire.
+    if (!start) move = 'page';
     name('stage', start);
     name('disc', start?.querySelector('.disc'));
     name(point ? 'title' : 'name', start?.querySelector('strong'));
@@ -133,19 +145,23 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
     name('disc', find('.app-title .disc'));
     name('name', find('.app-title h1'));
   }
-  if (move === 'in' || move === 'out' || move === 'page') name('page-old', find('.page'));
-  if (move === 'tab') name('pane-old', find('.pane'));
+  if (move === 'in' || move === 'out') name('page-old', find('.page'));
+  // Le même nom avant et après : le navigateur fond l'un dans l'autre sans jamais laisser voir le fond.
+  const same = move === 'page' ? '.page' : move === 'tab' ? '.pane' : '';
+  const topOf = () => find(same)?.getBoundingClientRect().top ?? 0;
+  const before = same && topOf();
+  if (same) name('content', find(same));
   if (move === 'open') {
-    const row = link?.closest('.row') ?? byKey('data-key', b.item);
-    name('sheet-old', find('.sheet'));
-    name('sheet', row);
-    name('title', row?.querySelector('strong'));
+    // Une fiche déjà ouverte change sur place ; sinon c'est la ligne qui grandit.
+    const row = find('.sheet') ? null : (link?.closest('.row') ?? byKey('data-key', b.item));
+    name('sheet', row ?? find('.sheet'));
+    name('title', row?.querySelector('strong') ?? find('.sheet h2'));
   }
   if (move === 'close') {
     name('sheet', find('.sheet'));
     name('title', find('.sheet h2'));
   }
-  doc.documentElement.dataset['way'] = wayTo(link);
+  doc.documentElement.dataset['way'] = back ? 'back' : wayTo(link);
   follow(doc, move, transition);
 
   // Après : ce qu'il est devenu. L'ancien écran est déjà photographié quand la navigation aboutit.
@@ -171,8 +187,12 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
             name('disc', card?.querySelector('.disc'));
             name('name', card?.querySelector('strong'));
           }
-          if (move === 'in' || move === 'out' || move === 'page') name('page-new', find('.page'));
-          if (move === 'tab') name('pane-new', find('.pane'));
+          if (move === 'in' || move === 'out') name('page-new', find('.page'));
+          if (same) {
+            // L'ancien contenu reste où on le voyait, même si la page n'est plus défilée pareil.
+            doc.documentElement.style.setProperty('--dy', `${Number(before) - topOf()}px`);
+            name('content', find(same));
+          }
           if (move === 'open') {
             name('sheet', find('.sheet'));
             name('title', find('.sheet h2'));

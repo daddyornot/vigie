@@ -24,6 +24,8 @@ Un élément se transforme en un autre : la carte devient la page de l'appli, la
 
 - Pour un nouveau trajet : un cas dans `moveOf`, puis les éléments de départ et d'arrivée dans `onNavigation`.
 - Pour remplacer des données : `morph(document, 'swap', …)`, en gardant les anciennes affichées jusqu'à l'arrivée des nouvelles. Jamais d'écran vide entre les deux.
+- Ce qui a déjà été reçu reste dans `core/kept.ts` : revenir sur un écran ne le recharge pas sous les yeux.
+- La position de la page est retrouvée par `core/scroll.ts`, avant la première image du passage.
 
 ## Couleurs sombres
 

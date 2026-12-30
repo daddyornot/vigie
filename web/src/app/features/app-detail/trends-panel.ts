@@ -4,6 +4,7 @@ import { ApplicationRef, ChangeDetectionStrategy, Component, computed, effect, i
 import type { AppView, DayView } from '@contract';
 import { Reload } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
+import { Kept } from '../../core/kept';
 import { RANGES, trendsOf, type Range } from '../../core/trends';
 import { morph } from '../../core/transitions';
 import { ActionButton } from '../../shared/action-button';
@@ -70,21 +71,30 @@ export class TrendsPanel {
   constructor() {
     const doc = inject(DOCUMENT);
     const view = inject(ApplicationRef);
+    const kept = inject(Kept);
     effect(() => {
-      const next = this.days.hasValue() ? { id: this.id(), range: untracked(this.range), days: this.days.value() } : null;
+      const id = this.id();
+      const range = this.range();
+      const received = this.days.hasValue() ? this.days.value() : undefined;
+      if (received) kept.keepHistory(id, range, received);
+      const days = received ?? kept.history(id, range);
       const before = untracked(this.shown);
-      if (!next) {
-        if (before && before.id !== this.id()) this.shown.set(null);
-      } else if (before?.id === next.id && before.range === next.range) {
-        this.shown.set(next);
-      } else {
-        queueMicrotask(() => {
-          morph(doc, 'swap', () => {
-            this.shown.set(next);
-            view.tick();
-          });
-        });
+      if (!days) {
+        if (before && before.id !== id) this.shown.set(null);
+        return;
       }
+      const next = { id, range, days };
+      if (before ? before.id === id && before.range === range : !received) {
+        this.shown.set(next);
+        return;
+      }
+      queueMicrotask(() => {
+        morph(doc, 'swap', () => {
+          // On a pu changer d'avis pendant l'attente.
+          if (this.id() === id && this.range() === range) this.shown.set(next);
+          view.tick();
+        });
+      });
     });
     // Un nouveau rapport ou un nouveau jour : les courbes suivent, comme l'en-tête.
     const fresh = computed(() => `${this.app().id} ${this.app().reportAt ?? ''} ${Math.floor(this.store.now() / 86_400_000)}`);

@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input } f
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
 import { DashboardStore } from '../../core/dashboard-store';
+import { Kept } from '../../core/kept';
 import { itemsOf, rubricsOf, statusLine, statusTone } from '../../core/rubrics';
 import { AppDisc } from '../../shared/app-disc';
 import { Icon } from '../../shared/icon';
@@ -59,6 +60,17 @@ export class AppDetail {
   protected readonly item = computed(() => this.items().find((i) => i.key === this.voir()));
 
   constructor() {
+    const kept = inject(Kept);
+    const id = computed(() => this.app()?.id);
+    effect((onCleanup) => {
+      const app = id();
+      const timer = setTimeout(() => {
+        if (app) kept.fetchHistory(app, 30);
+      }, 600);
+      onCleanup(() => {
+        clearTimeout(timer);
+      });
+    });
     const title = inject(Title);
     effect(() => {
       title.setTitle(`${this.app()?.name ?? 'Appli introuvable'}, Vigie`);

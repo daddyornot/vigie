@@ -1,9 +1,12 @@
+import { DOCUMENT } from '@angular/common';
 import { httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, ApplicationRef, effect, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AppView, LogEntry } from '@contract';
 import { Reload } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
+import { Kept } from '../../core/kept';
+import { morph } from '../../core/transitions';
 import { formatDayName, formatTime } from '../../core/format';
 import { ActionButton } from '../../shared/action-button';
 import { AppDisc } from '../../shared/app-disc';
@@ -89,17 +92,13 @@ export class Journal {
     return appli ? `/api/journal?appli=${encodeURIComponent(appli)}` : '/api/journal';
   });
   protected readonly retry = new Reload(this.entries);
-  /** Tout ce qui a déjà été reçu, par filtre : changer de filtre ne vide pas l'écran. */
-  private readonly received = linkedSignal<{ appli: string; entries: LogEntry[] | null }, Record<string, LogEntry[]>>({
-    source: () => ({ appli: this.appli() ?? '', entries: this.entries.hasValue() ? this.entries.value() : null }),
-    computation: (now, previous) => ({ ...previous?.value, ...(now.entries ? { [now.appli]: now.entries } : {}) }),
-  });
+  private readonly kept = inject(Kept);
   /** `undefined` : on ne sait pas encore. Un filtre qui ne trouve rien dans « Toutes » attend la réponse du serveur. */
   protected readonly shown = computed(() => {
     const appli = this.appli() ?? '';
-    const known = this.received()[appli];
+    const known = this.kept.journal()[appli];
     if (known) return known;
-    const some = this.received()['']?.filter((e) => e.appId === appli);
+    const some = this.kept.journal()['']?.filter((e) => e.appId === appli);
     return some?.length ? some : undefined;
   });
   protected readonly days = computed(() => {
@@ -111,4 +110,25 @@ export class Journal {
     }
     return days;
   });
+
+  constructor() {
+    const doc = inject(DOCUMENT);
+    const view = inject(ApplicationRef);
+    effect(() => {
+      if (!this.entries.hasValue()) return;
+      const appli = this.appli() ?? '';
+      const entries = this.entries.value();
+      const keep = () => {
+        this.kept.keepJournal(appli, entries);
+      };
+      if (untracked(this.shown)) keep();
+      else
+        queueMicrotask(() => {
+          morph(doc, 'swap', () => {
+            keep();
+            view.tick();
+          });
+        });
+    });
+  }
 }

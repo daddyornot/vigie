@@ -82,7 +82,7 @@
 }
 ::view-transition-old(stage),
 ::view-transition-old(sheet) {
-  animation: leave 0.2s linear both;
+  animation: leave 0.3s linear both;
 }
 /* Le nouveau fond est plein dès le départ, sous l'ancien qui s'efface : la couleur ne clignote pas. */
 ::view-transition-new(stage),
@@ -105,13 +105,11 @@
 ::view-transition-group(page-new) {
   z-index: 2;
 }
-::view-transition-old(page-old),
-::view-transition-old(pane-old),
-::view-transition-old(sheet-old) {
+::view-transition-old(page-old) {
   animation: leave 0.16s linear both;
 }
 ::view-transition-new(page-new) {
-  animation: enter 0.22s linear 0.22s both;
+  animation: enter 0.2s linear 0.12s both;
 }
 
 /* Vers une appli : l'écran d'où l'on vient reste en place jusqu'à être recouvert. */
@@ -145,34 +143,38 @@
   animation-duration: 0.1s;
 }
 
-/* Entre écrans et entre onglets : le contenu glisse du côté où l'on va. */
-[data-move='page']::view-transition-old(root),
-[data-move='page']::view-transition-new(root) {
-  animation-duration: 0.3s;
+/*
+ * Entre écrans et entre onglets : le contenu glisse du côté où l'on va. Les deux images se complètent à chaque instant
+ * (même durée, linéaire, plus-lighter) : ce qui est pareil des deux côtés ne pâlit pas.
+ */
+::view-transition-group(content) {
+  z-index: 2;
+  animation: none;
 }
-[data-move='page']::view-transition-old(page-old),
-[data-move='tab']::view-transition-old(pane-old) {
+::view-transition-old(content),
+::view-transition-new(content) {
+  mix-blend-mode: plus-lighter;
+}
+::view-transition-old(content) {
   animation:
-    leave 0.16s linear both,
+    leave 0.22s linear both,
     away var(--move) var(--ease) both;
 }
-[data-move='page']::view-transition-new(page-new),
-[data-move='tab']::view-transition-new(pane-new) {
+::view-transition-new(content) {
   animation:
-    enter 0.18s linear both,
+    enter 0.22s linear both,
     come var(--move) var(--ease) both;
 }
-
-/* Le reste de l'écran ne bouge pas : on montre tout de suite le nouveau, vivant. */
+[data-move='page']::view-transition-old(root),
+[data-move='page']::view-transition-new(root),
 [data-move='tab']::view-transition-old(root),
-[data-move='open']::view-transition-old(root),
-[data-move='close']::view-transition-old(root) {
-  display: none;
-}
 [data-move='tab']::view-transition-new(root),
+[data-move='open']::view-transition-old(root),
 [data-move='open']::view-transition-new(root),
+[data-move='close']::view-transition-old(root),
 [data-move='close']::view-transition-new(root) {
-  animation: none;
+  animation-duration: 0.22s;
+  animation-timing-function: linear;
 }
 
 [data-move='swap']::view-transition-old(root),
@@ -200,13 +202,16 @@
   }
 }
 @keyframes away {
+  from {
+    translate: 0 var(--dy, 0);
+  }
   to {
-    translate: calc(var(--dx, 1) * -40px) 0;
+    translate: calc(var(--dx, 1) * -24px) var(--dy, 0);
   }
 }
 @keyframes come {
   from {
-    translate: calc(var(--dx, 1) * 56px) 0;
+    translate: calc(var(--dx, 1) * 24px) 0;
   }
 }
 
