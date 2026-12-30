@@ -13,7 +13,7 @@ import { StatusLine } from '../../shared/status-line';
   selector: 'app-card',
   imports: [AppDisc, Fold, Icon, RouterLink, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[class]': '"card tint-" + app().color', '[class.open]': 'open()' },
+  host: { '[class]': '"card tint-" + app().color', '[class.open]': 'open()', '[attr.data-app]': 'app().id' },
   templateUrl: './app-card.html',
 })
 export class AppCard {

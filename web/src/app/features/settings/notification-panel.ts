@@ -5,11 +5,12 @@ import { firstValueFrom } from 'rxjs';
 import { Action } from '../../core/action';
 import { ActionButton } from '../../shared/action-button';
 import { StatusLine } from '../../shared/status-line';
+import { ChannelForm } from './channel-form';
 
-/** Les canaux réglés sur le serveur, et de quoi les essayer avant d'en avoir besoin. */
+/** Où Vigie prévient : régler chaque canal, et l'essayer avant d'en avoir besoin. */
 @Component({
   selector: 'app-notification-panel',
-  imports: [ActionButton, StatusLine],
+  imports: [ActionButton, ChannelForm, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (settings.hasValue()) {
@@ -27,13 +28,22 @@ import { StatusLine } from '../../shared/status-line';
               (click)="test()"
             />
           } @else {
-            <p>Aucun canal n’est réglé : Vigie ne te préviendra de rien.</p>
+            <p>Aucun canal n’est réglé : Vigie ne te préviendra de rien. Telegram est le plus simple.</p>
           }
           <div role="status">
             @for (d of results(); track d.channel) {
               <app-status-line [tone]="d.error ? 'bad' : 'good'" [text]="d.channel + ' : ' + (d.error ?? 'envoyé')" />
             }
           </div>
+          @if (settings.value().canSave) {
+            <ul class="channels">
+              @for (s of settings.value().setups; track s.id) {
+                <li><app-channel-form [setup]="s" (changed)="settings.reload()" /></li>
+              }
+            </ul>
+          } @else {
+            <p>Pour les régler ici, relance une fois la mise en ligne de Vigie : elle crée la clé qui les protège.</p>
+          }
         </div>
       </section>
     }

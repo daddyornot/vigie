@@ -1,11 +1,11 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { COLORS, ICONS, type AppInput, type Delivery, type Notifications } from '../../../shared/contract.ts';
+import { COLORS, ICONS, type AppInput, type Connection, type Delivery, type Notifications } from '../../../shared/contract.ts';
 import { hashKey, keyFrom, newKey } from '../domain/keys.ts';
 import { parseReport } from '../domain/report.ts';
 import { parseScript } from '../domain/script.ts';
 import { deliver } from '../notify/channels.ts';
-import type { Notifier } from '../notify/notifier.ts';
+import { Rejected, type NotificationCenter } from '../notify/center.ts';
 import type { Sender, Store } from '../store/store.ts';
 
 /** Dit si la personne derrière la requête est le propriétaire. Toute erreur vaut non. */
@@ -15,8 +15,7 @@ export interface Deps {
   store: Store;
   isOwner: IsOwner;
   now: () => number;
-  /** Canaux de notification réglés sur ce serveur. */
-  channels?: readonly Notifier[];
+  notifications: NotificationCenter;
 }
 
 const MAX_BYTES = 128 * 1024;
@@ -38,7 +37,7 @@ const appInput: z.ZodType<AppInput> = z.strictObject({
 });
 
 export function createApp(deps: Deps): Hono {
-  const { store, now, channels = [] } = deps;
+  const { store, now, notifications } = deps;
   const app = new Hono();
 
   app.use(async (c, next) => {
@@ -111,11 +110,30 @@ export function createApp(deps: Deps): Hono {
     return c.json(await store.history(found.id, days, now()));
   });
 
-  app.get('/api/notifications', (c) => c.json<Notifications>({ channels: channels.map((n) => n.name) }));
+  app.get('/api/notifications', async (c) => c.json<Notifications>(await notifications.view()));
   app.post('/api/notifications/test', async (c) =>
     c.json<Delivery[]>(
-      await deliver(channels, { title: 'Vigie : essai', body: 'Ce canal fonctionne. Rien n’est à régler.', priority: 'normal' }),
+      await deliver(await notifications.channels(), {
+        title: 'Vigie : essai',
+        body: 'Ce canal fonctionne. Rien n’est à régler.',
+        priority: 'normal',
+      }),
     ),
+  );
+
+  app.put('/api/notifications/:id', async (c) => {
+    const values = z.record(z.string(), z.string()).safeParse(await c.req.json().catch(() => null));
+    if (!values.success) return c.json({ error: 'Réglage illisible.' }, 400);
+    try {
+      const connection = await notifications.connect(c.req.param('id'), values.data);
+      return connection ? c.json<Connection>(connection) : await c.notFound();
+    } catch (e) {
+      if (e instanceof Rejected) return c.json({ error: e.message }, 422);
+      throw e;
+    }
+  });
+  app.delete('/api/notifications/:id', async (c) =>
+    (await notifications.disconnect(c.req.param('id'))) ? c.body(null, 204) : c.notFound(),
   );
 
   app.post('/api/apps', async (c) => {

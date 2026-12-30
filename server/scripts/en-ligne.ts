@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { createInterface } from 'node:readline/promises';
 const BASE = 'wrangler.jsonc';
 const LOCAL = 'wrangler.local.json';
 const DATABASE = 'vigie';
+const SETTINGS_KEY = 'SETTINGS_KEY';
 
 export interface Tools {
   /** Lance wrangler. Échoue par une exception. */
@@ -120,16 +122,23 @@ function findDatabase(t: Tools): string {
 
 async function setSecrets(t: Tools, domain: string): Promise<void> {
   const names = new Set((JSON.parse(t.wrangler(['secret', 'list', '-c', LOCAL])) as { name: string }[]).map((s) => s.name));
+  const values: Record<string, string> = {};
+  if (!names.has(SETTINGS_KEY)) {
+    // Chiffre les réglages faits dans Vigie. Personne n'a à la connaître : elle ne sert qu'au serveur.
+    values[SETTINGS_KEY] = randomBytes(32).toString('hex');
+    t.hide(values[SETTINGS_KEY]);
+  }
+  const save = () => Object.keys(values).length && t.wrangler(['secret', 'bulk', '-c', LOCAL], JSON.stringify(values));
   const missing = SECRETS.filter((s) => !names.has(s.name));
+  if (!missing.length || !t.ask) save();
   if (!missing.length) return;
   if (!t.ask) {
     t.say(`Page de connexion à régler. Il manque : ${missing.map((s) => s.name).join(', ')}. Voir docs/installer.md.`);
     return;
   }
   t.say(guide(domain));
-  const values: Record<string, string> = {};
   for (const s of missing) values[s.name] = await answer(t.ask, t.say, s.question, s.clean, s.valid);
-  t.wrangler(['secret', 'bulk', '-c', LOCAL], JSON.stringify(values));
+  save();
 }
 
 export async function goOnline(t: Tools): Promise<void> {

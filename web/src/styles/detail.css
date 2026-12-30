@@ -74,7 +74,6 @@
   flex-direction: column;
   gap: 18px;
   padding: 30px 32px 34px;
-  animation: slide 0.26s var(--ease);
 }
 .sheet h2 {
   font-size: 27px;
@@ -91,11 +90,6 @@
 }
 .sheet .close + h2 + .status {
   margin-top: -10px;
-}
-@keyframes slide {
-  from {
-    transform: translateX(24px);
-  }
 }
 
 .facts {
@@ -206,6 +200,11 @@
 .day h2 {
   padding: 0 0 8px 26px;
 }
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
 .trends {
   display: flex;
   flex-direction: column;
@@ -310,8 +309,45 @@
   padding: 24px 26px;
   background: var(--quiet);
 }
-.notifications .button {
+.notifications .button:not(.primary) {
   background: var(--raised);
+}
+.channels > li {
+  border-top: 1px solid var(--track);
+}
+.channels > li:last-child {
+  margin-bottom: -12px;
+}
+.channel {
+  display: block;
+}
+.channel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 70px;
+}
+.channel-head h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.channel .form {
+  gap: 18px;
+  padding: 4px 4px 24px;
+}
+.channel .form p {
+  padding: 0;
+  max-width: 62ch;
+}
+.channel .form label[for] {
+  font-size: 16px;
+}
+.waiting {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .log {

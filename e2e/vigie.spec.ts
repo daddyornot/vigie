@@ -137,7 +137,7 @@ test('une carte repliée n’est plus atteignable au clavier', async ({ page }) 
 
 test('un essai de notification montre l’envoi, puis la réussite ou l’échec', async ({ page }) => {
   await page.goto('/reglages');
-  const button = page.locator('app-notification-panel app-action-button');
+  const button = page.locator('app-notification-panel app-action-button').first();
   let error: string | null = null;
   await page.route('/api/notifications/test', async (route) => {
     await new Promise((done) => setTimeout(done, 300));
@@ -158,4 +158,48 @@ test('un formulaire incomplet ramène au champ à corriger', async ({ page }) =>
   await page.getByRole('button', { name: 'Ajouter l’appli' }).click();
   await expect(page.getByLabel('Nom')).toBeFocused();
   await expect(page.getByRole('button', { name: 'À corriger' })).toBeVisible();
+});
+
+test('des clics rapides pendant les passages ne laissent rien en suspens', async ({ page }) => {
+  const crashes: string[] = [];
+  page.on('pageerror', (e) => crashes.push(e.message));
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
+  await page.getByRole('link', { name: /AS Montclair : formule dépassée/ }).click();
+  await nav.getByRole('link', { name: 'Journal' }).click();
+  await nav.getByRole('link', { name: 'Réglages' }).click();
+  await nav.getByRole('link', { name: 'Journal' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Journal');
+  const leftovers = () =>
+    page.evaluate(() => document.querySelectorAll('[style*="view-transition-name"], html[data-move], html[data-way]').length);
+  await expect.poll(leftovers).toBe(0);
+  await page.goBack();
+  await page.goBack();
+  await expect.poll(leftovers).toBe(0);
+  expect(crashes).toEqual([]);
+});
+
+test('avec les mouvements réduits, les écrans changent sans passage', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('link', { name: /AS Montclair : formule dépassée/ }).click();
+  await expect(page.getByRole('heading', { name: 'AS Montclair' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset['move'])).toBeUndefined();
+});
+
+test('Telegram se règle avec son jeton et un appui sur « Démarrer »', async ({ page }) => {
+  await page.goto('/reglages');
+  await page.getByRole('button', { name: 'Régler Telegram' }).click();
+  const token = page.getByLabel('Jeton du robot');
+  await token.fill('123');
+  await page.getByRole('button', { name: 'Brancher' }).click();
+  await expect(page.getByRole('alert')).toContainText('incomplet');
+  await token.fill(`123456:${'A'.repeat(35)}`);
+  await expect(page.getByRole('button', { name: 'Brancher' })).toBeVisible();
+  await page.getByRole('button', { name: 'Brancher' }).click();
+  await expect(page.getByRole('link', { name: /Ouvrir mon robot/ })).toHaveAttribute('href', /^https:\/\/t\.me\/vigie_demo_bot\?start=/);
+  await expect(page.getByText(/Vigie te prévient sur .*Telegram/)).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Changer Telegram' }).click();
+  await expect(token).toHaveValue('');
+  await page.locator('.channel').first().getByRole('button', { name: 'Retirer' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer' }).click();
+  await expect(page.getByRole('button', { name: 'Régler Telegram' })).toBeVisible();
 });

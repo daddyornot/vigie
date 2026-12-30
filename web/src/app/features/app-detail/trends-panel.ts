@@ -1,9 +1,11 @@
 import { httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+import { ApplicationRef, ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import type { AppView, DayView } from '@contract';
 import { Reload } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
 import { RANGES, trendsOf, type Range } from '../../core/trends';
+import { morph } from '../../core/transitions';
 import { ActionButton } from '../../shared/action-button';
 import { TrendChart } from './trend-chart';
 
@@ -32,8 +34,12 @@ const NAMES: Record<Range, string> = { 30: '30 jours', 90: '3 mois', 365: '1 an'
         [state]="retry.step()"
         (click)="retry.ask()"
       />
-    } @else if (!days.hasValue()) {
-      <p role="status">Chargement…</p>
+    } @else if (!shown()) {
+      <p class="sr-only" role="status">Chargement…</p>
+      <div class="trend-grid" aria-hidden="true">
+        <div class="panel ghost"></div>
+        <div class="panel ghost"></div>
+      </div>
     } @else if (trends().length) {
       <div class="trend-grid">
         @for (t of trends(); track t.id) {
@@ -54,11 +60,32 @@ export class TrendsPanel {
   private readonly id = computed(() => this.app().id);
   protected readonly days = httpResource<DayView[]>(() => `/api/apps/${this.id()}/history?days=${this.range()}`);
   protected readonly retry = new Reload(this.days);
-  protected readonly trends = computed(() =>
-    this.days.hasValue() ? trendsOf(this.app(), this.days.value(), this.range(), this.store.now()) : [],
-  );
+  /** Les derniers relevés reçus et leur période : ils restent affichés tant que les suivants ne sont pas là. */
+  protected readonly shown = signal<{ id: string; range: Range; days: DayView[] } | null>(null);
+  protected readonly trends = computed(() => {
+    const shown = this.shown();
+    return shown ? trendsOf(this.app(), shown.days, shown.range, this.store.now()) : [];
+  });
 
   constructor() {
+    const doc = inject(DOCUMENT);
+    const view = inject(ApplicationRef);
+    effect(() => {
+      const next = this.days.hasValue() ? { id: this.id(), range: untracked(this.range), days: this.days.value() } : null;
+      const before = untracked(this.shown);
+      if (!next) {
+        if (before && before.id !== this.id()) this.shown.set(null);
+      } else if (before?.id === next.id && before.range === next.range) {
+        this.shown.set(next);
+      } else {
+        queueMicrotask(() => {
+          morph(doc, 'swap', () => {
+            this.shown.set(next);
+            view.tick();
+          });
+        });
+      }
+    });
     // Un nouveau rapport ou un nouveau jour : les courbes suivent, comme l'en-tête.
     const fresh = computed(() => `${this.app().id} ${this.app().reportAt ?? ''} ${Math.floor(this.store.now() / 86_400_000)}`);
     let seen: string | undefined;

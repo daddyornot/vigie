@@ -2,9 +2,16 @@ import { registerLocaleData } from '@angular/common';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import localeFr from '@angular/common/locales/fr';
 import { ApplicationConfig, LOCALE_ID, provideBrowserGlobalErrorListeners } from '@angular/core';
-import { provideRouter, withComponentInputBinding, withInMemoryScrolling, withViewTransitions } from '@angular/router';
+import {
+  provideRouter,
+  withComponentInputBinding,
+  PreloadAllModules,
+  withInMemoryScrolling,
+  withPreloading,
+  withViewTransitions,
+} from '@angular/router';
 import { routes } from './app.routes';
-import { keepStill } from './core/transitions';
+import { onNavigation } from './core/transitions';
 import { askForPlainRefusal } from './core/session';
 
 registerLocaleData(localeFr);
@@ -18,7 +25,9 @@ export const appConfig: ApplicationConfig = {
       routes,
       withComponentInputBinding(),
       withInMemoryScrolling({ scrollPositionRestoration: 'enabled' }),
-      withViewTransitions({ skipInitialTransition: true, onViewTransitionCreated: keepStill }),
+      // Les autres écrans arrivent en silence après le premier : y aller ne fait plus attendre.
+      withPreloading(PreloadAllModules),
+      withViewTransitions({ skipInitialTransition: true, onViewTransitionCreated: onNavigation }),
     ),
   ],
 };

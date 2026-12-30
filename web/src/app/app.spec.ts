@@ -69,7 +69,7 @@ describe('Vigie', () => {
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
     await requests();
     await requests();
-    http.expectOne('/api/notifications').flush({ channels: ['ntfy', 'Telegram'] });
+    http.expectOne('/api/notifications').flush({ channels: ['ntfy', 'Telegram'], canSave: true, setups: [] });
     await page.whenStable();
     expect(text()).toContain('ntfy et Telegram');
     element('.notifications button').click();
@@ -80,6 +80,48 @@ describe('Vigie', () => {
     await page.whenStable();
     expect(text()).toContain('ntfy : envoyé');
     expect(text()).toContain('Telegram : réponse 401');
+  });
+
+  it('branche un canal, et garde la saisie si le serveur la refuse', async () => {
+    await TestBed.inject(Router).navigateByUrl('/reglages');
+    const requests = async () => {
+      page.detectChanges();
+      await new Promise((done) => setTimeout(done));
+    };
+    const setup = {
+      id: 'telegram',
+      name: 'Telegram',
+      help: 'Colle le jeton.',
+      set: null,
+      fields: [{ name: 'JETON', label: 'Jeton', placeholder: '' }],
+    };
+    await requests();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
+    await requests();
+    await requests();
+    http.expectOne('/api/notifications').flush({ channels: [], canSave: true, setups: [setup] });
+    await page.whenStable();
+    expect(text()).toContain('Pas réglé');
+    element('.channel-head button').click();
+    const input = element('#JETON') as HTMLInputElement;
+    input.value = '123:abc';
+    input.dispatchEvent(new Event('input'));
+    const submit = () => element('.channel form').dispatchEvent(new Event('submit', { cancelable: true }));
+    submit();
+    const refused = http.expectOne('/api/notifications/telegram');
+    expect(refused.request.body).toEqual({ JETON: '123:abc' });
+    refused.flush({ error: 'Jeton refusé.' }, { status: 422, statusText: 'Refus' });
+    await page.whenStable();
+    expect(element('.channel [role=alert]').textContent).toContain('Jeton refusé.');
+    expect(input.value).toBe('123:abc');
+    submit();
+    http.expectOne('/api/notifications/telegram').flush({ done: true });
+    await requests();
+    await requests();
+    http.expectOne('/api/notifications').flush({ channels: ['Telegram'], canSave: true, setups: [{ ...setup, set: 'here' }] });
+    await page.whenStable();
+    expect(text()).toContain('Vigie te prévient sur Telegram');
+    expect(input.value).toBe('');
   });
 
   it('mène d’un point urgent à son détail', async () => {
