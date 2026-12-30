@@ -159,6 +159,30 @@ test('la recherche s’ouvre au clavier et mène aux réglages d’une appli', a
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Modifier Smash');
 });
 
+test('ouvre une appli d’un geste, depuis l’accueil ou la recherche', async ({ page, context }) => {
+  // Ces adresses inventées n'existent pas : on leur répond ici.
+  await context.route(/https:\/\/.*\.example/, (route) => route.fulfill({ body: 'ok' }));
+  const door = page.locator('.card[data-app=smash]').getByRole('link', { name: 'Ouvrir Smash, Espace d’exploitation' });
+  await expect(door).toHaveAttribute('href', 'https://smash.example/exploitation');
+  const search = page.getByRole('searchbox', { name: /^Chercher/ });
+  await search.fill('exploitation smash');
+  const [opened] = await Promise.all([context.waitForEvent('page'), search.press('Enter')]);
+  await expect(opened).toHaveURL('https://smash.example/exploitation');
+  await opened.close();
+  // Le nom seul mène d'abord à l'appli dans Vigie.
+  await search.fill('smash');
+  await expect(page.locator('.hits a').first()).toHaveAttribute('href', /^\/applis\/smash/);
+  await expect(page.locator('.hits')).toContainText('Ouvrir Site');
+});
+
+test('les rappels du mois sont sur l’accueil', async ({ page }) => {
+  await page
+    .getByRole('region', { name: 'À venir' })
+    .getByRole('link', { name: /Relire le registre/ })
+    .click();
+  await expect(page).toHaveURL('/applis/smash/reminders');
+});
+
 test('au doigt, la valeur d’une heure reste affichée', async ({ page, hasTouch }) => {
   test.skip(!hasTouch, 'Écran tactile seulement');
   await page.locator('.bars span').nth(12).tap();

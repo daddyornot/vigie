@@ -142,6 +142,7 @@ describe.each([
       ['POST', '/api/apps/x/reminders'],
       ['PUT', '/api/apps/x/reminders/1'],
       ['POST', '/api/apps/x/reminders/1/done'],
+      ['POST', '/api/apps/x/reminders/1/later'],
       ['DELETE', '/api/apps/x/reminders/1'],
       ['GET', '/api/inconnu'],
     ] as const)
@@ -372,6 +373,40 @@ describe.each([
         },
       };
       ({ id, key } = await add({ healthUrl: null }));
+    });
+
+    it('ne dit pas réglé un rappel repoussé, changé ou retiré, mais bien un rappel fait', async () => {
+      const path = `/api/apps/${id}/reminders`;
+      const input = { title: 'Tester une restauration', everyMonths: 3, dueOn: '2026-12-24' };
+      const raise = async () => {
+        await call('POST', path, input);
+        await pass();
+        await pass();
+        expect(sent).toMatchObject([{ title: 'L’Étoile : Tester une restauration' }]);
+        return `${path}/${(await view())[0]!.reminders.at(-1)!.id}`;
+      };
+      const one = await raise();
+      expect((await call('POST', `${one}/later`)).status).toBe(204);
+      expect((await view())[0]!.reminders[0]!.dueOn).toBe('2026-12-31');
+      // Un second clic ne repousse pas davantage.
+      expect((await call('POST', `${one}/later`)).status).toBe(204);
+      expect((await view())[0]!.reminders[0]!.dueOn).toBe('2026-12-31');
+      await pass();
+      expect(sent).toEqual([]);
+      await call('DELETE', one);
+
+      await call('PUT', await raise(), { ...input, dueOn: '2027-01-02' });
+      await pass();
+      expect(sent).toEqual([]);
+      await call('DELETE', `${path}/${(await view())[0]!.reminders[0]!.id}`);
+
+      await call('DELETE', await raise());
+      await pass();
+      expect(sent).toEqual([]);
+
+      await call('POST', `${await raise()}/done`);
+      await pass();
+      expect(sent).toMatchObject([{ title: 'L’Étoile : réglé' }]);
     });
 
     it('prévient une fois au deuxième passage, puis une fois quand c’est réglé', async () => {

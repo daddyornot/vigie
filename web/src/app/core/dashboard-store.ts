@@ -86,6 +86,10 @@ export class DashboardStore {
     await this.send(this.http.post(`/api/apps/${id}/reminders/${reminder}/done`, null));
   }
 
+  async reminderLater(id: string, reminder: number): Promise<void> {
+    await this.send(this.http.post(`/api/apps/${id}/reminders/${reminder}/later`, null));
+  }
+
   async removeReminder(id: string, reminder: number): Promise<void> {
     await this.send(this.http.delete(`/api/apps/${id}/reminders/${reminder}`));
   }

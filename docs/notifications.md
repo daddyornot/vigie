@@ -5,6 +5,7 @@ Vigie prévient quand un problème apparaît, puis quand il est réglé. Jamais 
 - Un problème doit être vu à **deux passages de suite** : le message arrive 5 à 10 minutes après le début. Un redémarrage ne réveille personne.
 - Appli qui ne répond plus : urgent. Autre adresse qui ne répond plus, tâche en échec ou en retard, sauvegarde en retard, rappel à faire, plus de nouvelles : normal. Problème réglé : discret.
 - Un point mineur (à surveiller) reste dans Vigie, sans message.
+- Un rappel repoussé, changé ou retiré ne fait pas partir « réglé » : seul **C'est fait** le dit.
 - Un seul message par appli et par passage, même avec plusieurs problèmes.
 
 Une alerte de staging commence par « [Staging] » et n'est jamais urgente. L'environnement se choisit dans la fiche de l'appli, **Modifier**.

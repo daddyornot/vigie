@@ -245,6 +245,12 @@ describe('Vigie', () => {
     });
     await show([app], '/applis/phare/reminders');
     expect(element('.reminder').textContent).toContain('À faire depuis 4 jours.');
+    [...(page.nativeElement as HTMLElement).querySelectorAll('button')].find((b) => b.textContent.includes('Dans une semaine'))!.click();
+    await sent();
+    http.expectOne({ method: 'POST', url: '/api/apps/phare/reminders/7/later' }).flush(null, { status: 500, statusText: 'Panne' });
+    await sent();
+    await page.whenStable();
+    expect(element('.reminder [role=alert]').textContent).toContain('n’a pas abouti');
     element('.reminder app-action-button button').click();
     await sent();
     http.expectOne({ method: 'POST', url: '/api/apps/phare/reminders/7/done' }).flush(null);

@@ -3,10 +3,12 @@ import { RouterLink } from '@angular/router';
 import { ENVS, type AppStatus } from '@contract';
 import { Reload } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
-import { ENV_NAME } from '../../core/env';
+import { ENV_NAME, labelOf } from '../../core/env';
 import { plural } from '../../core/format';
+import { upcomingOf } from '../../core/reminders';
 import { headline } from '../../core/rubrics';
 import { ActionButton } from '../../shared/action-button';
+import { AppDisc } from '../../shared/app-disc';
 import { Eye, type Look } from '../../shared/eye';
 import { Icon } from '../../shared/icon';
 import { LiveText } from '../../shared/live-text';
@@ -19,7 +21,7 @@ const SHOWN = 4;
 
 @Component({
   selector: 'app-home',
-  imports: [ActionButton, AppCard, Eye, Icon, LiveText, PointList, RouterLink],
+  imports: [ActionButton, AppCard, AppDisc, Eye, Icon, LiveText, PointList, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './home.html',
 })
@@ -54,6 +56,9 @@ export class Home {
     const n = this.store.points().length;
     return n > SHOWN ? `Voir les ${plural(n, 'point', 'points')} à régler` : '';
   });
+  protected readonly upcoming = computed(() =>
+    upcomingOf(this.store.apps(), this.store.now()).map((u) => ({ ...u, label: labelOf(u.app) })),
+  );
   /** Les applis qui ont besoin de toi d'abord ; à égalité, l'ordre d'ajout. */
   private readonly apps = computed(() => this.store.apps().toSorted((a, b) => ORDER[a.status] - ORDER[b.status]));
   /** La production d'abord. Sans staging, pas de titre : il n'y a rien à distinguer. */

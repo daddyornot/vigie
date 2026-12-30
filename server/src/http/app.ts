@@ -207,6 +207,13 @@ export function createApp(deps: Deps): Hono {
     return c.body(null, 204);
   });
 
+  app.post('/api/apps/:id/reminders/:reminder/later', async (c) => {
+    const found = await reminderOf(c);
+    if (!found) return c.notFound();
+    await store.remindedLater(found.app, found.reminder, now());
+    return c.body(null, 204);
+  });
+
   app.delete('/api/apps/:id/reminders/:reminder', async (c) => {
     const found = await reminderOf(c);
     if (!found) return c.notFound();

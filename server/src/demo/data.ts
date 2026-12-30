@@ -246,7 +246,7 @@ const APPS: {
     report: smash,
     ms: 95,
     reminders: [
-      { title: 'Relire le registre des traitements', everyMonths: 12, inDays: 41 },
+      { title: 'Relire le registre des traitements', everyMonths: 12, inDays: 12 },
       { title: 'Tester une restauration', everyMonths: 3, inDays: 88 },
     ],
   },

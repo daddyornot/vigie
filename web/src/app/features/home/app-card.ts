@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { RouterLink } from '@angular/router';
 import type { AppView } from '@contract';
 import { DashboardStore } from '../../core/dashboard-store';
+import { mainLinkOf } from '../../core/links';
 import { formatHour, formatNumber } from '../../core/format';
 import { rubricsOf, statusLine, statusTone } from '../../core/rubrics';
 import { AppDisc } from '../../shared/app-disc';
@@ -29,6 +30,7 @@ export class AppCard {
   readonly open = input.required<boolean>();
   readonly toggled = output();
 
+  protected readonly main = computed(() => mainLinkOf(this.app()));
   protected readonly rubrics = computed(() => rubricsOf(this.app(), this.store.now()));
   protected readonly status = computed(() => statusLine(this.app()));
   protected readonly tone = computed(() => statusTone(this.app()));

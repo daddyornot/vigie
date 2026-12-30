@@ -3,7 +3,7 @@ import type { AppView, ReminderView } from '@contract';
 import { Action } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
 import { formatDay } from '../../core/format';
-import { rhythmName } from '../../core/reminders';
+import { noonOf, rhythmName } from '../../core/reminders';
 import { ActionButton } from '../../shared/action-button';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { StatusLine } from '../../shared/status-line';
@@ -25,6 +25,9 @@ import { StatusLine } from '../../shared/status-line';
     </span>
     <span class="actions">
       <app-action-button icon="check" label="C’est fait" done="Noté" [primary]="!!due()" [state]="finishing.step()" (click)="finish()" />
+      @if (due()) {
+        <app-action-button icon="jobs" label="Dans une semaine" done="Repoussé" [state]="delaying.step()" (click)="delay()" />
+      }
       <button type="button" class="button" (click)="edit.emit()">
         Modifier<span class="sr-only"> {{ reminder().title }}</span>
       </button>
@@ -51,12 +54,13 @@ export class ReminderRow {
   readonly edit = output();
 
   protected readonly finishing = new Action();
+  protected readonly delaying = new Action();
   protected readonly failure = signal('');
   /** C'est le serveur qui juge l'échéance passée. */
   protected readonly due = computed(() => this.app().points.find((p) => p.key === `reminder:${this.reminder().id}`)?.why ?? '');
   protected readonly when = computed(() => {
-    const { everyMonths, dueOn } = this.reminder();
-    return `${rhythmName(everyMonths)}, ${this.due() ? 'prévu' : 'prochaine fois'} le ${this.day(`${dueOn}T12:00:00Z`)}`;
+    const r = this.reminder();
+    return `${rhythmName(r.everyMonths)}, ${this.due() ? 'prévu' : 'prochaine fois'} le ${this.day(noonOf(r))}`;
   });
   protected readonly last = computed(() => {
     const { doneAt } = this.reminder();
@@ -71,6 +75,10 @@ export class ReminderRow {
     return this.run(() => this.finishing.run(() => this.store.reminderDone(this.app().id, this.reminder().id)));
   }
 
+  protected delay(): Promise<void> {
+    return this.run(() => this.delaying.run(() => this.store.reminderLater(this.app().id, this.reminder().id)));
+  }
+
   protected remove(): Promise<void> {
     return this.run(() =>
       this.store.removeReminder(this.app().id, this.reminder().id).then(
@@ -81,7 +89,7 @@ export class ReminderRow {
   }
 
   private async run(work: () => Promise<boolean>): Promise<void> {
-    if (this.finishing.step() === 'busy') return;
+    if (this.finishing.step() === 'busy' || this.delaying.step() === 'busy') return;
     this.failure.set('');
     if (!(await work())) this.failure.set('L’action n’a pas abouti. Réessaie dans un instant.');
   }

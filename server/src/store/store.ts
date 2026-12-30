@@ -14,7 +14,7 @@ import type {
   State,
   StateChange,
 } from '../../../shared/contract.ts';
-import { dayOf, dueAt, nextDue } from '../domain/reminder.ts';
+import { dayOf, dueAt, nextDue, nextWeek } from '../domain/reminder.ts';
 import type { ScriptRun } from '../domain/script.ts';
 import { pointsOf, statusOf } from '../domain/status.ts';
 import type { Db, Statement } from './db.ts';
@@ -647,14 +647,15 @@ export class Store {
     return true;
   }
 
-  async reminder(appId: string, id: number): Promise<{ id: number; title: string; everyMonths: number } | null> {
-    const sql = 'SELECT id, title, every_months AS everyMonths FROM reminder WHERE app_id = ? AND id = ?';
-    return (await this.db.all<{ id: number; title: string; everyMonths: number }>(sql, appId, id))[0] ?? null;
+  async reminder(appId: string, id: number): Promise<{ id: number; title: string; everyMonths: number; dueAt: number } | null> {
+    const sql = 'SELECT id, title, every_months AS everyMonths, due_at AS dueAt FROM reminder WHERE app_id = ? AND id = ?';
+    return (await this.db.all<{ id: number; title: string; everyMonths: number; dueAt: number }>(sql, appId, id))[0] ?? null;
   }
 
   async updateReminder(app: { id: string; name: string }, id: number, input: ReminderInput, now: number): Promise<void> {
     await this.db.write(
       ['UPDATE reminder SET title = ?, every_months = ?, due_at = ? WHERE id = ?', input.title, input.everyMonths, dueAt(input.dueOn), id],
+      this.unalarm(app.id, id),
       this.log(now, app, `Rappel modifié : ${input.title}`),
     );
   }
@@ -667,8 +668,28 @@ export class Store {
     );
   }
 
+  /** Sans effet avant l'échéance : deux clics ne repoussent pas de deux semaines. */
+  async remindedLater(app: { id: string; name: string }, r: { id: number; title: string; dueAt: number }, now: number): Promise<void> {
+    if (r.dueAt > now) return;
+    await this.db.write(
+      ['UPDATE reminder SET due_at = ? WHERE id = ?', nextWeek(now), r.id],
+      this.unalarm(app.id, r.id),
+      this.log(now, app, `Repoussé d’une semaine : ${r.title}`),
+    );
+  }
+
+  /** Repoussé, changé ou retiré n'est pas fait : sans cet oubli, Vigie annoncerait « réglé ». */
+  private unalarm(appId: string, id: number): Statement {
+    const start = `reminders:reminder:${id}:`;
+    return ['DELETE FROM alert WHERE app_id = ? AND substr(key, 1, ?) = ?', appId, start.length, start];
+  }
+
   async removeReminder(app: { id: string; name: string }, r: { id: number; title: string }, now: number): Promise<void> {
-    await this.db.write(['DELETE FROM reminder WHERE id = ?', r.id], this.log(now, app, `Rappel retiré : ${r.title}`));
+    await this.db.write(
+      ['DELETE FROM reminder WHERE id = ?', r.id],
+      this.unalarm(app.id, r.id),
+      this.log(now, app, `Rappel retiré : ${r.title}`),
+    );
   }
 
   // ---------- Notifications ----------

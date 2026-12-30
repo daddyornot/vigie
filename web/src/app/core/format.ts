@@ -21,6 +21,9 @@ export function formatDay(iso: string, now: number): string {
   return (Math.abs(now - at) > 300 * 86_400_000 ? dayYear : day).format(at);
 }
 
+/** Jours entiers d'ici à ce jour, à l'heure de l'appareil. */
+export const daysUntil = (iso: string, now: number): number => dayNumber(Date.parse(iso)) - dayNumber(now);
+
 /** « il y a 3 min » tant que c'est du jour même, sinon la date. */
 export function formatAgo(iso: string, now: number): string {
   const min = Math.floor((now - Date.parse(iso)) / 60_000);

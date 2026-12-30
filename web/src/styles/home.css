@@ -74,7 +74,7 @@
   flex-direction: column;
   gap: 14px;
 }
-.env + .env {
+.env + :is(.env, .urgent) {
   margin-top: 14px;
 }
 .env > h2 {
@@ -92,7 +92,7 @@
 .card .fold-in > :first-child {
   padding-top: 22px;
 }
-.card app-links .button {
+.card :is(app-links .button, .open-app) {
   background: var(--surface);
 }
 .card app-links:not(:empty) {
@@ -105,14 +105,23 @@
   align-self: flex-start;
   margin: 0 0 -6px 90px;
 }
+/* Le nom et « Ouvrir » d'abord, l'état en dessous : le nom garde sa place. */
 .card-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 14px;
 }
 .card-top .card-title {
-  flex: 1;
+  flex: 1 0 calc(100% - 140px);
+  max-width: 100%;
   min-width: 0;
+}
+.card-top > :is(.env-tag, .status) {
+  margin-left: 90px;
+}
+.card-top > .env-tag + .status {
+  margin-left: 0;
 }
 .card-top .card-head {
   align-items: center;
@@ -266,14 +275,23 @@
     margin-left: 59px;
   }
   .card-top {
-    flex-direction: column;
-    align-items: stretch;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
+  }
+  .card-top > * {
+    grid-column: 1 / -1;
+  }
+  .card-top > .card-title {
+    grid-column: 1;
+  }
+  .card-top > .open-app {
+    grid-column: 2;
   }
   .card-top .chevron {
     order: 0;
   }
-  .card-top :is(.status, .env-tag) {
+  .card-top > :is(.env-tag, .status, .env-tag + .status) {
     margin-left: 59px;
   }
   .card-top .env-tag {

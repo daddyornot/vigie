@@ -1,8 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { Params, Router, RouterLink } from '@angular/router';
+import { Icon } from '../shared/icon';
 import { DashboardStore } from '../core/dashboard-store';
 import { labelOf } from '../core/env';
 import { fold } from '../core/format';
+import { linksOf } from '../core/links';
 import { itemsOf, rubricsOf } from '../core/rubrics';
 
 interface Hit {
@@ -11,13 +13,15 @@ interface Hit {
   link: string[];
   params: Params;
   text: string;
+  /** Une adresse de l'appli, ouverte dans un nouvel onglet. */
+  url?: string;
 }
 
 const MAX_HITS = 7;
 
 @Component({
   selector: 'app-search',
-  imports: [RouterLink],
+  imports: [Icon, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'search',
@@ -41,11 +45,18 @@ const MAX_HITS = 7;
     />
     @if (words().length) {
       <div class="hits">
-        @for (h of hits(); track h.link.join('/') + h.params['voir']) {
-          <a [routerLink]="h.link" [queryParams]="h.params" (click)="query.set('')">
-            <strong>{{ h.title }}</strong>
-            <small>{{ h.where }}</small>
-          </a>
+        @for (h of hits(); track h.url ?? h.link.join('/') + h.params['voir']) {
+          @if (h.url) {
+            <a [href]="h.url" target="_blank" rel="noreferrer" (click)="query.set('')">
+              <strong>Ouvrir {{ h.title }}<app-icon name="open" /></strong>
+              <small>{{ h.where }}<span class="sr-only"> (nouvel onglet)</span></small>
+            </a>
+          } @else {
+            <a [routerLink]="h.link" [queryParams]="h.params" (click)="query.set('')">
+              <strong>{{ h.title }}</strong>
+              <small>{{ h.where }}</small>
+            </a>
+          }
         }
         <p role="status" [class.sr-only]="hits().length">{{ hits().length ? hits().length + ' résultats' : 'Rien ne correspond.' }}</p>
       </div>
@@ -96,13 +107,29 @@ export class Search {
     );
     return [...found, ...pages];
   });
+  private readonly doors = computed(() =>
+    this.store.apps().flatMap((app) =>
+      linksOf(app).map(({ name, url }): Hit & { name: string } => ({
+        title: name,
+        where: labelOf(app),
+        link: [],
+        params: {},
+        url,
+        name: fold(name),
+        text: fold(`ouvrir ${name} ${labelOf(app)}`),
+      })),
+    ),
+  );
   protected readonly hits = computed(() => {
     const words = this.words();
-    return words.length
-      ? this.index()
-          .filter((h) => words.every((w) => h.text.includes(w)))
-          .slice(0, MAX_HITS)
-      : [];
+    if (!words.length) return [];
+    const match = (h: Hit) => words.every((w) => h.text.includes(w));
+    const doors = this.doors().filter(match);
+    // « exploitation » veut ouvrir l'adresse ; le nom seul d'une appli mène d'abord à sa page dans Vigie.
+    const asked = doors.filter((d) => words.some((w) => w.length > 2 && ('ouvrir'.startsWith(w) || d.name.includes(w))));
+    const [first, ...rest] = this.index().filter(match);
+    const others = doors.filter((d) => !asked.includes(d));
+    return [...asked, ...(first ? [first] : []), ...others, ...rest].slice(0, MAX_HITS);
   });
 
   /** Les flèches passent du champ aux résultats, et de l'un à l'autre. */
@@ -133,6 +160,7 @@ export class Search {
     const first = this.hits()[0];
     if (!first) return;
     this.query.set('');
-    void this.router.navigate(first.link, { queryParams: first.params });
+    if (first.url) window.open(first.url, '_blank', 'noopener,noreferrer');
+    else void this.router.navigate(first.link, { queryParams: first.params });
   }
 }
