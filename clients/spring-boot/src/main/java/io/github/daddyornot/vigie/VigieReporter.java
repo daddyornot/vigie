@@ -1,4 +1,4 @@
-package xyz.daddyornot.vigie;
+package io.github.daddyornot.vigie;
 
 /**
  * Ce que l'appli ajoute au rapport : fonctions, chiffres métier, clients… Un simple composant Spring suffit.

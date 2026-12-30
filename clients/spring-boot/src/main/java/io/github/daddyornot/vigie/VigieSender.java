@@ -1,4 +1,4 @@
-package xyz.daddyornot.vigie;
+package io.github.daddyornot.vigie;
 
 import java.net.URI;
 import java.net.http.HttpClient;

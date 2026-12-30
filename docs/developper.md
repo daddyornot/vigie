@@ -35,9 +35,4 @@
 
 Secrets GitHub nécessaires : `CENTRAL_USERNAME` et `CENTRAL_PASSWORD` (jeton créé sur ce site), `GPG_PRIVATE_KEY` et `GPG_PASSPHRASE` (clé de signature, dont la partie publique est déposée sur `keys.openpgp.org`).
 
-### Changer de nom de domaine
-
-`xyz.daddyornot` n'est qu'un nom : le starter ne contacte jamais ce domaine, et les versions déjà publiées restent disponibles. Pour passer à un autre nom, **avant de laisser expirer l'ancien domaine** :
-
-1. Faire valider le nouveau nom sur Maven Central, changer le `groupId` et publier. Les paquets Java gardent leur nom : les applis ne changent que leur dépendance.
-2. Publier une dernière version sous l'ancien nom, réduite à un `pom.xml` avec une [redirection](https://maven.apache.org/guides/mini/guide-relocation.html) vers le nouveau.
+Le nom `io.github.daddyornot` dépend du compte GitHub, pas d'un domaine : **ne pas renommer ce compte**. Si le nom doit changer un jour, publier sous le nouveau, puis une dernière version sous l'ancien, réduite à un `pom.xml` avec une [redirection](https://maven.apache.org/guides/mini/guide-relocation.html).

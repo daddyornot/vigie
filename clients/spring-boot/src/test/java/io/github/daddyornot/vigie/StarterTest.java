@@ -1,4 +1,4 @@
-package xyz.daddyornot.vigie;
+package io.github.daddyornot.vigie;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
