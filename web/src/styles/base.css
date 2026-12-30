@@ -12,6 +12,8 @@ body {
   color: var(--ink);
   font: 17px/1.42 var(--font);
   accent-color: var(--action);
+  caret-color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
 }
 h1,
 h2,

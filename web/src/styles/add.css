@@ -130,6 +130,9 @@
   font-size: 19px;
   font-weight: 600;
 }
+.add .card-head {
+  align-items: center;
+}
 .settings .log .actions {
   flex: none;
 }
@@ -171,6 +174,9 @@
   .settings .log .actions {
     flex-basis: 100%;
     padding-left: 62px;
+  }
+  .settings .log .button {
+    padding-inline: 14px;
   }
   .settings .facts {
     padding: 16px 18px;

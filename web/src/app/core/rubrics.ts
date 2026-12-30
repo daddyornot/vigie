@@ -420,12 +420,13 @@ function checkItem(app: AppView, c: Check, now: number): Item {
       ? { gauges: [{ label: metric.label, used: metric.value, max: 100, text: formatMetric(metric.value, metric.unit) }], trend: true }
       : {}),
     facts: [
-      { label: 'Réponse', value: c.value },
+      // La jauge dit déjà la valeur.
+      ...(metric && c.level === 'ok' ? [] : [{ label: 'Résultat', value: c.value }]),
       ...(speed ? [{ label: 'Temps de réponse', value: speed }] : []),
       ...(c.facts ?? []),
       ...(since ? [{ label: LEVEL[c.level].text, value: since }] : []),
       ...(app.reportAt ? [{ label: 'Dernier contrôle', value: formatWhen(app.reportAt, now) }] : []),
-      ...(first && !troubles.length ? [{ label: 'Incident', value: `Aucun relevé depuis le ${formatDay(first.at, now)}` }] : []),
+      ...(first && !troubles.length ? [{ label: 'Incidents', value: `Aucun depuis le ${formatDay(first.at, now)}` }] : []),
     ],
     ...(troubles.length ? { history: { title: 'Incidents relevés', rows: troubles } } : {}),
   };

@@ -422,6 +422,15 @@
   min-height: 62px;
   padding: 8px 0;
 }
+.log a:not(.button) {
+  position: relative;
+}
+/* Toute la hauteur de la ligne répond au doigt, sans l'agrandir. */
+.log a:not(.button)::after {
+  content: '';
+  position: absolute;
+  inset: -14px -10px;
+}
 .log a:hover {
   text-decoration: underline;
 }
