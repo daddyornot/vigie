@@ -20,6 +20,8 @@ export const text = (max: number) =>
     .refine((t) => !PHONE.test(t), 'ressemble à un numéro de téléphone');
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}$/, 'identifiant invalide');
 const date = z.iso.datetime({ offset: true, error: 'date attendue avec son fuseau, par exemple 2026-12-24T08:00:00Z' });
+/** Un chemin, jamais un site : « //ailleurs » en serait un. */
+const page = z.string().regex(/^\/(?!\/)[\w\-.~/?=&#]{0,199}$/, 'chemin invalide');
 const level = z.enum(['ok', 'warn', 'bad']);
 const count = z.number().int().min(0).max(1_000_000_000);
 export const duration = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -41,7 +43,7 @@ const reportSchema = z.strictObject({
       label: text(60),
       level,
       value: text(120),
-      description: text(200).optional(),
+      description: text(600).optional(),
       ms: duration.optional(),
       facts: facts.optional(),
     }),
@@ -66,7 +68,7 @@ const reportSchema = z.strictObject({
       label: text(80),
       state: z.enum(['ok', 'failed', 'running', 'never', 'suspended', 'unknown']),
       detail: text(200).optional(),
-      description: text(200).optional(),
+      description: text(600).optional(),
       lastAt: date.optional(),
       nextAt: date.optional(),
       durationMs: duration.optional(),
@@ -85,7 +87,7 @@ const reportSchema = z.strictObject({
       label: text(80),
       state: z.enum(['on', 'pilot', 'off']),
       detail: text(200).optional(),
-      description: text(200).optional(),
+      description: text(600).optional(),
       group: text(40).optional(),
       since: date.optional(),
     }),
@@ -120,6 +122,7 @@ const reportSchema = z.strictObject({
     40,
   ).optional(),
   activity: z.strictObject({ label: text(30), count }).optional(),
+  pages: z.strictObject({ clients: page, jobs: page, features: page, health: page }).partial().optional(),
 }) satisfies z.ZodType<Report>;
 
 export type Parsed = { ok: true; report: Report; ignored: string[] } | { ok: false; why: string };

@@ -42,4 +42,26 @@
     <p>Donne-lui un nom et une couleur : tu recevras la clé qui lui permet d’envoyer ses rapports.</p>
     <a class="button primary start" routerLink="/ajouter">Ajouter une appli</a>
   }
+
+  @if (upcoming().length) {
+    <section class="urgent" aria-labelledby="upcoming">
+      <div class="level">
+        <h2 id="upcoming"><app-icon name="reminders" />À venir</h2>
+        <ul class="points">
+          @for (u of upcoming(); track u.app.id + u.reminder.id) {
+            <li>
+              <a class="point" [routerLink]="['/applis', u.app.id, 'reminders']">
+                <app-disc [app]="u.app" />
+                <span class="stack">
+                  <strong>{{ u.reminder.title }}</strong>
+                  <small>{{ u.label }}. {{ u.when }}</small>
+                </span>
+                <app-icon class="chevron" name="chevron" />
+              </a>
+            </li>
+          }
+        </ul>
+      </div>
+    </section>
+  }
 </div>

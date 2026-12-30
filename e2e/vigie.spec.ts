@@ -17,10 +17,15 @@ test('aucun écran ne déborde en largeur', async ({ page }) => {
     '/journal',
     '/reglages',
     '/ajouter',
+    '/ajouter/details',
+    '/applis/smash/bilan',
+    '/applis/smash/bilan?mois=2020-01',
     '/applis/smash/metrics',
     '/applis/smash/modifier',
     '/applis/smash/clients?voir=montclair',
     '/applis/smash/link',
+    '/applis/smash/reminders',
+    '/applis/smash/health?voir=place:espace-d-exploitation',
     '/applis/la-boutique/jobs?voir=reminders',
     '/applis/la-boutique-2/jobs',
     '/applis/la-boutique-2/health?voir=check:disk',
@@ -60,6 +65,7 @@ test('ajoute une appli, la renomme, puis la retire après confirmation', async (
   let name = `Essai ${info.project.name}`;
   await page.getByRole('link', { name: 'Réglages' }).click();
   await page.getByRole('link', { name: 'Ajouter une appli' }).click();
+  await page.getByRole('link', { name: 'Tout choisir moi-même' }).click();
   await page.getByLabel('Nom').fill(name);
   await page.getByRole('radio', { name: /ciel/ }).check();
   await page.getByRole('button', { name: 'Ajouter l’appli' }).click();
@@ -80,6 +86,91 @@ test('ajoute une appli, la renomme, puis la retire après confirmation', async (
   await page.getByRole('dialog').getByRole('button', { name: 'Retirer de Vigie' }).click();
   await expect(page).toHaveURL('/');
   await expect(page.getByRole('heading', { name })).toHaveCount(0);
+});
+
+test('coller une adresse suffit pour surveiller une appli', async ({ page }, info) => {
+  const site = `site${info.project.name.replace(/\W/g, '').toLowerCase()}`;
+  const name = site.charAt(0).toUpperCase() + site.slice(1);
+  await page.goto('/ajouter');
+  const address = page.getByLabel('Son adresse');
+  await address.fill('panne.example');
+  await address.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('(404)');
+  await address.fill(`${site}.example`);
+  await address.press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(`${name} est surveillée`);
+  await expect(page.getByText(/Certificat valable jusqu’au/)).toBeVisible();
+  await page.getByRole('link', { name: `Voir ${name}` }).click();
+  await expect(page.getByText('Le site répond').first()).toBeVisible();
+  await expect(page.getByText(/^Contrôlée/)).toBeVisible();
+  await page.getByLabel('Rubriques').getByRole('link', { name: 'Rapports' }).click();
+  await page.getByRole('button', { name: 'Retirer de Vigie' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer de Vigie' }).click();
+  await expect(page).toHaveURL('/');
+});
+
+test('le bilan du mois s’ouvre depuis l’appli, et s’imprime seul', async ({ page }) => {
+  await page.goto('/applis/smash');
+  await page.getByRole('link', { name: 'Bilan du mois' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Smash, bilan d/);
+  await expect(page.getByRole('heading', { name: 'Disponibilité' })).toBeVisible();
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByRole('navigation', { name: 'Navigation' })).toBeHidden();
+  await expect(page.getByRole('button', { name: /Imprimer/ })).toBeHidden();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+});
+
+test('une autre adresse s’ajoute, se contrôle et devient un lien', async ({ page }, info) => {
+  const name = `Liens ${info.project.name}`;
+  await page.goto('/ajouter/details');
+  await page.getByLabel('Nom', { exact: true }).fill(name);
+  await page.getByRole('button', { name: 'Ajouter une adresse' }).click();
+  await expect(page.getByLabel('Nom de l’adresse')).toHaveValue('Espace d’exploitation');
+  await expect(page.getByLabel('Les points à régler y mènent')).toBeChecked();
+  await page.getByRole('button', { name: 'Ajouter l’appli' }).click();
+  await expect(page.getByLabel('Adresse', { exact: true })).toBeFocused();
+  await page.getByLabel('Adresse', { exact: true }).fill('https://essai.example/admin');
+  await page.getByRole('button', { name: 'Ajouter une adresse' }).click();
+  await page.getByLabel('Nom de l’adresse').nth(1).fill('Aide');
+  await page.getByLabel('Adresse', { exact: true }).nth(1).fill('https://essai.example/aide');
+  await page.getByLabel('Les points à régler y mènent').nth(1).check();
+  await expect(page.getByLabel('Les points à régler y mènent').first()).not.toBeChecked();
+  await page.getByRole('button', { name: /Retirer l’adresse Aide/ }).click();
+  await page.getByRole('button', { name: /À corriger|Ajouter l’appli/ }).click();
+  await page.getByRole('link', { name: `Voir ${name}` }).click();
+  await expect(page.getByRole('link', { name: `Espace d’exploitation de ${name}` })).toHaveAttribute('href', 'https://essai.example/admin');
+  await page.getByLabel('Rubriques').getByRole('link', { name: 'Rapports' }).click();
+  await page.getByRole('button', { name: 'Retirer de Vigie' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer de Vigie' }).click();
+  await expect(page).toHaveURL('/');
+});
+
+test('un rappel s’ajoute, se modifie, se coche et se retire', async ({ page }, info) => {
+  const title = `Vérifier les accès ${info.project.name}`;
+  await page.goto('/applis/la-boutique-2/reminders');
+  await page.getByLabel('À faire').fill(title);
+  await page.getByRole('radio', { name: 'Tous les 6 mois' }).check();
+  await page.getByRole('button', { name: 'Ajouter le rappel' }).click();
+  const row = page.locator('.reminder', { hasText: title });
+  await expect(row).toContainText('Tous les 6 mois');
+  await expect(page.getByLabel('À faire')).toHaveValue('');
+  await row.getByRole('button', { name: 'Modifier' }).click();
+  await expect(page.getByLabel('À faire')).toHaveValue(title);
+  await page.getByRole('radio', { name: 'Tous les 3 mois' }).check();
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(row).toContainText('Tous les 3 mois');
+  await row.getByRole('button', { name: 'C’est fait' }).click();
+  await page.getByRole('dialog').getByLabel('Une précision').fill('Rien à signaler');
+  await page.getByRole('dialog').getByRole('button', { name: 'C’est fait' }).click();
+  await expect(row).toContainText('Fait le');
+  // Retiré pendant qu'on le modifie : le formulaire ne reste pas sur un rappel disparu.
+  await row.getByRole('button', { name: 'Modifier' }).click();
+  await expect(page.getByRole('heading', { name: 'Modifier le rappel' })).toBeVisible();
+  await row.getByRole('button', { name: 'Retirer' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer le rappel' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Ajouter un rappel' })).toBeVisible();
+  await expect(page.getByLabel('À faire')).toHaveValue('');
 });
 
 test('les mesures gardées se voient, sur la période choisie', async ({ page }) => {
@@ -106,8 +197,33 @@ test('la recherche s’ouvre au clavier et mène aux réglages d’une appli', a
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Modifier Smash');
 });
 
+test('ouvre une appli d’un geste, depuis l’accueil ou la recherche', async ({ page, context }) => {
+  // Ces adresses inventées n'existent pas : on leur répond ici.
+  await context.route(/https:\/\/.*\.example/, (route) => route.fulfill({ body: 'ok' }));
+  const door = page.locator('.card[data-app=smash]').getByRole('link', { name: 'Ouvrir Smash, Espace d’exploitation' });
+  await expect(door).toHaveAttribute('href', 'https://smash.example/exploitation');
+  const search = page.getByRole('searchbox', { name: /^Chercher/ });
+  await search.fill('exploitation smash');
+  const [opened] = await Promise.all([context.waitForEvent('page'), search.press('Enter')]);
+  await expect(opened).toHaveURL('https://smash.example/exploitation');
+  await opened.close();
+  // Le nom seul mène d'abord à l'appli dans Vigie.
+  await search.fill('smash');
+  await expect(page.locator('.hits a').first()).toHaveAttribute('href', /^\/applis\/smash/);
+  await expect(page.locator('.hits')).toContainText('Ouvrir Site');
+});
+
+test('les rappels du mois sont sur l’accueil', async ({ page }) => {
+  await page
+    .getByRole('region', { name: 'À venir' })
+    .getByRole('link', { name: /Relire le registre/ })
+    .click();
+  await expect(page).toHaveURL('/applis/smash/reminders');
+});
+
 test('au doigt, la valeur d’une heure reste affichée', async ({ page, hasTouch }) => {
   test.skip(!hasTouch, 'Écran tactile seulement');
+  await page.locator('.card-head').first().click();
   await page.locator('.bars span').nth(12).tap();
   await expect(page.locator('.chart figcaption').first()).toHaveText(/^Vers /);
 });
@@ -133,6 +249,8 @@ test('annonce ce qui change entre deux actualisations, et l’œil suit', async 
 
 test('une carte repliée n’est plus atteignable au clavier', async ({ page }) => {
   const card = page.locator('.card').first();
+  await expect(card.locator('.rubric').first()).toBeHidden();
+  await card.locator('.card-head').click();
   await expect(card.locator('.rubric').first()).toBeVisible();
   await card.locator('.card-head').click();
   await expect(card.locator('.rubric').first()).toBeHidden();
@@ -158,7 +276,7 @@ test('un essai de notification montre l’envoi, puis la réussite ou l’échec
 });
 
 test('un formulaire incomplet ramène au champ à corriger', async ({ page }) => {
-  await page.goto('/ajouter');
+  await page.goto('/ajouter/details');
   await page.getByRole('button', { name: 'Ajouter l’appli' }).click();
   await expect(page.getByLabel('Nom')).toBeFocused();
   await expect(page.getByRole('button', { name: 'À corriger' })).toBeVisible();
@@ -180,6 +298,38 @@ test('des clics rapides pendant les passages ne laissent rien en suspens', async
   await page.goBack();
   await expect.poll(leftovers).toBe(0);
   expect(crashes).toEqual([]);
+});
+
+test('des onglets et des fiches enchaînés ne pâlissent jamais et ne superposent pas deux images', async ({ page }) => {
+  await page.goto('/applis/la-boutique/health');
+  await expect(page.locator('.row').first()).toBeVisible();
+  // À chaque image : aucun passage photographié en cours, et un contenu toujours plein.
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
+    const look = () => {
+      for (const a of document.getAnimations()) {
+        const pseudo = a.effect instanceof KeyframeEffect ? a.effect.pseudoElement : null;
+        if (pseudo?.startsWith('::view-transition')) seen.push(pseudo);
+      }
+      const pane = document.querySelector('.pane');
+      if (!pane || getComputedStyle(pane).opacity !== '1') seen.push('contenu absent ou pâle');
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const click = async (selector: string, at: number) => {
+    await page
+      .locator(selector)
+      .nth(at)
+      .evaluate((e: HTMLElement) => {
+        e.click();
+      });
+    await page.waitForTimeout(100);
+  };
+  for (const at of [0, 1, 2]) await click('.row', at);
+  for (const at of [0, 1, 2]) await click('nav.tabs .tab', at);
+  await expect(page.locator('nav.tabs .tab').nth(2)).toHaveClass(/on/);
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
 });
 
 test('avec les mouvements réduits, les écrans changent sans passage', async ({ page }) => {

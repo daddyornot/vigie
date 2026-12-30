@@ -1,14 +1,20 @@
 .app-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
+}
+/* Le nom garde sa place : ce sont les boutons qui passent à la ligne. */
+.app-title .stack {
+  flex: 1 1 240px;
 }
 .app-title .disc {
   width: 52px;
   height: 52px;
 }
 .tinted .tab.on,
-.app-title .button {
+.app-title .button,
+.tinted app-links .button {
   background: var(--surface);
 }
 .tabs {
@@ -363,6 +369,28 @@
   overflow: auto;
 }
 
+.proofs {
+  display: contents;
+}
+.log .stack {
+  flex: 1;
+}
+.reminder {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-width: 0;
+}
+.reminder > .stack {
+  flex: 1 1 260px;
+}
+.reminder .button:not(.primary) {
+  background: var(--raised);
+}
+
 .notifications {
   display: flex;
   flex-direction: column;
@@ -449,9 +477,6 @@
   }
 }
 @media (max-width: 900px) {
-  .app-title {
-    flex-wrap: wrap;
-  }
   .app-title .disc {
     width: 44px;
     height: 44px;

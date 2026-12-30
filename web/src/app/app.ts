@@ -3,6 +3,7 @@ import { RouterOutlet } from '@angular/router';
 import { Reload } from './core/action';
 import { DashboardStore } from './core/dashboard-store';
 import { formatWhen } from './core/format';
+import { Installed } from './core/installed';
 import { sessionEnded } from './core/session';
 import { ThemeChoice } from './core/theme';
 import { Kept } from './core/kept';
@@ -28,6 +29,7 @@ export class App {
   protected readonly ended = computed(() => sessionEnded(this.store.error()));
   protected readonly asOf = computed(() => formatWhen(new Date(this.store.now()).toISOString(), Date.now()).toLowerCase());
   protected readonly retry = new Reload(this.store);
+  protected readonly installed = inject(Installed);
   private readonly document = inject(DOCUMENT);
 
   constructor() {
@@ -35,6 +37,7 @@ export class App {
     inject(ThemeChoice);
     followTouch(this.document);
     inject(ScrollMemory);
+    this.installed.start();
     const kept = inject(Kept);
     const later = setTimeout(() => {
       kept.fetchJournal();
@@ -44,7 +47,9 @@ export class App {
     });
     // Rien ne part quand l'onglet est caché ; au retour, on actualise tout de suite.
     const refresh = () => {
-      if (!this.document.hidden) this.store.reload();
+      if (this.document.hidden) return;
+      this.store.reload();
+      this.installed.look();
     };
     const timer = setInterval(refresh, REFRESH_EVERY);
     const clock = setInterval(() => {

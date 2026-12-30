@@ -218,6 +218,10 @@ main:focus {
   background: var(--button);
   font-weight: 600;
 }
+app-links .button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .button .icon {
   width: 20px;
   height: 20px;
@@ -258,6 +262,9 @@ main:focus {
 }
 .dialog p {
   padding: 12px 0 22px;
+}
+.dialog .form {
+  padding-top: 18px;
 }
 .dialog::backdrop {
   background: rgb(53 25 43 / 0.45);

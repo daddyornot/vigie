@@ -20,6 +20,11 @@ export const routes: Routes = [
   },
   {
     path: 'ajouter',
+    loadComponent: () => import('./features/add-app/quick-add').then((m) => m.QuickAdd),
+    title: 'Ajouter une appli, Vigie',
+  },
+  {
+    path: 'ajouter/details',
     loadComponent: () => import('./features/add-app/add-app').then((m) => m.AddApp),
     title: 'Ajouter une appli, Vigie',
   },
@@ -27,6 +32,10 @@ export const routes: Routes = [
     path: 'applis/:id/modifier',
     loadComponent: () => import('./features/edit-app/edit-app').then((m) => m.EditApp),
     title: 'Modifier une appli, Vigie',
+  },
+  {
+    path: 'applis/:id/bilan',
+    loadComponent: () => import('./features/month/month').then((m) => m.Month),
   },
   {
     path: 'applis/:id',

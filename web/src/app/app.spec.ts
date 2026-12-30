@@ -2,7 +2,7 @@ import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router, withComponentInputBinding } from '@angular/router';
-import type { AppView } from '@contract';
+import type { AppView, MonthView } from '@contract';
 import { App } from './app';
 import { routes } from './app.routes';
 import { DashboardStore } from './core/dashboard-store';
@@ -69,7 +69,7 @@ describe('Vigie', () => {
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
     await requests();
     await requests();
-    http.expectOne('/api/notifications').flush({ channels: ['ntfy', 'Telegram'], canSave: true, setups: [] });
+    http.expectOne('/api/notifications').flush({ channels: ['ntfy', 'Telegram'], canSave: true, devices: [], setups: [] });
     await page.whenStable();
     expect(text()).toContain('ntfy et Telegram');
     element('.notifications button').click();
@@ -99,7 +99,7 @@ describe('Vigie', () => {
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
     await requests();
     await requests();
-    http.expectOne('/api/notifications').flush({ channels: [], canSave: true, setups: [setup] });
+    http.expectOne('/api/notifications').flush({ channels: [], canSave: true, devices: [], setups: [setup] });
     await page.whenStable();
     expect(text()).toContain('Pas réglé');
     element('.channel-head button').click();
@@ -118,7 +118,7 @@ describe('Vigie', () => {
     http.expectOne('/api/notifications/telegram').flush({ done: true });
     await requests();
     await requests();
-    http.expectOne('/api/notifications').flush({ channels: ['Telegram'], canSave: true, setups: [{ ...setup, set: 'here' }] });
+    http.expectOne('/api/notifications').flush({ channels: ['Telegram'], canSave: true, devices: [], setups: [{ ...setup, set: 'here' }] });
     await page.whenStable();
     expect(text()).toContain('Vigie te prévient sur Telegram');
     expect(input.value).toBe('');
@@ -147,17 +147,79 @@ describe('Vigie', () => {
     expect(element('.hits a').textContent).toContain('Événements');
   });
 
-  it('retient les cartes fermées', async () => {
+  it('ferme toutes les cartes au départ, et retient celles qu’on ouvre', async () => {
     await show([appView()]);
-    expect(element('.card').classList).toContain('open');
+    expect(element('.card').classList).not.toContain('open');
     element('.card-head').click();
     await page.whenStable();
-    expect(element('.card').classList).not.toContain('open');
-    expect(localStorage.getItem('vigie.cards')).toBe('{"phare":false}');
+    expect(element('.card').classList).toContain('open');
+    expect(localStorage.getItem('vigie.cards')).toBe('{"phare":true}');
+  });
+
+  it('ajoute une appli à partir de sa seule adresse', async () => {
+    const sent = () => new Promise((done) => setTimeout(done));
+    await show([], '/ajouter');
+    const type = (value: string) => {
+      (element('#address') as HTMLInputElement).value = value;
+      element('form').dispatchEvent(new Event('submit', { cancelable: true }));
+      return sent();
+    };
+    await type('phare');
+    await page.whenStable();
+    expect(element('#address-error').textContent).toContain('Colle l’adresse');
+
+    await type('phare.example');
+    http.expectOne({ method: 'POST', url: '/api/look' }).flush({ ok: false, why: 'Cette adresse ne répond pas.' });
+    await sent();
+    await page.whenStable();
+    expect(element('#address-error').textContent).toContain('ne répond pas');
+
+    await type('phare.example');
+    const url = 'https://phare.example/';
+    const look = http.expectOne('/api/look');
+    expect(look.request.body).toEqual({ url });
+    look.flush({ ok: true, url, name: 'Phare', ms: 80, certificateTo: '2027-02-20T08:00:00.000Z' });
+    await sent();
+    const add = http.expectOne('/api/apps');
+    expect(add.request.body).toEqual({ name: 'Phare', color: 'terre', icon: 'lune', healthUrl: url, env: 'production', places: [] });
+    add.flush({ id: 'phare', key: 'vigie_abc' });
+    await sent();
+    http.expectOne('/api/apps/phare/check').flush(null);
+    await sent();
+    for (const r of http.match('/api/state')) if (!r.cancelled) r.flush({ now: NOW, apps: [appView({ reportAt: null, report: null })] });
+    await vi.waitFor(() => {
+      expect(element('h1').textContent).toBe('Phare est surveillée');
+    }, 2000);
+    expect(text()).toContain('Certificat valable jusqu’au 20 févr.');
+  });
+
+  it('montre le bilan du mois demandé, et le copie en texte', async () => {
+    const copied = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText: copied } });
+    await TestBed.inject(Router).navigateByUrl('/applis/phare/bilan?mois=2026-11');
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
+    await new Promise((done) => setTimeout(done));
+    page.detectChanges();
+    http.expectOne('/api/apps/phare/month/2026-11').flush({
+      month: '2026-11',
+      probes: { total: 8640, good: 8640, days: 30, since: '2026-11-01' },
+      outages: [],
+      backup: null,
+      proofs: [{ id: 1, title: 'Tester une restauration', at: '2026-11-12T09:00:00.000Z', note: '4 minutes' }],
+      versions: [],
+      activity: null,
+    } satisfies MonthView);
+    await page.whenStable();
+    expect(element('h1').textContent).toBe('Phare, bilan de novembre 2026');
+    expect(text()).toContain('Le site a répondu à chaque contrôle.');
+    [...(page.nativeElement as HTMLElement).querySelectorAll('button')].find((b) => b.textContent.includes('Copier le texte'))!.click();
+    await page.whenStable();
+    expect(copied).toHaveBeenCalledWith(expect.stringContaining('- 12 nov. : Tester une restauration : 4 minutes'));
+    vi.unstubAllGlobals();
   });
 
   it('ajoute une appli et montre sa clé une fois', async () => {
-    await show([], '/ajouter');
+    await show([], '/ajouter/details');
     const sent = () => new Promise((done) => setTimeout(done));
     const submit = () => element('form').dispatchEvent(new Event('submit', { cancelable: true }));
     submit();
@@ -171,7 +233,7 @@ describe('Vigie', () => {
     // La page n'est « stable » qu'une fois la réponse reçue : on laisse seulement partir la requête.
     await sent();
     const request = http.expectOne('/api/apps');
-    expect(request.request.body).toEqual({ name: 'Phare', color: 'terre', icon: 'tasse', healthUrl: null, env: 'production' });
+    expect(request.request.body).toEqual({ name: 'Phare', color: 'terre', icon: 'lune', healthUrl: null, env: 'production', places: [] });
     request.flush({ id: 'phare', key: 'vigie_abc' });
     await sent();
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
@@ -207,6 +269,7 @@ describe('Vigie', () => {
       icon: 'route',
       healthUrl: 'https://phare.example/health',
       env: 'production',
+      places: [],
     });
     request.flush(null);
     await sent();
@@ -215,6 +278,66 @@ describe('Vigie', () => {
     await vi.waitFor(() => {
       expect(TestBed.inject(Router).url).toBe('/applis/phare/link');
     }, 2000);
+  });
+
+  it('mène du détail d’un point à la bonne page de l’espace d’exploitation', async () => {
+    const app = appView({
+      status: 'attention',
+      places: [{ id: 'ops', name: 'Exploitation', url: 'https://ops.example', watched: false, ops: true, probe: null }],
+      report: { v: 1, version: '1', pages: { jobs: '/taches' }, jobs: [{ id: 'relance', label: 'Relances', state: 'failed' }] },
+      points: [{ appId: 'phare', rubric: 'jobs', key: 'relance', title: 'Relances', why: 'Échec', weight: 2 }],
+    });
+    await show([app], '/applis/phare/jobs?voir=relance');
+    expect(element('.sheet a[target=_blank]').getAttribute('href')).toBe('https://ops.example/taches');
+    expect([...(page.nativeElement as HTMLElement).querySelectorAll('.page > app-links a')].map((a) => a.getAttribute('href'))).toEqual([
+      'https://phare.example',
+      'https://ops.example',
+    ]);
+  });
+
+  it('coche un rappel, et en ajoute un depuis une idée', async () => {
+    const sent = () => new Promise((done) => setTimeout(done));
+    const reminder = { id: 7, title: 'Relire les accès', everyMonths: 6, dueOn: '2026-12-20', doneAt: null };
+    const app = appView({
+      status: 'attention',
+      reminders: [reminder],
+      points: [
+        { appId: 'phare', rubric: 'reminders', key: 'reminder:7', title: 'Relire les accès', why: 'À faire depuis 4 jours.', weight: 2 },
+      ],
+    });
+    await show([app], '/applis/phare/reminders');
+    expect(element('.reminder').textContent).toContain('À faire depuis 4 jours.');
+    [...(page.nativeElement as HTMLElement).querySelectorAll('button')].find((b) => b.textContent.includes('Dans une semaine'))!.click();
+    await sent();
+    http.expectOne({ method: 'POST', url: '/api/apps/phare/reminders/7/later' }).flush(null, { status: 500, statusText: 'Panne' });
+    await sent();
+    await page.whenStable();
+    expect(element('.reminder [role=alert]').textContent).toContain('n’a pas abouti');
+    // jsdom ne connaît pas l'ouverture des dialogues.
+    Object.assign(HTMLDialogElement.prototype, { showModal: () => undefined, close: () => undefined });
+    element('.reminder app-action-button button').click();
+    (element('app-proof-dialog input') as HTMLInputElement).value = ' 4 minutes ';
+    element('app-proof-dialog form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await sent();
+    const done = http.expectOne({ method: 'POST', url: '/api/apps/phare/reminders/7/done' });
+    expect(done.request.body).toEqual({ note: '4 minutes' });
+    done.flush(null);
+    await sent();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView({ reminders: [{ ...reminder, dueOn: '2027-06-24', doneAt: NOW }] })] });
+    await page.whenStable();
+    expect(element('.reminder').textContent).not.toContain('À faire');
+
+    element('[aria-label="Idées"] button').click();
+    await page.whenStable();
+    element('.sheet form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await sent();
+    const request = http.expectOne('/api/apps/phare/reminders');
+    expect(request.request.body).toEqual({ title: 'Relire le registre des traitements', everyMonths: 12, dueOn: '2027-01-23' });
+    request.flush(null);
+    await sent();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
+    await page.whenStable();
+    expect((element('#reminder-what') as HTMLInputElement).value).toBe('');
   });
 
   it('garde la nouvelle clé à l’écran quand l’état se rafraîchit', async () => {

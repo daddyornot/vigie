@@ -1,5 +1,6 @@
-import type { AppInput, Job, Report } from '../../../shared/contract.ts';
+import type { AppInput, Job, ReminderInput, Report } from '../../../shared/contract.ts';
 import { hashKey, newKey } from '../domain/keys.ts';
+import { dayOf } from '../domain/reminder.ts';
 import type { Store } from '../store/store.ts';
 
 /** Données entièrement inventées, pour développer et montrer l'écran sans toucher aux vraies applis. */
@@ -172,6 +173,7 @@ const smash = (now: number): Report => {
     v: 1,
     version: '1.9.0',
     activity: { label: 'pages vues', count: 9 },
+    pages: { clients: '/exploitation/clubs', health: '/exploitation/sante' },
     backup: {
       lastAt: at(12 * HOUR),
       maxAgeHours: 26,
@@ -221,14 +223,41 @@ const smash = (now: number): Report => {
   };
 };
 
-const APPS: { input: AppInput; report?: (now: number) => Report; ms: number }[] = [
+const OPS = { name: 'Espace d’exploitation', watched: true, ops: true };
+
+const APPS: {
+  input: AppInput;
+  report?: (now: number) => Report;
+  ms: number;
+  /** `inDays` : dans combien de jours l'échéance tombe. */
+  reminders?: (Omit<ReminderInput, 'dueOn'> & { inDays: number })[];
+}[] = [
   {
-    input: { name: 'Smash', color: 'miel', icon: 'raquette', healthUrl: 'https://smash.example/api/health' },
+    input: {
+      name: 'Smash',
+      color: 'miel',
+      icon: 'raquette',
+      healthUrl: 'https://smash.example/api/health',
+      places: [
+        { ...OPS, url: 'https://smash.example/exploitation' },
+        { name: 'Espace des clubs', url: 'https://clubs.smash.example', watched: true, ops: false },
+      ],
+    },
     report: smash,
     ms: 95,
+    reminders: [
+      { title: 'Relire le registre des traitements', everyMonths: 12, inDays: 12 },
+      { title: 'Tester une restauration', everyMonths: 3, inDays: 88 },
+    ],
   },
   {
-    input: { name: 'La Boutique', color: 'terre', icon: 'lune', healthUrl: 'https://boutique.example/health' },
+    input: {
+      name: 'La Boutique',
+      color: 'terre',
+      icon: 'lune',
+      healthUrl: 'https://boutique.example/health',
+      places: [{ ...OPS, url: 'https://boutique.example/admin' }],
+    },
     report: boutique,
     ms: 180,
   },
@@ -266,6 +295,8 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
   for (const [i, a] of APPS.entries()) {
     const hash = await hashKey(newKey());
     const id = await store.addApp(a.input, hash, now - 40 * DAY + i);
+    for (const { inDays, ...r } of a.reminders ?? [])
+      await store.addReminder({ id, name: a.input.name }, { ...r, dueOn: dayOf(now + inDays * DAY) }, now - 40 * DAY + i);
     if (!a.report) continue;
     alive.push({ id, name: a.input.name, hash, report: a.report, ms: a.ms });
     for (let d = 24; d >= 1; d--) {
@@ -280,7 +311,17 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
         now - d * DAY,
       );
     }
-    for (let d = 29; d >= 1; d--) await store.probed({ id, name: a.input.name, down: false }, true, a.ms, now - d * DAY);
+    const app = { id, name: a.input.name };
+    for (let h = 39 * 24; h >= 24; h--) await store.probed({ ...app, down: false }, true, a.ms, now - h * HOUR);
+    if (a.report === smash) {
+      // De quoi remplir un bilan : une coupure courte, et des rappels déjà faits.
+      const at = now - 15 * DAY - 2 * HOUR;
+      await store.probed({ ...app, down: false }, false, 8000, at);
+      await store.probed({ ...app, down: true }, true, a.ms, at + 10 * MIN);
+      const done = { id: 0, everyMonths: 12 };
+      await store.remindedDone(app, { ...done, title: 'Changer les mots de passe et les clés' }, null, now - 33 * DAY);
+      await store.remindedDone(app, { ...done, title: 'Tester une restauration' }, '4 minutes, rien de perdu', now - 2 * DAY);
+    }
     for (let h = 23; h >= 1; h--) {
       const at = now - h * HOUR;
       const report = a.report(now);
@@ -298,6 +339,10 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
       await deliver(store, a.hash, a.report(at), at);
       await store.probed({ id: a.id, name: a.name, down: false }, true, a.ms, at);
     }
+    for (const t of await store.certificateTargets(at, APPS.length))
+      await store.certified(t, { from: at - 32 * DAY, to: at + 58 * DAY }, at + DAY);
+    for (const t of await store.targets())
+      if (t.place) await store.placeProbed({ ...t, place: t.place }, t.place.name === OPS.name ? 'gated' : 'ok', 70, at);
   };
   await tick(now);
   return tick;

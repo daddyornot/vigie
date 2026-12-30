@@ -46,7 +46,7 @@ public class VigieAutoConfiguration {
                 () -> Stream.of(
                                 fixed.stream(),
                                 annotated.parts().stream(),
-                                Stream.of(new JobNames(properties.jobs())),
+                                Stream.of(new JobNames(properties.jobs()), new Pages(properties.pages())),
                                 reporters.orderedStream())
                         .<VigieReporter>flatMap(s -> s)
                         .toList(),
@@ -118,6 +118,19 @@ public class VigieAutoConfiguration {
                 .filter(StringUtils::hasText)
                 .findFirst()
                 .orElse("inconnue");
+    }
+
+    record Pages(Map<VigieReport.Page, String> paths) implements Part {
+
+        @Override
+        public String name() {
+            return "réglage des pages";
+        }
+
+        @Override
+        public void report(VigieReport report) {
+            paths.forEach(report::page);
+        }
     }
 
     /** Une tâche nommée dans les réglages puis renommée dans le code reste visible, sans nouvelles, au lieu de disparaître. */

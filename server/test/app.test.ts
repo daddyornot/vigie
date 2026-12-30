@@ -1,12 +1,14 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPlatformProxy } from 'wrangler';
-import type { AppInput, DayView, LogEntry, Notifications, State } from '../../shared/contract.ts';
+import type { AppInput, DayView, LogEntry, Look, MonthView, Notifications, State } from '../../shared/contract.ts';
 import { d1 } from '../src/cloudflare/d1.ts';
+import type { Validity } from '../src/domain/certificate.ts';
 import { announce } from '../src/domain/alerts.ts';
-import { probeAll, type Fetch } from '../src/domain/probe.ts';
+import { probeAll, readCertificates, type Fetch } from '../src/domain/probe.ts';
 import { createApp } from '../src/http/app.ts';
 import { migrations, sqlite } from '../src/node/sqlite.ts';
 import { NotificationCenter } from '../src/notify/center.ts';
+import { newIdentity } from '../src/notify/push.ts';
 import { startCode } from '../src/notify/telegram.ts';
 import type { Message, Notifier, Settings } from '../src/notify/notifier.ts';
 import type { Db } from '../src/store/db.ts';
@@ -30,6 +32,10 @@ async function freshD1(): Promise<Db> {
     'script',
     'setting',
     'item_state',
+    'place',
+    'reminder',
+    'proof',
+    'certificate',
     'log',
     'app',
   ];
@@ -45,6 +51,7 @@ async function freshD1(): Promise<Db> {
   return d1(proxy.env.DB);
 }
 
+const DAY = 24 * 60 * MIN;
 const INPUT: AppInput = { name: 'L’Étoile', color: 'terre', icon: 'lune', healthUrl: 'https://a.example/health' };
 const REPORT = { v: 1, version: '1.0.0', activity: { label: 'pages vues', count: 3 } };
 
@@ -60,15 +67,26 @@ describe.each([
     db = await open();
     store = new Store(db);
     reply.mockReset();
+    web.mockReset();
+    validity = { from: NOW - 30 * DAY, to: NOW + 60 * DAY };
     app = build();
   });
 
   const reply = vi.fn<Fetch>();
+  const web = vi.fn<Fetch>();
+  let validity: Validity | null;
   const env = { SETTINGS_KEY: 'ab'.repeat(32) };
   const center = (over: { env?: Settings; extra?: Notifier[] } = {}) =>
     new NotificationCenter({ store, now: () => now, fetch: reply, env, ...over });
   const build = (over: Parameters<typeof center>[0] = {}) =>
-    createApp({ store, isOwner: async () => owner, now: () => now, notifications: center(over) });
+    createApp({
+      store,
+      isOwner: async () => owner,
+      now: () => now,
+      notifications: center(over),
+      fetch: web,
+      certificate: async () => validity,
+    });
 
   const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = { 'Sec-Fetch-Site': 'same-origin' }) =>
     app.request(path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -137,10 +155,29 @@ describe.each([
       ['DELETE', '/api/apps/x'],
       ['PUT', '/api/apps/x'],
       ['POST', '/api/apps/x/key'],
+      ['POST', '/api/apps/x/reminders'],
+      ['PUT', '/api/apps/x/reminders/1'],
+      ['POST', '/api/apps/x/reminders/1/done'],
+      ['POST', '/api/apps/x/reminders/1/later'],
+      ['DELETE', '/api/apps/x/reminders/1'],
+      ['DELETE', '/api/apps/x/proofs/1'],
+      ['POST', '/api/look'],
+      ['POST', '/api/devices'],
+      ['POST', '/api/devices/key'],
+      ['DELETE', '/api/devices/x'],
+      ['POST', '/api/apps/x/check'],
+      ['GET', '/api/apps/x/month/2026-12'],
       ['GET', '/api/inconnu'],
     ] as const)
       expect((await call(m, p)).status, `${m} ${p}`).toBe(401);
-    const broken = createApp({ store, isOwner: () => Promise.reject(new Error('x')), now: () => now, notifications: center() });
+    const broken = createApp({
+      store,
+      isOwner: () => Promise.reject(new Error('x')),
+      now: () => now,
+      notifications: center(),
+      fetch: web,
+      certificate: async () => null,
+    });
     expect((await broken.request('/api/state')).status).toBe(401);
   });
 
@@ -249,6 +286,30 @@ describe.each([
     expect(await history('?days=1')).toEqual([today]);
     for (const days of ['0', '367', '1.5', 'x']) expect((await call('GET', `/api/apps/${id}/history?days=${days}`)).status).toBe(400);
     expect((await call('GET', '/api/apps/inconnue/history')).status).toBe(404);
+  });
+
+  it('prévient avant que la mémoire soit pleine, et se tait après un nettoyage', async () => {
+    const { key } = await add();
+    const day = async (value: number) => {
+      now += 24 * 60 * MIN;
+      const metrics = [
+        { id: 'memory', label: 'Mémoire', value, unit: 'percent' },
+        { id: 'mails', label: 'Mails lus', value, unit: 'percent' },
+        { id: 'disk', label: 'Disque', value, unit: 'count' },
+      ];
+      expect((await send(key, { v: 1, version: '1.0.0', metrics })).status).toBe(204);
+      return (await store.state(now)).apps[0]!.points.filter((p) => p.rubric === 'metrics');
+    };
+    for (const value of [60, 64, 68, 72, 76]) expect(await day(value)).toEqual([]);
+    expect(await day(80)).toMatchObject([
+      {
+        key: 'forecast:memory',
+        weight: 2,
+        title: 'Mémoire : bientôt plus de place',
+        why: expect.stringContaining('dans 6 jours') as string,
+      },
+    ]);
+    expect(await day(30)).toEqual([]);
   });
 
   it('filtre le journal sur une appli', async () => {
@@ -368,6 +429,40 @@ describe.each([
       ({ id, key } = await add({ healthUrl: null }));
     });
 
+    it('ne dit pas réglé un rappel repoussé, changé ou retiré, mais bien un rappel fait', async () => {
+      const path = `/api/apps/${id}/reminders`;
+      const input = { title: 'Tester une restauration', everyMonths: 3, dueOn: '2026-12-24' };
+      const raise = async () => {
+        await call('POST', path, input);
+        await pass();
+        await pass();
+        expect(sent).toMatchObject([{ title: 'L’Étoile : Tester une restauration' }]);
+        return `${path}/${(await view())[0]!.reminders.at(-1)!.id}`;
+      };
+      const one = await raise();
+      expect((await call('POST', `${one}/later`)).status).toBe(204);
+      expect((await view())[0]!.reminders[0]!.dueOn).toBe('2026-12-31');
+      // Un second clic ne repousse pas davantage.
+      expect((await call('POST', `${one}/later`)).status).toBe(204);
+      expect((await view())[0]!.reminders[0]!.dueOn).toBe('2026-12-31');
+      await pass();
+      expect(sent).toEqual([]);
+      await call('DELETE', one);
+
+      await call('PUT', await raise(), { ...input, dueOn: '2027-01-02' });
+      await pass();
+      expect(sent).toEqual([]);
+      await call('DELETE', `${path}/${(await view())[0]!.reminders[0]!.id}`);
+
+      await call('DELETE', await raise());
+      await pass();
+      expect(sent).toEqual([]);
+
+      await call('POST', `${await raise()}/done`);
+      await pass();
+      expect(sent).toMatchObject([{ title: 'L’Étoile : réglé' }]);
+    });
+
     it('prévient une fois au deuxième passage, puis une fois quand c’est réglé', async () => {
       await pass(failing);
       expect(sent).toEqual([]);
@@ -455,6 +550,40 @@ describe.each([
         url.endsWith('/getMe') ? Response.json({ result: { username: 'mon_bot' } }) : Response.json({ result: updates }),
       );
     const start = (code: string, id: number) => ({ message: { text: `/start ${code}`, chat: { id, type: 'private' } } });
+
+    it('envoie aux appareils abonnés, sans jamais montrer ni garder en clair leur adresse', async () => {
+      const { publicKey } = await newIdentity();
+      const device = { endpoint: 'https://push.example/secret', p256dh: publicKey, auth: 'BTBZMqHH6r4Tts7J_aSIgg' };
+      expect((await call('POST', '/api/devices', device)).status).toBe(422);
+      const { key } = await (await call('POST', '/api/devices/key')).json<{ key: string }>();
+      expect(await (await call('POST', '/api/devices/key')).json()).toEqual({ key });
+      expect((await call('POST', '/api/devices', { ...device, endpoint: 'http://push.example' })).status).toBe(400);
+
+      reply.mockImplementation(async () => new Response(null, { status: 500 }));
+      expect((await call('POST', '/api/devices', device)).status).toBe(422);
+      expect((await seen()).devices).toEqual([]);
+
+      reply.mockImplementation(async () => new Response(null, { status: 201 }));
+      for (let i = 0; i < 2; i++) expect((await call('POST', '/api/devices', device)).status).toBe(204);
+      const view = await seen();
+      expect(view.channels).toEqual(['les appareils installés']);
+      expect(view.devices).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+      expect(JSON.stringify([view, [...(await store.settings())], await (await call('GET', '/api/log')).json()])).not.toContain(
+        'push.example',
+      );
+
+      // Désabonné depuis le téléphone : Vigie l'apprend en envoyant, le dit et l'oublie.
+      reply.mockImplementation(async () => new Response(null, { status: 410 }));
+      expect(await (await call('POST', '/api/notifications/test')).json()).toEqual([
+        { channel: 'les appareils installés', error: 'plus aucun appareil abonné, à réactiver dans Réglages' },
+      ]);
+      expect((await seen()).devices).toEqual([]);
+
+      reply.mockImplementation(async () => new Response(null, { status: 201 }));
+      await call('POST', '/api/devices', device);
+      expect((await call('DELETE', `/api/devices/${(await seen()).devices[0]!}`)).status).toBe(204);
+      expect(await seen()).toMatchObject({ devices: [], channels: [] });
+    });
 
     it('branche Telegram avec le seul jeton, et jamais sur la conversation d’un inconnu', async () => {
       const code = await startCode(TOKEN);
@@ -575,6 +704,210 @@ describe.each([
       () => now,
     );
     expect((await view())[0]!.status).toBe('down');
+  });
+
+  describe('autres adresses', () => {
+    const OPS = { name: 'Espace d’exploitation', url: 'https://ops.example/', watched: true, ops: true };
+    const HELP = { name: 'Aide', url: 'https://aide.example/', watched: false, ops: false };
+    /** Ce que répond chaque adresse ; 200 par défaut. */
+    const pass = async (codes: Record<string, number> = {}) => {
+      const asked: string[] = [];
+      await probeAll(
+        store,
+        async (url) => {
+          asked.push(url);
+          return new Response(null, { status: codes[url] ?? 200 });
+        },
+        () => now,
+      );
+      now += 5 * MIN;
+      return asked;
+    };
+
+    it('contrôle chacune à part, sans dire l’appli en panne', async () => {
+      const { key } = await add({ places: [OPS, HELP] });
+      await send(key);
+      expect((await view())[0]!.places).toEqual([
+        { ...OPS, id: 'espace-d-exploitation', probe: null },
+        { ...HELP, id: 'aide', probe: null },
+      ]);
+      expect(await pass()).toEqual([INPUT.healthUrl, OPS.url]);
+      await pass({ [OPS.url]: 500 });
+      await send(key);
+      const [a] = await view();
+      expect(a).toMatchObject({ status: 'attention', uptime: 1, probe: { ok: true }, outages: [] });
+      expect(a!.points.map((p) => [p.key, p.weight])).toEqual([['place:espace-d-exploitation', 2]]);
+      await pass();
+      expect((await view())[0]!.changes.map((c) => c.state)).toEqual(['ok', 'bad', 'ok']);
+      expect((await journal()).filter((t) => t.startsWith('Espace'))).toEqual([
+        'Espace d’exploitation : répond de nouveau',
+        'Espace d’exploitation : ne répond plus',
+      ]);
+    });
+
+    it('accepte une page de connexion, en disant que Vigie ne voit pas derrière', async () => {
+      await add({ places: [OPS] });
+      for (const status of [302, 401, 403]) {
+        await pass({ [OPS.url]: status });
+        expect((await view())[0]!.places[0]!.probe).toMatchObject({ ok: true, gated: true });
+      }
+      await pass({ [OPS.url]: 404 });
+      expect((await view())[0]!.places[0]!.probe).toMatchObject({ ok: false, gated: false });
+    });
+
+    it('renommée, une adresse garde son contrôle ; changée, elle repart de zéro', async () => {
+      const { id } = await add({ places: [OPS] });
+      await pass();
+      const put = (places?: AppInput['places']) => call('PUT', `/api/apps/${id}`, { ...INPUT, ...(places ? { places } : {}) });
+      const place = async () => (await view())[0]!.places[0];
+      await put([{ ...OPS, name: 'Admin' }]);
+      expect(await place()).toMatchObject({ id: 'espace-d-exploitation', name: 'Admin', probe: { ok: true } });
+      await put();
+      expect(await place()).toMatchObject({ name: 'Admin' });
+      await put([{ ...OPS, url: 'https://ailleurs.example/' }]);
+      expect(await place()).toMatchObject({ probe: null });
+      expect((await view())[0]!.changes).toEqual([]);
+      await put([]);
+      expect((await view())[0]!.places).toEqual([]);
+    });
+
+    it('oublie la réponse d’une adresse retirée pendant le contrôle', async () => {
+      const { id } = await add({ healthUrl: null, places: [OPS] });
+      const [target] = await store.targets();
+      await call('PUT', `/api/apps/${id}`, { ...INPUT, places: [] });
+      await store.placeProbed({ ...target!, place: target!.place! }, 'none', 1, now);
+      expect(await db.all('SELECT * FROM item_state')).toEqual([]);
+      expect(await journal()).not.toContain('Espace d’exploitation : ne répond plus');
+    });
+
+    it.each([
+      [[OPS, { ...HELP, url: OPS.url }]],
+      [[OPS, { ...HELP, ops: true }]],
+      [[{ ...OPS, url: 'http://ops.example' }]],
+      [[{ ...OPS, name: '' }]],
+    ])('refuse des adresses mal remplies', async (places) => {
+      expect((await call('POST', '/api/apps', { ...INPUT, places })).status).toBe(400);
+    });
+  });
+
+  it('regarde une adresse, la surveille aussitôt, et lit son certificat', async () => {
+    web.mockImplementation(async (url) =>
+      url === 'https://phare.example/'
+        ? new Response(null, { status: 301, headers: { Location: 'https://www.phare.example/accueil' } })
+        : new Response('<title>Bienvenue - Phare</title>'),
+    );
+    const seen = await (await call('POST', '/api/look', { url: 'https://phare.example/' })).json<Look>();
+    const url = 'https://www.phare.example/accueil';
+    expect(seen).toEqual({ ok: true, url, name: 'Phare', ms: 0, certificateTo: new Date(NOW + 60 * DAY).toISOString() });
+    expect((await call('POST', '/api/look', { url: 'http://phare.example/' })).status).toBe(400);
+
+    const { id } = await add({ healthUrl: url });
+    await add({ name: 'Zénith' });
+    expect((await call('POST', `/api/apps/${id}/check`)).status).toBe(204);
+    const certificate = { from: new Date(NOW - 30 * DAY).toISOString(), to: new Date(NOW + 60 * DAY).toISOString() };
+    const [a, other] = await view();
+    expect(a).toMatchObject({ status: 'ok', reportAt: null, uptime: 1, certificate });
+    expect(other).toMatchObject({ status: 'waiting', probe: null, certificate: null });
+
+    // Une lecture ratée garde la date connue, et se retente dans l'heure.
+    const read = vi.fn(async () => null);
+    now += 23 * 60 * MIN;
+    await readCertificates(store, read, () => now, id);
+    expect(read).not.toHaveBeenCalled();
+    now += 60 * MIN;
+    await readCertificates(store, read, () => now, id);
+    expect((await view())[0]!.certificate).toEqual(certificate);
+    now += 60 * MIN;
+    await readCertificates(store, read, () => now, id);
+    expect(read).toHaveBeenCalledTimes(2);
+
+    await call('PUT', `/api/apps/${id}`, { ...INPUT, healthUrl: 'https://autre.example' });
+    expect((await view())[0]).toMatchObject({ status: 'waiting', certificate: null });
+  });
+
+  it('garde la preuve de ce qui est fait, et la montre dans le bilan du bon mois', async () => {
+    const { id, key } = await add({ places: [{ name: 'Exploitation', url: 'https://a.example/ops', watched: true, ops: true }] });
+    const month = async (m: string) => (await call('GET', `/api/apps/${id}/month/${m}`)).json<MonthView>();
+    const nothing = { probes: null, outages: [], backup: null, proofs: [], versions: [], activity: null };
+    expect(await month('2026-12')).toEqual({ month: '2026-12', ...nothing });
+
+    const reminders = `/api/apps/${id}/reminders`;
+    await call('POST', reminders, { title: 'Tester une restauration', everyMonths: 3, dueOn: '2026-12-24' });
+    const done = `${reminders}/${(await view())[0]!.reminders[0]!.id}/done`;
+    expect((await call('POST', done, { note: 'Voir lea@exemple.fr' })).status).toBe(400);
+    expect((await call('POST', done, { note: '4 minutes' })).status).toBe(204);
+    now += MIN;
+    expect((await call('POST', done)).status).toBe(204);
+    const proofs = (await view())[0]!.proofs;
+    expect(proofs.map((p) => p.note)).toEqual([null, '4 minutes']);
+    expect((await call('DELETE', `/api/apps/${id}/proofs/${proofs[0]!.id}`)).status).toBe(204);
+    expect((await call('DELETE', `/api/apps/${id}/proofs/${proofs[0]!.id}`)).status).toBe(404);
+
+    const app1 = { id, name: 'L’Étoile' };
+    const backup = (hours: number) => ({
+      ...REPORT,
+      backup: { lastAt: new Date(now - hours * 60 * MIN).toISOString(), maxAgeHours: 26, remoteOk: true },
+    });
+    await send(key, backup(1));
+    // Une coupure à cheval sur deux mois compte dans les deux.
+    now = Date.parse('2026-12-31T23:00:00Z');
+    await store.probed({ ...app1, down: false }, false, 1, now);
+    await send(key, backup(30));
+    const [ops] = (await store.targets()).filter((t) => t.place);
+    await store.placeProbed({ ...ops!, place: ops!.place! }, 'none', 1, now);
+    now = Date.parse('2027-01-01T01:00:00Z');
+    await store.probed({ ...app1, down: true }, true, 1, now);
+    await send(key, backup(1));
+
+    const from = '2026-12-31T23:00:00.000Z';
+    const to = '2027-01-01T01:00:00.000Z';
+    const outages = [
+      { name: null, from, to },
+      { name: 'Exploitation', from, to: null },
+    ];
+    expect(await month('2026-12')).toEqual({
+      month: '2026-12',
+      probes: { total: 1, good: 0, days: 1, since: '2026-12-31' },
+      outages,
+      backup: { since: new Date(NOW + MIN).toISOString(), troubles: [{ from, to: null }] },
+      proofs: [{ id: proofs[1]!.id, title: 'Tester une restauration', at: new Date(NOW).toISOString(), note: '4 minutes' }],
+      versions: [{ version: '1.0.0', since: new Date(NOW + MIN).toISOString() }],
+      activity: { label: 'pages vues', count: 6 },
+    });
+    expect(await month('2027-01')).toMatchObject({
+      probes: { total: 1, good: 1 },
+      outages,
+      backup: { since: null, troubles: [{ from, to }] },
+      proofs: [],
+    });
+    expect((await call('GET', `/api/apps/${id}/month/2026-13`)).status).toBe(400);
+    expect((await call('GET', '/api/apps/x/month/2026-12')).status).toBe(404);
+  });
+
+  it('rappelle une échéance, puis la reporte une fois faite', async () => {
+    const { id, key } = await add();
+    const path = `/api/apps/${id}/reminders`;
+    const input = { title: 'Tester une restauration', everyMonths: 3, dueOn: '2026-12-24' };
+    expect((await call('POST', path, input)).status).toBe(201);
+    await send(key);
+    const [a] = await view();
+    expect(a).toMatchObject({ status: 'attention', reminders: [{ ...input, doneAt: null }] });
+    expect(a!.points[0]).toMatchObject({ rubric: 'reminders', title: input.title, why: 'À faire aujourd’hui.' });
+    const one = `${path}/${a!.reminders[0]!.id}`;
+    const other = await add({ name: 'Zénith' });
+    expect((await call('POST', one.replace(id, other.id) + '/done')).status).toBe(404);
+    expect((await call('POST', `${one}/done`)).status).toBe(204);
+    expect((await view())[0]).toMatchObject({
+      status: 'ok',
+      reminders: [{ dueOn: '2027-03-24', doneAt: new Date(now).toISOString() }],
+    });
+    expect((await call('PUT', one, { ...input, dueOn: '2027-01-02' })).status).toBe(204);
+    expect((await view())[0]!.reminders[0]!.dueOn).toBe('2027-01-02');
+    for (const bad of [{ title: 'Voir lea@exemple.fr' }, { everyMonths: 0 }, { dueOn: '2026-02-30' }])
+      expect((await call('POST', path, { ...input, ...bad })).status).toBe(400);
+    expect((await call('DELETE', one)).status).toBe(204);
+    expect((await view())[0]!.reminders).toEqual([]);
+    expect((await journal()).slice(0, 2)).toEqual(['Rappel retiré : Tester une restauration', 'Rappel modifié : Tester une restauration']);
   });
 
   it('retire une appli et toutes ses données, en gardant sa trace au journal', async () => {

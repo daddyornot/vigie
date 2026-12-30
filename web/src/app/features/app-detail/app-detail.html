@@ -17,15 +17,13 @@
             ><app-icon [name]="t.env" />Voir en {{ t.name.toLowerCase() }}</a
           >
         }
-        @if (site(); as s) {
-          <a class="button" [href]="s" target="_blank" rel="noreferrer"
-            ><app-icon name="open" />Ouvrir<span class="sr-only"> le site (nouvel onglet)</span></a
-          >
-        }
+        <a class="button" [routerLink]="['/applis', a.id, 'bilan']"><app-icon name="facture" />Bilan du mois</a>
         <a class="button" routerLink="/journal" [queryParams]="{ appli: a.id }"><app-icon name="journal" />Journal</a>
         <a class="button" [routerLink]="['/applis', a.id, 'modifier']"><app-icon name="edit" />Modifier</a>
       </div>
     </div>
+
+    <app-links [app]="a" />
 
     <nav class="tabs glide" aria-label="Rubriques">
       @for (r of rubrics(); track r.id) {
@@ -46,6 +44,8 @@
     <div class="pane">
       @if (current()?.id === 'link') {
         <app-link-panel [app]="a" />
+      } @else if (current()?.id === 'reminders') {
+        <app-reminder-panel [app]="a" />
       } @else if (current()?.id === 'metrics') {
         <app-trends-panel [app]="a" />
       } @else if (items().length) {
@@ -113,7 +113,7 @@
             }
           </div>
           @if (item(); as i) {
-            <app-item-sheet [item]="i" [app]="a.id" />
+            <app-item-sheet [item]="i" [app]="a.id" [fix]="fix()" />
           }
         </div>
       } @else {

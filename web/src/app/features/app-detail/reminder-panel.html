@@ -1,0 +1,70 @@
+<div class="link">
+  @if (app().reminders.length) {
+    <ul class="panel log" aria-label="Rappels">
+      @for (r of app().reminders; track r.id) {
+        <li><app-reminder-row [app]="app()" [reminder]="r" (edit)="edit(r)" /></li>
+      }
+    </ul>
+  } @else {
+    <p>Ce qui revient de temps en temps et qu’aucune appli ne peut faire à ta place. Vigie te prévient le jour venu.</p>
+  }
+
+  <app-proof-list [app]="app()" />
+
+  <section class="panel sheet" aria-labelledby="reminder-title">
+    <h2 id="reminder-title">{{ editing() ? 'Modifier le rappel' : 'Ajouter un rappel' }}</h2>
+    @if (!editing() && ideas().length) {
+      <div class="actions" role="group" aria-label="Idées">
+        @for (i of ideas(); track i.title) {
+          <button type="button" class="button" (click)="use(i)">{{ i.title }}</button>
+        }
+      </div>
+    }
+    <form class="form" novalidate (submit)="send($event)">
+      <div>
+        <label for="reminder-what">À faire</label>
+        <input id="reminder-what" type="text" autocomplete="off" aria-describedby="reminder-what-error" [formField]="fields.title" />
+        <p id="reminder-what-error" class="error">
+          @if (fields.title().touched()) {
+            {{ fields.title().errors()[0]?.message }}
+          }
+        </p>
+      </div>
+      <fieldset>
+        <legend>Rythme</legend>
+        <div class="choices">
+          @for (r of rhythms; track r.value) {
+            <label class="choice"><input type="radio" [value]="r.value" [formField]="fields.everyMonths" />{{ r.name }}</label>
+          }
+        </div>
+      </fieldset>
+      <div>
+        <label for="reminder-due">Prochaine fois</label>
+        <input id="reminder-due" type="date" aria-describedby="reminder-due-error" [formField]="fields.dueOn" />
+        <p id="reminder-due-error" class="error">
+          @if (fields.dueOn().touched()) {
+            {{ fields.dueOn().errors()[0]?.message }}
+          }
+        </p>
+      </div>
+      <div class="actions">
+        <app-action-button
+          type="submit"
+          busy="Envoi…"
+          done="Enregistré"
+          failed="À corriger"
+          [primary]="true"
+          [icon]="editing() ? 'check' : 'plus'"
+          [label]="editing() ? 'Enregistrer' : 'Ajouter le rappel'"
+          [state]="sending.step()"
+        />
+        @if (editing()) {
+          <button type="button" class="button" (click)="editingId.set(null)">Annuler</button>
+        }
+      </div>
+      @if (failure()) {
+        <p role="alert">{{ failure() }}</p>
+      }
+    </form>
+  </section>
+</div>

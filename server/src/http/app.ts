@@ -1,8 +1,22 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { COLORS, ENVS, ICONS, type AppInput, type Connection, type Delivery, type Notifications } from '../../../shared/contract.ts';
+import {
+  COLORS,
+  ENVS,
+  ICONS,
+  type AppInput,
+  type Connection,
+  type Delivery,
+  type Look,
+  type MonthView,
+  type Notifications,
+  type ReminderInput,
+} from '../../../shared/contract.ts';
 import { hashKey, keyFrom, newKey } from '../domain/keys.ts';
-import { parseReport } from '../domain/report.ts';
+import type { ReadCertificate } from '../domain/certificate.ts';
+import { lookAt } from '../domain/look.ts';
+import { probeAll, readCertificates, type Fetch } from '../domain/probe.ts';
+import { parseReport, text } from '../domain/report.ts';
 import { parseScript } from '../domain/script.ts';
 import { deliver } from '../notify/channels.ts';
 import { Rejected, type NotificationCenter } from '../notify/center.ts';
@@ -16,6 +30,9 @@ export interface Deps {
   isOwner: IsOwner;
   now: () => number;
   notifications: NotificationCenter;
+  /** Pour regarder une adresse au moment de l'ajout, sans attendre le prochain passage. */
+  fetch: Fetch;
+  certificate: ReadCertificate;
 }
 
 const MAX_BYTES = 128 * 1024;
@@ -25,17 +42,53 @@ const MIN_GAP = 30_000;
 /** Un an suffit à l'écran et borne la lecture. */
 const MAX_DAYS = 366;
 
-const BAD_INPUT = 'Vérifie le nom et l’adresse de contrôle : elle doit commencer par https://';
+const MAX_PLACES = 10;
+
+const BAD_INPUT = 'Vérifie les noms et les adresses : une adresse commence par https:// et ne sert qu’une fois.';
+const BAD_REMINDER = 'Vérifie le rappel : un titre sans donnée personnelle, un rythme et une date.';
+const BAD_NOTE = 'La note ne doit contenir aucune donnée personnelle, et tenir en 200 caractères.';
+const address = z.url({ protocol: /^https$/ }).max(300);
 const appInput: z.ZodType<AppInput> = z.strictObject({
   name: z.string().trim().min(1).max(40),
   color: z.enum(COLORS),
   icon: z.enum(ICONS),
-  healthUrl: z
-    .url({ protocol: /^https$/ })
-    .max(300)
-    .nullable(),
+  healthUrl: address.nullable(),
   env: z.enum(ENVS).optional(),
+  places: z
+    .array(z.strictObject({ name: text(40), url: address, watched: z.boolean(), ops: z.boolean() }))
+    .max(MAX_PLACES)
+    .refine((l) => new Set(l.map((p) => p.url)).size === l.length)
+    .refine((l) => l.filter((p) => p.ops).length <= 1)
+    .optional(),
 });
+const reminderInput: z.ZodType<ReminderInput> = z.strictObject({
+  title: text(80),
+  everyMonths: z.number().int().min(1).max(60),
+  dueOn: z.iso.date(),
+});
+
+/** Ce que donne un navigateur abonné : son adresse d'envoi, sa clé publique (65 octets) et un secret (16 octets). */
+const deviceInput = z.strictObject({
+  endpoint: z.url({ protocol: /^https$/ }).max(1000),
+  p256dh: z.string().regex(/^[\w-]{87}$/),
+  auth: z.string().regex(/^[\w-]{22}$/),
+});
+const lookInput = z.strictObject({ url: address });
+const doneInput = z.strictObject({ note: text(200).nullable() });
+
+function parsed(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
+  }
+}
+
+/** « 2026-12 » : le début du mois et celui du suivant, en UTC. */
+function monthOf(value: string): [number, number] | null {
+  const [, year, month] = /^(20\d\d)-(0[1-9]|1[0-2])$/.exec(value) ?? [];
+  return year && month ? [Date.UTC(Number(year), Number(month) - 1), Date.UTC(Number(year), Number(month))] : null;
+}
 
 export function createApp(deps: Deps): Hono {
   const { store, now, notifications } = deps;
@@ -48,6 +101,7 @@ export function createApp(deps: Deps): Hono {
     c.header('X-Robots-Tag', 'noindex, nofollow');
   });
   app.onError((e, c) => {
+    if (e instanceof Rejected) return c.json({ error: e.message }, 422);
     console.error(e instanceof Error ? `${e.name}: ${e.message}` : 'erreur inconnue');
     return c.json({ error: 'Erreur du tableau de bord.' }, 500);
   });
@@ -125,17 +179,38 @@ export function createApp(deps: Deps): Hono {
   app.put('/api/notifications/:id', async (c) => {
     const values = z.record(z.string(), z.string()).safeParse(await c.req.json().catch(() => null));
     if (!values.success) return c.json({ error: 'Réglage illisible.' }, 400);
-    try {
-      const connection = await notifications.connect(c.req.param('id'), values.data);
-      return connection ? c.json<Connection>(connection) : await c.notFound();
-    } catch (e) {
-      if (e instanceof Rejected) return c.json({ error: e.message }, 422);
-      throw e;
-    }
+    const connection = await notifications.connect(c.req.param('id'), values.data);
+    return connection ? c.json<Connection>(connection) : c.notFound();
   });
   app.delete('/api/notifications/:id', async (c) =>
     (await notifications.disconnect(c.req.param('id'))) ? c.body(null, 204) : c.notFound(),
   );
+
+  app.post('/api/devices/key', async (c) => c.json({ key: await notifications.deviceKey() }));
+  app.post('/api/devices', async (c) => {
+    const input = deviceInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: 'Cet appareil n’est pas reconnu.' }, 400);
+    await notifications.addDevice(input.data);
+    return c.body(null, 204);
+  });
+  app.delete('/api/devices/:id', async (c) => {
+    await notifications.removeDevice(c.req.param('id'));
+    return c.body(null, 204);
+  });
+
+  app.post('/api/look', async (c) => {
+    const input = lookInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_INPUT }, 400);
+    return c.json<Look>(await lookAt(input.data.url, deps.fetch, deps.certificate, now));
+  });
+
+  app.get('/api/apps/:id/month/:month', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    const month = monthOf(c.req.param('month'));
+    if (!month) return c.json({ error: 'Mois invalide.' }, 400);
+    return c.json<MonthView>(await store.month(found.id, ...month));
+  });
 
   app.post('/api/apps', async (c) => {
     const input = appInput.safeParse(await c.req.json().catch(() => null));
@@ -145,12 +220,76 @@ export function createApp(deps: Deps): Hono {
     return c.json({ id, key }, 201);
   });
 
+  /** Le premier contrôle, tout de suite après l'ajout. Ensuite, c'est le passage régulier. */
+  app.post('/api/apps/:id/check', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    await Promise.all([probeAll(store, deps.fetch, now, found.id), readCertificates(store, deps.certificate, now, found.id)]);
+    return c.body(null, 204);
+  });
+
   app.put('/api/apps/:id', async (c) => {
     const found = await store.find(c.req.param('id'));
     if (!found) return c.notFound();
     const input = appInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ error: BAD_INPUT }, 400);
     await store.updateApp(found, input.data, now());
+    return c.body(null, 204);
+  });
+
+  app.post('/api/apps/:id/reminders', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    const input = reminderInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_REMINDER }, 400);
+    if (!(await store.addReminder(found, input.data, now()))) return c.json({ error: 'Trop de rappels pour cette appli.' }, 422);
+    return c.body(null, 201);
+  });
+
+  const reminderOf = async (c: Context) => {
+    const app = await store.find(c.req.param('id') ?? '');
+    const id = Number(c.req.param('reminder'));
+    const reminder = app && Number.isSafeInteger(id) ? await store.reminder(app.id, id) : null;
+    return app && reminder ? { app, reminder } : null;
+  };
+
+  app.put('/api/apps/:id/reminders/:reminder', async (c) => {
+    const found = await reminderOf(c);
+    if (!found) return c.notFound();
+    const input = reminderInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_REMINDER }, 400);
+    await store.updateReminder(found.app, found.reminder.id, input.data, now());
+    return c.body(null, 204);
+  });
+
+  app.post('/api/apps/:id/reminders/:reminder/done', async (c) => {
+    const found = await reminderOf(c);
+    if (!found) return c.notFound();
+    // Sans corps, comme avant : fait, sans note.
+    const body = await c.req.text();
+    const input = doneInput.safeParse(body ? parsed(body) : { note: null });
+    if (!input.success) return c.json({ error: BAD_NOTE }, 400);
+    await store.remindedDone(found.app, found.reminder, input.data.note, now());
+    return c.body(null, 204);
+  });
+
+  app.delete('/api/apps/:id/proofs/:proof', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    const id = Number(c.req.param('proof'));
+    return found && Number.isSafeInteger(id) && (await store.removeProof(found, id, now())) ? c.body(null, 204) : c.notFound();
+  });
+
+  app.post('/api/apps/:id/reminders/:reminder/later', async (c) => {
+    const found = await reminderOf(c);
+    if (!found) return c.notFound();
+    await store.remindedLater(found.app, found.reminder, now());
+    return c.body(null, 204);
+  });
+
+  app.delete('/api/apps/:id/reminders/:reminder', async (c) => {
+    const found = await reminderOf(c);
+    if (!found) return c.notFound();
+    await store.removeReminder(found.app, found.reminder, now());
     return c.body(null, 204);
   });
 

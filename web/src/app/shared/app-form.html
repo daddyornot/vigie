@@ -52,7 +52,7 @@
     </fieldset>
 
     <div>
-      <label for="health">Adresse à contrôler (facultatif)</label>
+      <label for="health">Adresse principale (facultatif)</label>
       <input
         id="health"
         type="url"
@@ -62,13 +62,71 @@
         aria-describedby="health-help health-error"
         [formField]="fields.healthUrl"
       />
-      <p id="health-help" class="muted">Vigie l’ouvre toutes les 5 minutes, de l’extérieur. Elle doit répondre 200.</p>
+      <p id="health-help" class="muted">
+        Vigie l’ouvre toutes les 5 minutes, de l’extérieur. Elle doit répondre 200, sinon l’appli est dite en panne.
+      </p>
       <p id="health-error" class="error">
         @if (fields.healthUrl().touched()) {
           {{ fields.healthUrl().errors()[0]?.message }}
         }
       </p>
     </div>
+
+    <fieldset>
+      <legend>Autres adresses (facultatif)</legend>
+      <p class="muted">Espace d’exploitation, administration… Chacune devient un lien, et Vigie peut aussi la contrôler.</p>
+      <ul class="places">
+        @for (p of fields.places; track p; let i = $index) {
+          <li class="place">
+            <div>
+              <label [for]="'place-name-' + i">Nom de l’adresse</label>
+              <input
+                type="text"
+                autocomplete="off"
+                [id]="'place-name-' + i"
+                [attr.aria-describedby]="'place-name-error-' + i"
+                [formField]="p.name"
+              />
+              <p class="error" [id]="'place-name-error-' + i">
+                @if (p.name().touched()) {
+                  {{ p.name().errors()[0]?.message }}
+                }
+              </p>
+            </div>
+            <div>
+              <label [for]="'place-url-' + i">Adresse</label>
+              <input
+                type="url"
+                inputmode="url"
+                autocomplete="off"
+                placeholder="https://"
+                [id]="'place-url-' + i"
+                [attr.aria-describedby]="'place-url-error-' + i"
+                [formField]="p.url"
+              />
+              <p class="error" [id]="'place-url-error-' + i">
+                @if (p.url().touched()) {
+                  {{ p.url().errors()[0]?.message }}
+                }
+              </p>
+            </div>
+            <div class="choices">
+              <label class="choice"><input type="checkbox" [formField]="p.watched" />Contrôlée par Vigie</label>
+              <label class="choice"
+                ><input #ops type="checkbox" [checked]="p.ops().value()" (change)="chooseOps(i, ops.checked)" />Les points à régler y
+                mènent</label
+              >
+              <button type="button" class="button" (click)="removePlace(i)">
+                <app-icon name="trash" />Retirer<span class="sr-only"> l’adresse {{ p.name().value() }}</span>
+              </button>
+            </div>
+          </li>
+        }
+      </ul>
+      @if (canAdd()) {
+        <button type="button" class="button" (click)="addPlace()"><app-icon name="plus" />Ajouter une adresse</button>
+      }
+    </fieldset>
 
     <div class="actions">
       <app-action-button

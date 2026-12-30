@@ -1,0 +1,55 @@
+<div class="page">
+  @if (added(); as a) {
+    <h1>{{ a.look.name }} est surveillée</h1>
+    <div class="panel sheet found">
+      <app-status-line tone="good" [text]="speed(a.look)" />
+      @if (certificate(a.look); as until) {
+        <app-status-line tone="good" [text]="until" />
+      }
+      <p>
+        Vigie la contrôle toutes les 5 minutes. Pour être prévenu si elle tombe, règle un canal dans <a routerLink="/reglages">Réglages</a>.
+      </p>
+      <div class="actions">
+        <a class="button primary" [routerLink]="['/applis', a.id]">Voir {{ a.look.name }}</a>
+        <a class="button" [routerLink]="['/applis', a.id, 'modifier']">Changer le nom ou la couleur</a>
+      </div>
+    </div>
+    <details class="more">
+      <summary>Suivre aussi ses tâches, ses sauvegardes et ses versions</summary>
+      <p>Facultatif. L’appli envoie alors un petit rapport à Vigie. Tu pourras le faire plus tard, depuis sa page, onglet Rapports.</p>
+      <app-key-notice [key]="a.key" />
+      <p>Appli Spring Boot : ajoute aussi le starter Vigie à ses dépendances.</p>
+    </details>
+  } @else {
+    <h1>Ajouter une appli</h1>
+    <form class="form quick" novalidate (submit)="watch($event)">
+      <div>
+        <label for="address">Son adresse</label>
+        <input
+          #field
+          id="address"
+          type="url"
+          inputmode="url"
+          autocomplete="off"
+          placeholder="https://monsite.fr"
+          aria-describedby="address-help address-error"
+        />
+        <p id="address-help" class="muted">C’est tout. Vigie trouve son nom, vérifie qu’elle répond et lit la date de son certificat.</p>
+        <p id="address-error" class="error" role="alert">{{ failure() }}</p>
+      </div>
+      <div class="actions">
+        <app-action-button
+          type="submit"
+          label="Surveiller"
+          busy="Vigie regarde…"
+          done="Appli ajoutée"
+          failed="Pas ajoutée"
+          icon="eye"
+          [primary]="true"
+          [state]="adding.step()"
+        />
+        <a class="button" routerLink="/ajouter/details">Tout choisir moi-même</a>
+      </div>
+    </form>
+  }
+</div>

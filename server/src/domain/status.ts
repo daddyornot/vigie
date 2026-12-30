@@ -1,6 +1,9 @@
-import type { AppStatus, AppView, Point } from '../../../shared/contract.ts';
+import { dueAt } from './reminder.ts';
+import type { Forecast } from './forecast.ts';
+import type { AppStatus, AppView, Backup, Point } from '../../../shared/contract.ts';
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 /** Trois rapports manqués de suite. */
 export const SILENT_AFTER = 15 * MIN;
 /** Une tâche peut durer et le rapport ne passe que toutes les 5 minutes. */
@@ -8,7 +11,14 @@ export const LATE_AFTER = 15 * MIN;
 /** Au-delà, c'est le contrôle externe lui-même qui ne passe plus. */
 export const PROBE_STALE_AFTER = 20 * MIN;
 
-type Facts = Pick<AppView, 'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe' | 'scripts'>;
+type Facts = Pick<
+  AppView,
+  'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe' | 'scripts' | 'places' | 'reminders' | 'certificate'
+>;
+
+/** Plein d'ici là : à régler vite, puis seulement à surveiller. */
+const FULL_SOON = 7;
+const FULL_LATER = 21;
 
 const age = (now: number, iso: string) => now - Date.parse(iso);
 
@@ -20,8 +30,19 @@ export function since(ms: number): string {
   return `${Math.floor(h / 24)} jours`;
 }
 
+const days = (ms: number) => {
+  const n = Math.floor(ms / (24 * 60 * MIN));
+  return n > 1 ? `${n} jours` : 'hier';
+};
+
+export const backupIsLate = (b: Backup, now: number): boolean => !b.lastAt || age(now, b.lastAt) > b.maxAgeHours * 60 * MIN;
+
+/** Un certificat se renouvelle seul bien avant. À ce stade, le renouvellement est en panne. Les plus courts durent 6 jours. */
+const expiresSoon = (c: { from: string; to: string }, now: number) =>
+  Date.parse(c.to) - now < Math.min(10 * DAY, (Date.parse(c.to) - Date.parse(c.from)) / 5);
+
 /** Tout ce qui demande une action, du plus grave au moins grave. */
-export function pointsOf(a: Facts, now: number): Point[] {
+export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Point[] {
   const out: Point[] = [];
   const add = (weight: Point['weight'], rubric: Point['rubric'], key: string, title: string, why: string) =>
     out.push({ appId: a.id, weight, rubric, key, title, why });
@@ -36,6 +57,37 @@ export function pointsOf(a: Facts, now: number): Point[] {
         `Dernier contrôle il y a ${since(age(now, a.probe.at))}. L’état affiché n’est plus sûr.`,
       );
     else if (!a.probe.ok) add(3, 'health', 'probe', `${a.name} ne répond plus`, 'Le site n’a pas répondu au dernier contrôle externe.');
+  }
+
+  // Une adresse secondaire en panne n'arrête pas l'appli : à régler vite, sans la dire en panne.
+  for (const { id, name, watched, probe } of a.places) {
+    if (!watched || !probe) continue;
+    const late = age(now, probe.at);
+    if (late > PROBE_STALE_AFTER) {
+      // Le contrôle s'arrête pour toutes les adresses à la fois : un seul point le dit.
+      if (!out.some((p) => p.key === 'probe'))
+        add(
+          2,
+          'health',
+          'probe',
+          'Le contrôle externe ne passe plus',
+          `Dernier contrôle il y a ${since(late)}. L’état affiché n’est plus sûr.`,
+        );
+    } else if (!probe.ok)
+      add(2, 'health', `place:${id}`, `${name} ne répond plus`, 'Cette adresse n’a pas répondu au dernier contrôle externe.');
+  }
+
+  if (a.healthUrl && a.certificate && expiresSoon(a.certificate, now)) {
+    const left = Date.parse(a.certificate.to) - now;
+    add(
+      2,
+      'health',
+      'certificate',
+      left > 0 ? 'Le certificat expire bientôt' : 'Le certificat a expiré',
+      left > 0
+        ? `Il reste ${since(left)}. Ensuite, les navigateurs bloqueront le site. Son renouvellement automatique ne passe plus.`
+        : 'Les navigateurs bloquent le site. Il faut renouveler le certificat.',
+    );
   }
 
   const refused = a.refusal && (!a.reportAt || a.refusal.at > a.reportAt) ? a.refusal : null;
@@ -63,7 +115,7 @@ export function pointsOf(a: Facts, now: number): Point[] {
     const b = r.backup;
     if (b) {
       if (!b.lastAt) add(2, 'health', 'backup', 'Aucune sauvegarde', 'L’appli n’a signalé aucune sauvegarde réussie.');
-      else if (age(now, b.lastAt) > b.maxAgeHours * 60 * MIN)
+      else if (backupIsLate(b, now))
         add(
           2,
           'health',
@@ -77,6 +129,18 @@ export function pointsOf(a: Facts, now: number): Point[] {
         add(2, 'health', 'backup', 'Test de restauration raté', 'La dernière sauvegarde testée n’a pas pu être restaurée.');
     }
     for (const c of r.checks ?? []) if (c.level !== 'ok') add(c.level === 'bad' ? 2 : 1, 'health', `check:${c.id}`, c.label, c.value);
+    for (const f of forecasts) {
+      // Déjà presque plein : le contrôle le dit, une prévision n'apprendrait rien.
+      if (f.days > FULL_LATER || r.checks?.some((c) => c.id === f.id && c.level === 'bad')) continue;
+      const when = f.days < 1 ? 'd’ici demain' : f.days === 1 ? 'dans 1 jour' : `dans ${f.days} jours`;
+      add(
+        f.days <= FULL_SOON ? 2 : 1,
+        'metrics',
+        `forecast:${f.id}`,
+        `${f.label} : bientôt plus de place`,
+        `Au rythme des derniers jours, il n’y en aura plus ${when}.`,
+      );
+    }
     for (const j of r.jobs ?? []) {
       if (j.state === 'failed') {
         const why = j.failedStep ? `Arrêt à l’étape « ${j.failedStep} ».` : 'La dernière exécution a échoué.';
@@ -101,13 +165,21 @@ export function pointsOf(a: Facts, now: number): Point[] {
         add(2, 'jobs', s.id, s.label, `Ce script ne passe plus. Son passage est attendu depuis ${since(late)}.`);
     }
   }
+  for (const r of a.reminders) {
+    const late = now - dueAt(r.dueOn);
+    if (late >= 0)
+      add(2, 'reminders', `reminder:${r.id}`, r.title, late < 24 * 60 * MIN ? 'À faire aujourd’hui.' : `À faire depuis ${days(late)}.`);
+  }
   return out.sort((x, y) => y.weight - x.weight);
 }
 
-/** « ok » exige des nouvelles récentes : sans elles, on ne sait pas, et on le dit. */
+/**
+ * « ok » exige des nouvelles récentes : sans elles, on ne sait pas, et on le dit. Une appli sans rapport n'est suivie que
+ * de l'extérieur : l'écran dit alors « Le site répond », pas plus.
+ */
 export function statusOf(a: Facts, points: Point[], now: number): AppStatus {
   if (points.some((p) => p.key === 'probe' && p.weight === 3)) return 'down';
-  if (!a.reportAt) return points.length ? 'attention' : 'waiting';
+  if (!a.reportAt) return points.length ? 'attention' : a.healthUrl && a.probe?.ok ? 'ok' : 'waiting';
   if (age(now, a.reportAt) > SILENT_AFTER) return 'silent';
   return points.length ? 'attention' : 'ok';
 }

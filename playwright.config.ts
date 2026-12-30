@@ -14,8 +14,12 @@ export default defineConfig({
     launchOptions: executablePath ? { executablePath } : {},
   },
   projects: [
-    { name: 'ordinateur', use: { ...devices['Desktop Chrome'], viewport: { width: 1360, height: 900 } } },
-    { name: 'téléphone', use: { ...devices['Pixel 7'] } },
+    { name: 'installée', testMatch: 'installee.spec.ts', use: { ...devices['Desktop Chrome'] } },
+    { name: 'ordinateur', testIgnore: 'installee.spec.ts', use: { ...devices['Desktop Chrome'], viewport: { width: 1360, height: 900 } } },
+    { name: 'téléphone', testIgnore: 'installee.spec.ts', use: { ...devices['Pixel 7'] } },
   ],
-  webServer: { command: 'pnpm dev', url: 'http://localhost:4200/api/state', reuseExistingServer: !process.env['CI'], timeout: 90_000 },
+  webServer: [
+    { command: 'pnpm dev', url: 'http://localhost:4200/api/state', reuseExistingServer: !process.env['CI'], timeout: 90_000 },
+    { command: 'pnpm --filter web build && node e2e/site.ts', url: 'http://localhost:4300', timeout: 120_000 },
+  ],
 });

@@ -5,7 +5,7 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '**/target/', '**/.angular/', '**/.wrangler/', '**/node_modules/']),
+  globalIgnores(['**/dist/', '**/target/', '**/.angular/', '**/.wrangler/', '**/node_modules/', 'test-results/']),
   {
     files: ['**/*.ts'],
     extends: [eslint.configs.recommended, tseslint.configs.strictTypeChecked, prettier],

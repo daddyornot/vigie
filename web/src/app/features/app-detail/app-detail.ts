@@ -5,13 +5,16 @@ import { DashboardStore } from '../../core/dashboard-store';
 import { ENV_NAME, labelOf, twinOf } from '../../core/env';
 import { fold } from '../../core/format';
 import { Kept } from '../../core/kept';
-import { itemsOf, rubricsOf, sectionsOf, statusLine, statusTone, summaryOf } from '../../core/rubrics';
+import { itemsOf, newsLine, rubricsOf, sectionsOf, statusLine, statusTone, summaryOf } from '../../core/rubrics';
+import { fixLinkOf } from '../../core/links';
 import { AppDisc } from '../../shared/app-disc';
+import { AppLinks } from '../../shared/app-links';
 import { EnvTag } from '../../shared/env-tag';
 import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';
 import { ItemSheet } from './item-sheet';
 import { LinkPanel } from './link-panel';
+import { ReminderPanel } from './reminder-panel';
 import { TrendsPanel } from './trends-panel';
 
 /** À partir de là, chercher va plus vite que parcourir. */
@@ -19,7 +22,7 @@ const FILTER_FROM = 10;
 
 @Component({
   selector: 'app-detail',
-  imports: [AppDisc, EnvTag, Icon, ItemSheet, LinkPanel, RouterLink, StatusLine, TrendsPanel],
+  imports: [AppDisc, AppLinks, EnvTag, Icon, ItemSheet, LinkPanel, ReminderPanel, RouterLink, StatusLine, TrendsPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class]': 'tint()' },
   templateUrl: './app-detail.html',
@@ -45,19 +48,19 @@ export class AppDetail {
     return app ? statusTone(app) : 'none';
   });
   protected readonly age = computed(() => {
-    const at = this.app()?.reportAt;
-    return at ? `Rapport ${this.store.since(at)}` : 'Aucun rapport reçu';
-  });
-  /** La racine du site contrôlé, pas l'adresse technique du contrôle. */
-  protected readonly site = computed(() => {
-    const url = this.app()?.healthUrl;
-    return url && URL.canParse(url) ? new URL(url).origin : '';
+    const app = this.app();
+    return app ? newsLine(app, (at) => this.store.since(at)) : '';
   });
   protected readonly rubrics = computed(() => {
     const app = this.app();
     return app ? rubricsOf(app, this.store.now()) : [];
   });
   protected readonly current = computed(() => this.rubrics().find((r) => r.id === this.rubric()) ?? this.rubrics()[0]);
+  protected readonly fix = computed(() => {
+    const app = this.app();
+    const current = this.current();
+    return app && current ? fixLinkOf(app, current.id) : null;
+  });
   protected readonly items = computed(() => {
     const app = this.app();
     const current = this.current();
@@ -95,7 +98,7 @@ export class AppDetail {
       const app = id();
       const timer = setTimeout(() => {
         if (app) kept.fetchHistory(app, 30);
-      }, 600);
+      }, 150);
       onCleanup(() => {
         clearTimeout(timer);
       });

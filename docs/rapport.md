@@ -27,19 +27,21 @@ Seuls `v` et `version` sont obligatoires. Une rubrique absente ne s'affiche pas.
   "features": [{ "id": "push", "label": "Notifications", "state": "on" }],
   "clients": { "label": "Clubs", "items": [{ "id": "lac", "name": "Club du Lac", "status": { "label": "Actif", "level": "ok" } }] },
   "metrics": [{ "id": "disk", "label": "Disque", "value": 12, "unit": "percent" }],
-  "activity": { "label": "pages vues", "count": 12 }
+  "activity": { "label": "pages vues", "count": 12 },
+  "pages": { "jobs": "/exploitation/taches" }
 }
 ```
 
 - Les dates portent leur fuseau (`Z` ou `+01:00`).
 - `activity.count` compte depuis le rapport précédent, pas depuis le démarrage.
-- `metrics` : affichées dans la rubrique « Mesures ». Vigie garde la dernière valeur de chaque jour pendant 3 ans, rangée sous `id`. **Un `id` ne change plus**, sinon l'historique repart de zéro. Unités : `count`, `percent`, `bytes`.
+- `metrics` : affichées dans la rubrique « Mesures ». Vigie garde la dernière valeur de chaque jour pendant 3 ans, rangée sous `id`. **Un `id` ne change plus**, sinon l'historique repart de zéro. Unités : `count`, `percent`, `bytes`. Avec les `id` `disk` et `memory` en `percent`, Vigie prévient aussi quand ce sera bientôt plein.
 - `nextAt` : prochain passage prévu. Dépassé de plus de 15 minutes, la tâche est signalée comme arrêtée (états `ok`, `never` et `unknown` seulement). Le calculer depuis le dernier passage, pas depuis maintenant, sinon un passage manqué ne se voit jamais.
 - `state: "unknown"` : l'appli ne sait pas, par exemple après un redémarrage. `never` veut dire que la tâche n'est vraiment jamais passée.
-- `description`, facultatif, sur une tâche, une fonction ou un contrôle : une phrase fixe qui dit à quoi il sert.
+- `description`, facultatif, sur une tâche, une fonction ou un contrôle : un texte fixe qui dit à quoi il sert, 600 caractères au plus. Au-delà de 200, mettre d'abord Vigie à jour : une version plus ancienne refuserait le rapport.
 - Contrôles, facultatif : `ms` (temps de réponse) et `facts`, des paires `label` et `value`. Une mesure en `percent` de même `id` s'affiche en jauge.
 - Fonctions, facultatif : `group` (famille), `since` (dernier changement) et `detail` (ce qui explique l'état du moment). Sans `since`, Vigie se fie à ses relevés et l'écrit : « Au moins depuis ».
 - Tâches, facultatif : `durationMs`, `counts` (`read`, `written`, `skipped`), `failedStep`, et `runs`, les 10 derniers passages au plus.
+- `pages`, facultatif : où régler chaque rubrique (`clients`, `jobs`, `features`, `health`) dans l'espace d'exploitation. Le chemin seul, qui commence par `/` : l'adresse du site se règle dans Vigie, pour qu'une clé volée ne puisse mener nulle part ailleurs.
 - `level` et `state: "failed"` créent un point à régler. Une fonction coupée ou une tâche suspendue n'en crée pas.
 
 ## Réponses

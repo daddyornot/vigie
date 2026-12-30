@@ -7,12 +7,20 @@ import type {
   Job,
   JobRun,
   LogEntry,
+  MonthView,
+  PlaceInput,
+  PlaceView,
+  ProofView,
+  ReminderInput,
   Report,
   State,
   StateChange,
 } from '../../../shared/contract.ts';
+import type { Validity } from '../domain/certificate.ts';
+import { dayOf, dueAt, nextDue, nextWeek } from '../domain/reminder.ts';
 import type { ScriptRun } from '../domain/script.ts';
-import { pointsOf, statusOf } from '../domain/status.ts';
+import { daysToFull, FILLS, FORECAST_DAYS, type Forecast } from '../domain/forecast.ts';
+import { backupIsLate, pointsOf, statusOf } from '../domain/status.ts';
 import type { Db, Statement } from './db.ts';
 
 const HOUR = 3_600_000;
@@ -23,8 +31,10 @@ const KEEP_HISTORY_DAYS = 3 * 365;
 const KEEP_LOG_DAYS = 365;
 const KEEP_RUNS = 10;
 const MAX_SCRIPTS = 20;
+const MAX_REMINDERS = 30;
 /** Changements d'état montrés pour chaque fonction ou contrôle. */
 const SHOWN_CHANGES = 6;
+const SHOWN_PROOFS = 10;
 const SWITCHED: Record<Feature['state'], string> = { on: 'Fonction activée', pilot: 'Fonction en pilote', off: 'Fonction coupée' };
 
 interface AppRow {
@@ -44,6 +54,8 @@ interface AppRow {
   probe_at: number | null;
   probe_ok: number | null;
   probe_ms: number | null;
+  cert_from: number | null;
+  cert_to: number | null;
 }
 
 interface ScriptRow {
@@ -53,6 +65,48 @@ interface ScriptRow {
   every: number;
   detail: string | null;
   runs: string;
+}
+
+interface PlaceRow {
+  app_id: string;
+  id: string;
+  name: string;
+  url: string;
+  watched: number;
+  ops: number;
+  at: number | null;
+  ok: number | null;
+  gated: number | null;
+  ms: number | null;
+}
+
+interface ReminderRow {
+  app_id: string;
+  id: number;
+  title: string;
+  every_months: number;
+  due_at: number;
+  done_at: number | null;
+}
+
+interface ProofRow {
+  app_id: string;
+  id: number;
+  title: string;
+  at: number;
+  note: string | null;
+}
+
+/** `gated` : une page de connexion ou un renvoi, pas la page demandée. */
+export type Answer = 'ok' | 'gated' | 'none';
+
+export interface Target {
+  id: string;
+  name: string;
+  url: string;
+  down: boolean;
+  /** Absent pour l'adresse principale. */
+  place?: { id: string; name: string };
 }
 
 export interface Sender {
@@ -84,6 +138,17 @@ const slug = (text: string, fallback: string) =>
     .slice(0, 40)
     .replace(/^-|-$/g, '') || fallback;
 
+const placeView = (p: PlaceRow): PlaceView => ({
+  id: p.id,
+  name: p.name,
+  url: p.url,
+  watched: p.watched === 1,
+  ops: p.ops === 1,
+  probe: p.watched === 1 && p.at !== null ? { at: iso(p.at), ok: p.ok === 1, gated: p.gated === 1, ms: p.ms ?? 0 } : null,
+});
+
+const proofView = ({ id, title, at, note }: ProofRow): ProofView => ({ id, title, at: iso(at), note });
+
 /** Un script suivi se montre comme une tâche de l'appli. */
 function scriptJob(row: ScriptRow): Job {
   const runs = JSON.parse(row.runs) as JobRun[];
@@ -104,6 +169,21 @@ function group<T extends { app_id: string }>(rows: T[]): (id: string) => T[] {
   return (id) => m.get(id) ?? [];
 }
 
+interface FillRow {
+  app_id: string;
+  id: string;
+  day: number;
+  label: string;
+  value: number;
+}
+
+const forecastsOf = (rows: FillRow[], now: number): Forecast[] =>
+  FILLS.flatMap((id) => {
+    const fills = rows.filter((r) => r.id === id);
+    const days = daysToFull(fills, Math.floor(now / DAY));
+    return days === null ? [] : [{ id, label: fills.at(-1)?.label ?? id, days }];
+  });
+
 export class Store {
   private readonly db: Db;
   constructor(db: Db) {
@@ -115,10 +195,11 @@ export class Store {
   }
 
   async state(now: number): Promise<State> {
-    const [apps, days, outages, activity, versions, scripts, changes] = await Promise.all([
+    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs, fills] = await Promise.all([
       this.db.all<AppRow>(
-        `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms
-         FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id ORDER BY a.created_at, a.id`,
+        `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms, c.from_at AS cert_from, c.to_at AS cert_to
+         FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id
+         LEFT JOIN certificate c ON c.app_id = a.id ORDER BY a.created_at, a.id`,
       ),
       this.db.all<{ app_id: string; total: number; good: number }>(
         'SELECT app_id, SUM(total) AS total, SUM(good) AS good FROM probe_day WHERE day > ? GROUP BY app_id',
@@ -140,13 +221,32 @@ export class Store {
          WHERE n <= ? ORDER BY at DESC, item`,
         SHOWN_CHANGES,
       ),
+      this.db.all<PlaceRow>('SELECT * FROM place ORDER BY position'),
+      this.db.all<ReminderRow>('SELECT * FROM reminder ORDER BY due_at, id'),
+      this.db.all<ProofRow>(
+        `SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY at DESC, id DESC) AS n FROM proof)
+         WHERE n <= ? ORDER BY at DESC, id DESC`,
+        SHOWN_PROOFS,
+      ),
+      this.db.all<FillRow>(
+        FILLS.map(
+          (id) =>
+            `SELECT app_id, '${id}' AS id, day, json_extract(metrics, '$.${id}.label') AS label, json_extract(metrics, '$.${id}.value') AS value
+             FROM history WHERE day > ?1 AND json_extract(metrics, '$.${id}.unit') = 'percent'`,
+        ).join(' UNION ALL ') + ' ORDER BY day',
+        Math.floor(now / DAY) - FORECAST_DAYS,
+      ),
     ]);
     const daysOf = group(days),
       outagesOf = group(outages),
       activityOf = group(activity),
       versionsOf = group(versions),
       scriptsOf = group(scripts),
-      changesOf = group(changes);
+      changesOf = group(changes),
+      placesOf = group(places),
+      remindersOf = group(reminders),
+      proofsOf = group(proofs),
+      fillsOf = group(fills);
 
     return {
       now: iso(now),
@@ -165,6 +265,16 @@ export class Store {
           icon: a.icon,
           healthUrl: a.health_url,
           env: a.env,
+          places: placesOf(a.id).map(placeView),
+          reminders: remindersOf(a.id).map((r) => ({
+            id: r.id,
+            title: r.title,
+            everyMonths: r.every_months,
+            dueOn: dayOf(r.due_at),
+            doneAt: isoOr(r.done_at),
+          })),
+          proofs: proofsOf(a.id).map(proofView),
+          certificate: a.cert_from !== null && a.cert_to !== null ? { from: iso(a.cert_from), to: iso(a.cert_to) } : null,
           report,
           scripts: scriptsOf(a.id).map(scriptJob),
           reportAt: isoOr(a.received_at),
@@ -172,7 +282,7 @@ export class Store {
           ignored: a.ignored ? (JSON.parse(a.ignored) as string[]) : [],
           probe: a.health_url && a.probe_at !== null ? { at: iso(a.probe_at), ok: a.probe_ok === 1, ms: a.probe_ms ?? 0 } : null,
         };
-        const points = pointsOf(facts, now);
+        const points = pointsOf(facts, now, forecastsOf(fillsOf(a.id), now));
         return {
           ...facts,
           points,
@@ -249,6 +359,7 @@ export class Store {
         keyHash,
         now,
       ],
+      ...this.replacePlaces(id, [], input.places ?? []),
       this.log(now, { id, name: input.name }, 'Appli ajoutée'),
     );
     return id;
@@ -272,9 +383,56 @@ export class Store {
     if (input.healthUrl !== app.healthUrl)
       writes.push(
         ['DELETE FROM probe WHERE app_id = ?', app.id],
+        ['DELETE FROM certificate WHERE app_id = ?', app.id],
         ['UPDATE outage SET to_at = ? WHERE app_id = ? AND to_at IS NULL', now, app.id],
       );
+    if (input.places) {
+      const known = await this.db.all<PlaceRow>('SELECT * FROM place WHERE app_id = ?', app.id);
+      writes.push(...this.replacePlaces(app.id, known, input.places));
+    }
     await this.db.write(...writes);
+  }
+
+  /**
+   * Une même adresse garde son identifiant, son dernier contrôle et ses pannes, même renommée. Une adresse nouvelle ou
+   * changée repart de zéro : l'ancien contrôle ne dit rien d'elle.
+   */
+  private replacePlaces(appId: string, known: PlaceRow[], places: PlaceInput[]): Statement[] {
+    const kept = new Map(known.filter((k) => places.some((p) => p.url === k.url)).map((k) => [k.url, k]));
+    // Les identifiants quittés à l'instant ne resservent pas : leur alerte peut être encore en cours.
+    const taken = new Set(known.map((k) => k.id));
+    const rows = places.map((p, position): Statement => {
+      const old = kept.get(p.url);
+      let id = old?.id;
+      if (id === undefined) {
+        const base = slug(p.name, 'adresse');
+        id = base;
+        for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+        taken.add(id);
+      }
+      // Un contrôle arrêté puis repris n'a rien vu entre les deux.
+      const last = p.watched && old?.watched ? old : undefined;
+      return [
+        'INSERT INTO place (app_id, id, position, name, url, watched, ops, at, ok, gated, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        appId,
+        id,
+        position,
+        p.name,
+        p.url,
+        Number(p.watched),
+        Number(p.ops),
+        last?.at ?? null,
+        last?.ok ?? null,
+        last?.gated ?? null,
+        last?.ms ?? null,
+      ];
+    });
+    const gone = known.filter((k) => !places.some((p) => p.url === k.url && p.watched));
+    return [
+      ['DELETE FROM place WHERE app_id = ?', appId],
+      ...gone.map((k): Statement => ['DELETE FROM item_state WHERE app_id = ? AND item = ?', appId, `place:${k.id}`]),
+      ...rows,
+    ];
   }
 
   async setKey(app: { id: string; name: string }, keyHash: string | null, now: number): Promise<void> {
@@ -286,7 +444,22 @@ export class Store {
 
   async removeApp(app: { id: string; name: string }, now: number): Promise<void> {
     // Écrit table par table : la suppression en cascade dépend d'un réglage de SQLite.
-    const children = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'script', 'item_state'];
+    const children = [
+      'report',
+      'probe',
+      'probe_day',
+      'outage',
+      'activity',
+      'history',
+      'version',
+      'alert',
+      'script',
+      'item_state',
+      'place',
+      'reminder',
+      'proof',
+      'certificate',
+    ];
     await this.db.write(
       ...children.map((t): Statement => [`DELETE FROM ${t} WHERE app_id = ?`, app.id]),
       ['DELETE FROM app WHERE id = ?', app.id],
@@ -354,6 +527,8 @@ export class Store {
     const items = [
       ...(report.features ?? []).map((f) => ({ item: `feature:${f.id}`, state: f.state, text: `${SWITCHED[f.state]} : ${f.label}` })),
       ...(report.checks ?? []).map((c) => ({ item: `check:${c.id}`, state: c.level, text: '' })),
+      // Pour le bilan du mois : la sauvegarde n'est sinon connue qu'à l'instant.
+      ...(report.backup ? [{ item: 'backup', state: backupIsLate(report.backup, now) ? 'bad' : 'ok', text: '' }] : []),
     ];
     if (!items.length) return [];
     const rows = await this.db.all<{ item: string; state: string }>(
@@ -420,12 +595,68 @@ export class Store {
 
   // ---------- Contrôle externe ----------
 
-  async targets(): Promise<{ id: string; name: string; url: string; down: boolean }[]> {
-    const rows = await this.db.all<{ id: string; name: string; url: string; down: number }>(
-      `SELECT id, name, health_url AS url, EXISTS (SELECT 1 FROM outage o WHERE o.app_id = app.id AND o.to_at IS NULL) AS down
+  async targets(): Promise<Target[]> {
+    const [rows, places] = await Promise.all([
+      this.db.all<{ id: string; name: string; url: string; down: number }>(
+        `SELECT id, name, health_url AS url, EXISTS (SELECT 1 FROM outage o WHERE o.app_id = app.id AND o.to_at IS NULL) AS down
        FROM app WHERE health_url IS NOT NULL`,
+      ),
+      this.db.all<PlaceRow & { app_name: string }>(
+        'SELECT p.*, a.name AS app_name FROM place p JOIN app a ON a.id = p.app_id WHERE p.watched = 1 ORDER BY p.app_id, p.position',
+      ),
+    ]);
+    return [
+      ...rows.map((r) => ({ ...r, down: r.down === 1 })),
+      ...places.map((p) => ({ id: p.app_id, name: p.app_name, url: p.url, down: p.ok === 0, place: { id: p.id, name: p.name } })),
+    ];
+  }
+
+  async placeProbed(t: Target & { place: { id: string; name: string } }, answer: Answer, ms: number, now: number): Promise<void> {
+    const ok = answer !== 'none';
+    const item = `place:${t.place.id}`;
+    const state = ok ? 'ok' : 'bad';
+    // Retirée ou changée pendant le contrôle : la réponse ne la concerne plus.
+    const still = 'EXISTS (SELECT 1 FROM place WHERE app_id = ? AND id = ? AND url = ? AND watched = 1)';
+    const [last] = await this.db.all<{ state: string }>(
+      'SELECT state FROM item_state WHERE app_id = ? AND item = ? ORDER BY at DESC LIMIT 1',
+      t.id,
+      item,
     );
-    return rows.map((r) => ({ ...r, down: r.down === 1 }));
+    const writes: Statement[] = [
+      [
+        'UPDATE place SET at = ?, ok = ?, gated = ?, ms = ? WHERE app_id = ? AND id = ? AND url = ? AND watched = 1',
+        now,
+        Number(ok),
+        Number(answer === 'gated'),
+        ms,
+        t.id,
+        t.place.id,
+        t.url,
+      ],
+    ];
+    if (last?.state !== state)
+      writes.push([
+        `INSERT INTO item_state (app_id, item, at, state) SELECT ?, ?, ?, ? WHERE ${still}`,
+        t.id,
+        item,
+        now,
+        state,
+        t.id,
+        t.place.id,
+        t.url,
+      ]);
+    if (ok === t.down)
+      writes.push([
+        `INSERT INTO log (at, app_id, app_name, text) SELECT ?, ?, ?, ? WHERE ${still}`,
+        now,
+        t.id,
+        t.name,
+        `${t.place.name} : ${ok ? 'répond de nouveau' : 'ne répond plus'}`,
+        t.id,
+        t.place.id,
+        t.url,
+      ]);
+    await this.db.write(...writes);
   }
 
   async probed(app: { id: string; name: string; down: boolean }, ok: boolean, ms: number, now: number): Promise<void> {
@@ -450,6 +681,176 @@ export class Store {
     if (ok && app.down)
       writes.push(['UPDATE outage SET to_at = ? WHERE app_id = ? AND to_at IS NULL', now, app.id], this.log(now, app, 'Répond de nouveau'));
     await this.db.write(...writes);
+  }
+
+  /** Les certificats à relire, les plus en retard d'abord. */
+  certificateTargets(now: number, max: number, only?: string): Promise<{ id: string; url: string }[]> {
+    return this.db.all<{ id: string; url: string }>(
+      `SELECT a.id, a.health_url AS url FROM app a LEFT JOIN certificate c ON c.app_id = a.id
+       WHERE a.health_url IS NOT NULL AND COALESCE(c.next_at, 0) <= ? AND a.id = COALESCE(?, a.id) ORDER BY COALESCE(c.next_at, 0) LIMIT ?`,
+      now,
+      only ?? null,
+      max,
+    );
+  }
+
+  /** Une lecture ratée garde les dates connues. L'adresse a pu changer pendant la lecture : on ne note alors rien. */
+  async certified(t: { id: string; url: string }, dates: Validity | null, next: number): Promise<void> {
+    await this.db.write([
+      `INSERT INTO certificate (app_id, from_at, to_at, next_at) SELECT id, ?, ?, ? FROM app WHERE id = ? AND health_url = ?
+       ON CONFLICT (app_id) DO UPDATE SET from_at = COALESCE(excluded.from_at, from_at), to_at = COALESCE(excluded.to_at, to_at),
+         next_at = excluded.next_at`,
+      dates?.from ?? null,
+      dates?.to ?? null,
+      next,
+      t.id,
+      t.url,
+    ]);
+  }
+
+  // ---------- Rappels ----------
+
+  /** Rend `false` si l'appli en a déjà trop. */
+  async addReminder(app: { id: string; name: string }, input: ReminderInput, now: number): Promise<boolean> {
+    const [count] = await this.db.all<{ n: number }>('SELECT COUNT(*) AS n FROM reminder WHERE app_id = ?', app.id);
+    if ((count?.n ?? 0) >= MAX_REMINDERS) return false;
+    await this.db.write(
+      [
+        'INSERT INTO reminder (app_id, title, every_months, due_at) VALUES (?, ?, ?, ?)',
+        app.id,
+        input.title,
+        input.everyMonths,
+        dueAt(input.dueOn),
+      ],
+      this.log(now, app, `Rappel ajouté : ${input.title}`),
+    );
+    return true;
+  }
+
+  async reminder(appId: string, id: number): Promise<{ id: number; title: string; everyMonths: number; dueAt: number } | null> {
+    const sql = 'SELECT id, title, every_months AS everyMonths, due_at AS dueAt FROM reminder WHERE app_id = ? AND id = ?';
+    return (await this.db.all<{ id: number; title: string; everyMonths: number; dueAt: number }>(sql, appId, id))[0] ?? null;
+  }
+
+  async updateReminder(app: { id: string; name: string }, id: number, input: ReminderInput, now: number): Promise<void> {
+    await this.db.write(
+      ['UPDATE reminder SET title = ?, every_months = ?, due_at = ? WHERE id = ?', input.title, input.everyMonths, dueAt(input.dueOn), id],
+      this.unalarm(app.id, id),
+      this.log(now, app, `Rappel modifié : ${input.title}`),
+    );
+  }
+
+  /**
+   * La prochaine échéance part d'aujourd'hui, pas de l'ancienne : fait en retard, il ne revient pas trop tôt.
+   * La preuve reste, avec la note.
+   */
+  async remindedDone(
+    app: { id: string; name: string },
+    r: { id: number; title: string; everyMonths: number },
+    note: string | null,
+    now: number,
+  ): Promise<void> {
+    await this.db.write(
+      ['INSERT INTO proof (app_id, title, at, note) VALUES (?, ?, ?, ?)', app.id, r.title, now, note],
+      ['UPDATE reminder SET done_at = ?, due_at = ? WHERE id = ?', now, nextDue(now, r.everyMonths), r.id],
+      this.log(now, app, `Fait : ${r.title}`),
+    );
+  }
+
+  /** Sans effet avant l'échéance : deux clics ne repoussent pas de deux semaines. */
+  async remindedLater(app: { id: string; name: string }, r: { id: number; title: string; dueAt: number }, now: number): Promise<void> {
+    if (r.dueAt > now) return;
+    await this.db.write(
+      ['UPDATE reminder SET due_at = ? WHERE id = ?', nextWeek(now), r.id],
+      this.unalarm(app.id, r.id),
+      this.log(now, app, `Repoussé d’une semaine : ${r.title}`),
+    );
+  }
+
+  /** Repoussé, changé ou retiré n'est pas fait : sans cet oubli, Vigie annoncerait « réglé ». */
+  private unalarm(appId: string, id: number): Statement {
+    const start = `reminders:reminder:${id}:`;
+    return ['DELETE FROM alert WHERE app_id = ? AND substr(key, 1, ?) = ?', appId, start.length, start];
+  }
+
+  async removeReminder(app: { id: string; name: string }, r: { id: number; title: string }, now: number): Promise<void> {
+    await this.db.write(
+      ['DELETE FROM reminder WHERE id = ?', r.id],
+      this.unalarm(app.id, r.id),
+      this.log(now, app, `Rappel retiré : ${r.title}`),
+    );
+  }
+
+  /** Coché par erreur : une fausse preuve ne doit pas finir dans un bilan. */
+  async removeProof(app: { id: string; name: string }, id: number, now: number): Promise<boolean> {
+    const [proof] = await this.db.all<{ title: string }>('SELECT title FROM proof WHERE app_id = ? AND id = ?', app.id, id);
+    if (!proof) return false;
+    await this.db.write(['DELETE FROM proof WHERE id = ?', id], this.log(now, app, `Preuve retirée : ${proof.title}`));
+    return true;
+  }
+
+  // ---------- Bilan ----------
+
+  /** Les faits du mois qui commence à `start` et finit avant `end`. */
+  async month(appId: string, start: number, end: number): Promise<MonthView> {
+    const [probes, outages, states, places, proofs, versions, activity, report] = await Promise.all([
+      this.db.all<{ total: number | null; good: number; days: number; first: number }>(
+        'SELECT SUM(total) AS total, SUM(good) AS good, COUNT(*) AS days, MIN(day) AS first FROM probe_day WHERE app_id = ? AND day >= ? AND day < ?',
+        appId,
+        start / DAY,
+        end / DAY,
+      ),
+      this.db.all<{ from_at: number; to_at: number | null }>(
+        'SELECT from_at, to_at FROM outage WHERE app_id = ? AND from_at < ? AND (to_at IS NULL OR to_at >= ?) ORDER BY from_at',
+        appId,
+        end,
+        start,
+      ),
+      this.db.all<{ item: string; at: number; state: string }>(
+        "SELECT item, at, state FROM item_state WHERE app_id = ? AND at < ? AND (item = 'backup' OR substr(item, 1, 6) = 'place:') ORDER BY at",
+        appId,
+        end,
+      ),
+      this.db.all<{ id: string; name: string }>('SELECT id, name FROM place WHERE app_id = ?', appId),
+      this.db.all<ProofRow>('SELECT * FROM proof WHERE app_id = ? AND at >= ? AND at < ? ORDER BY at, id', appId, start, end),
+      this.db.all<{ version: string; since: number }>(
+        'SELECT version, since FROM version WHERE app_id = ? AND since >= ? AND since < ? ORDER BY since',
+        appId,
+        start,
+        end,
+      ),
+      this.db.all<{ count: number | null }>(
+        'SELECT SUM(activity) AS count FROM history WHERE app_id = ? AND day >= ? AND day < ?',
+        appId,
+        start / DAY,
+        end / DAY,
+      ),
+      this.db.all<{ body: string | null }>('SELECT body FROM report WHERE app_id = ?', appId),
+    ]);
+    /** Les moments en panne qui touchent ce mois, même commencés avant. */
+    const troubles = (item: string) => {
+      const list = states.filter((s) => s.item === item);
+      return list.flatMap((s, i) => {
+        const to = list[i + 1]?.at ?? null;
+        return s.state !== 'bad' || (to !== null && to < start) ? [] : [{ from: iso(s.at), to: isoOr(to) }];
+      });
+    };
+    const [p] = probes;
+    const backup = states.find((s) => s.item === 'backup');
+    const body = report[0]?.body ? (JSON.parse(report[0].body) as Report) : null;
+    const count = activity[0]?.count ?? null;
+    return {
+      month: iso(start).slice(0, 7),
+      probes: p?.total ? { total: p.total, good: p.good, days: p.days, since: iso(p.first * DAY).slice(0, 10) } : null,
+      outages: [
+        ...outages.map((o) => ({ name: null, from: iso(o.from_at), to: isoOr(o.to_at) })),
+        ...places.flatMap(({ id, name }) => troubles(`place:${id}`).map((t) => ({ name, ...t }))),
+      ],
+      backup: backup ? { since: backup.at >= start ? iso(backup.at) : null, troubles: troubles('backup') } : null,
+      proofs: proofs.map(proofView),
+      versions: versions.map((v) => ({ version: v.version, since: iso(v.since) })),
+      activity: count === null ? null : { label: body?.activity?.label ?? 'visites', count },
+    };
   }
 
   // ---------- Notifications ----------
@@ -498,10 +899,11 @@ export class Store {
     return new Map(rows.map((r) => [r.id, r.sealed]));
   }
 
-  async saveSetting(id: string, sealed: string, text: string, now: number): Promise<void> {
+  /** `text` : ce qu'en dit le journal, s'il y a quelque chose à en dire. */
+  async saveSetting(id: string, sealed: string, text: string | null, now: number): Promise<void> {
     await this.db.write(
       ['INSERT INTO setting (id, sealed) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET sealed = excluded.sealed', id, sealed],
-      ['INSERT INTO log (at, text) VALUES (?, ?)', now, text],
+      ...(text === null ? [] : [['INSERT INTO log (at, text) VALUES (?, ?)', now, text] satisfies Statement]),
     );
   }
 
@@ -518,7 +920,7 @@ export class Store {
       ['DELETE FROM probe_day WHERE day <= ?', Math.floor(now / DAY) - KEEP_HISTORY_DAYS],
       ['DELETE FROM history WHERE day <= ?', Math.floor(now / DAY) - KEEP_HISTORY_DAYS],
       ['DELETE FROM activity WHERE hour <= ?', Math.floor(now / HOUR) - 48],
-      ['DELETE FROM outage WHERE to_at IS NOT NULL AND to_at < ?', now - 90 * DAY],
+      ['DELETE FROM outage WHERE to_at IS NOT NULL AND to_at < ?', now - KEEP_HISTORY_DAYS * DAY],
       ['DELETE FROM log WHERE at < ?', now - KEEP_LOG_DAYS * DAY],
       // Le dernier changement reste, même ancien : c'est lui qui dit depuis quand.
       [

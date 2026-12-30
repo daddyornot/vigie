@@ -66,5 +66,6 @@
     { "id": "clubs", "label": "Clubs", "value": 7, "unit": "count" },
     { "id": "cpu", "label": "Processeur", "value": 12.5, "unit": "percent" }
   ],
-  "activity": { "label": "pages vues", "count": 12 }
+  "activity": { "label": "pages vues", "count": 12 },
+  "pages": { "jobs": "/exploitation/taches", "clients": "/exploitation/clubs?tri=nom" }
 }

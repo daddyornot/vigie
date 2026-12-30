@@ -2,6 +2,13 @@
 
 La section d'une version devient sa note sur GitHub : Dependabot la montre dans sa proposition de mise à jour. Dire ce que l'appli y gagne, et ce qu'il faut y changer s'il y a lieu.
 
+## 0.3.0
+
+- Pages : `vigie.pages.jobs: /exploitation/taches` (et `clients`, `features`, `health`) dit où régler chaque rubrique. Depuis un point à régler, Vigie mène alors directement à la bonne page. Ou `r.page(Page.JOBS, "…")` dans une classe `VigieReporter`.
+- Descriptions : jusqu'à 600 caractères, au lieu d'être coupées à 200.
+
+**Mettre Vigie à jour avant l'appli** : une Vigie plus ancienne refuse un rapport dont une description dépasse 200 caractères. Rien d'autre à changer.
+
 ## 0.2.0
 
 - Santé : chaque contrôle envoie son temps de réponse, et le disque la place qui reste. Rien à écrire.

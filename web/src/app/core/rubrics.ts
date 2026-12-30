@@ -1,7 +1,8 @@
-import type { AppView, Check, Client, Feature, Job, Level, Metric, Rubric, StateChange } from '@contract';
+import type { AppView, Check, Client, Feature, Job, Level, Metric, PlaceView, Rubric, StateChange } from '@contract';
 import type { Glyph } from '../shared/icon';
 import { formatAgo, formatDay, formatDecimal, formatDuration, formatNumber, formatSize, formatUptime, formatWhen, plural } from './format';
 import { labelOf } from './env';
+import type { Link } from './links';
 import { median, rhythmOf } from './rhythm';
 
 /** Traduit le rapport d'une appli en rubriques, puis en lignes à afficher. Fonctions pures. */
@@ -43,6 +44,8 @@ export interface Item {
   beats?: { height: number; tone: Tone }[];
   /** Titre sous lequel ranger la ligne quand la liste est longue. */
   group?: string;
+  /** Sa propre adresse, à la place de celle de l'espace d'exploitation. */
+  open?: Link;
   /** La rubrique qui en montre l'évolution. */
   trend?: boolean;
 }
@@ -69,6 +72,8 @@ export function sectionsOf(items: Item[]): Section[] {
   ];
 }
 
+/** Même délai que le serveur : au-delà, c'est le contrôle externe qui ne passe plus. */
+const isStale = (at: string, now: number) => now - Date.parse(at) > 20 * 60_000;
 const isBad = (app: AppView, rubric: Rubric, key: string) => app.points.some((p) => p.rubric === rubric && p.key === key);
 /** Les tâches de l'appli, puis les scripts planifiés de son serveur. */
 const jobsOf = (app: AppView): Job[] => [...(app.report?.jobs ?? []), ...app.scripts];
@@ -155,6 +160,15 @@ export function rubricsOf(app: AppView, now: number): RubricView[] {
       note: since ? `Vue le ${formatDay(since, now)}` : '',
     });
   }
+  // Déjà triés : le premier est le plus proche.
+  const [next] = app.reminders;
+  out.push({
+    id: 'reminders',
+    label: 'Rappels',
+    icon: 'reminders',
+    value: next ? formatDay(`${next.dueOn}T12:00:00Z`, now) : 'Aucun',
+    note: next ? next.title : '',
+  });
   out.push({
     id: 'link',
     label: 'Rapports',
@@ -164,7 +178,15 @@ export function rubricsOf(app: AppView, now: number): RubricView[] {
   });
   return out.map((v) => {
     const bad = app.points.filter((p) => p.rubric === v.id).length;
-    const alert = !bad ? '' : v.id === 'jobs' ? v.value : v.id === 'clients' ? v.note : plural(bad, 'point à régler', 'points à régler');
+    const alert = !bad
+      ? ''
+      : v.id === 'jobs'
+        ? v.value
+        : v.id === 'clients'
+          ? v.note
+          : v.id === 'reminders'
+            ? `${formatNumber(bad)} à faire`
+            : plural(bad, 'point à régler', 'points à régler');
     return { ...v, bad, alert };
   });
 }
@@ -200,6 +222,15 @@ export function itemsOf(app: AppView, rubric: Rubric, now: number): Item[] {
           { label: 'État', value: i === 0 ? 'En ligne' : 'Remplacée' },
           { label: 'Première apparition', value: formatWhen(v.since, now) },
         ],
+      }));
+    case 'reminders':
+      return app.reminders.map((m) => ({
+        key: `reminder:${m.id}`,
+        title: m.title,
+        sub: '',
+        value: '',
+        bad: isBad(app, 'reminders', `reminder:${m.id}`),
+        facts: [],
       }));
     case 'link':
       return [];
@@ -432,6 +463,48 @@ function checkItem(app: AppView, c: Check, now: number): Item {
   };
 }
 
+function placeItem(app: AppView, place: PlaceView, now: number): Item {
+  const p = place.probe;
+  const key = `place:${place.id}`;
+  // Contrôle arrêté : le point « probe » le dit déjà, et cette réponse n'est plus sûre.
+  const stale = p !== null && isStale(p.at, now);
+  const bad = isBad(app, 'health', key);
+  const changes = changesOf(app, key);
+  const troubles = troublesOf(changes, now);
+  const first = changes.at(-1);
+  const speed = p?.ok ? `${formatNumber(p.ms)} ms` : '';
+  const state: Item['state'] = !p
+    ? undefined
+    : bad
+      ? LEVEL.bad
+      : stale
+        ? { text: 'À vérifier', tone: 'bad' }
+        : p.gated
+          ? { text: 'Connexion demandée', tone: 'none', icon: 'key' }
+          : LEVEL.ok;
+  return {
+    key,
+    title: place.name,
+    sub: !p ? 'Premier contrôle dans les 5 minutes' : p.ok ? `Répond en ${speed}` : 'Ne répond plus',
+    value: '',
+    bad,
+    ...(state ? { state } : {}),
+    about: place.ops ? 'L’espace d’exploitation de l’appli.' : 'Une autre adresse de l’appli.',
+    ...(bad
+      ? { message: whyOf(app, 'health', key) }
+      : p?.gated && !stale
+        ? { message: 'Une page de connexion ou un renvoi répond. Vigie ne voit pas ce qu’il y a derrière.' }
+        : {}),
+    open: { name: place.name, url: place.url },
+    facts: [
+      ...(p ? [{ label: 'Dernier contrôle', value: formatWhen(p.at, now) }] : []),
+      ...(speed ? [{ label: 'Temps de réponse', value: speed }] : []),
+      ...(first && !troubles.length ? [{ label: 'Coupures', value: `Aucune depuis le ${formatDay(first.at, now)}` }] : []),
+    ],
+    ...(troubles.length ? { history: { title: 'Dernières coupures', rows: troubles } } : {}),
+  };
+}
+
 function healthItems(app: AppView, now: number): Item[] {
   const out: Item[] = [];
   const b = app.report?.backup;
@@ -474,6 +547,26 @@ function healthItems(app: AppView, now: number): Item[] {
       trend: true,
     });
   }
+  const c = app.certificate;
+  if (app.healthUrl && c) {
+    const bad = isBad(app, 'health', 'certificate');
+    const until = formatDay(c.to, now);
+    out.push({
+      key: 'certificate',
+      title: 'Certificat',
+      sub: Date.parse(c.to) > now ? `Valable jusqu’au ${until}` : `Expiré le ${until}`,
+      value: '',
+      bad,
+      state: bad ? { text: 'À renouveler', tone: 'bad' } : LEVEL.ok,
+      about: 'Il prouve aux navigateurs que le site est bien le tien. Sans lui, ils bloquent la page. Vigie relit sa date chaque jour.',
+      ...(bad ? { message: whyOf(app, 'health', 'certificate') } : {}),
+      facts: [
+        { label: 'Valable depuis', value: formatDay(c.from, now) },
+        { label: 'Valable jusqu’au', value: until },
+      ],
+    });
+  }
+  out.push(...app.places.filter((p) => p.watched).map((p) => placeItem(app, p, now)));
   if (b) {
     const bad = isBad(app, 'health', 'backup');
     const size = b.sizeBytes === undefined ? '' : formatSize(b.sizeBytes);
@@ -528,10 +621,12 @@ export function summaryOf(app: AppView, rubric: Rubric, now: number): string {
   }
   if (rubric === 'health') {
     const items = healthItems(app, now);
-    const bad = items.filter((i) => i.bad).length;
-    if (!items.length || (!r && !app.probe)) return '';
+    const bad = app.points.filter((p) => p.rubric === 'health').length;
+    if (!items.length || (!r && !app.probe && !app.places.some((p) => p.probe))) return '';
+    // Derrière une page de connexion, ou pas encore vérifié : on ne sait pas si c'est en ordre.
+    const sure = app.places.every((p) => !p.watched || (p.probe?.ok && !p.probe.gated));
     const age = app.reportAt ? ` Dernier rapport ${formatAgo(app.reportAt, now)}.` : '';
-    return `${plural(items.length, 'contrôle', 'contrôles')}, ${bad ? `dont ${formatNumber(bad)} à régler` : 'tous en ordre'}${app.status === 'silent' ? ' au dernier rapport' : ''}.${age}`;
+    return `${plural(items.length, 'contrôle', 'contrôles')}, ${bad ? `dont ${formatNumber(bad)} à régler` : sure ? 'tous en ordre' : 'aucun à régler'}${app.status === 'silent' ? ' au dernier rapport' : ''}.${age}`;
   }
   return '';
 }
@@ -545,7 +640,7 @@ function duration(ms: number): string {
 export function statusLine(app: AppView): string {
   switch (app.status) {
     case 'ok':
-      return 'Tout va bien';
+      return app.reportAt ? 'Tout va bien' : 'Le site répond';
     case 'waiting':
       return 'En attente du premier rapport';
     case 'down':
@@ -555,6 +650,12 @@ export function statusLine(app: AppView): string {
     case 'attention':
       return plural(app.points.length, 'point à régler', 'points à régler');
   }
+}
+
+/** De quand datent les nouvelles : du rapport, ou du contrôle externe pour une appli sans rapport. */
+export function newsLine(app: AppView, since: (iso: string) => string): string {
+  if (app.reportAt) return `Rapport ${since(app.reportAt)}`;
+  return app.probe ? `Contrôlée ${since(app.probe.at)}` : 'Aucun rapport reçu';
 }
 
 export const statusTone = (app: AppView): 'good' | 'none' | 'bad' =>
@@ -573,5 +674,9 @@ export function headline(apps: AppView[]): string {
     const staging = apps.every((a) => !a.points.length || a.env === 'staging');
     return `${plural(points, 'point à régler', 'points à régler')}${staging ? ' en staging' : ''}`;
   }
-  return apps.every((a) => a.status === 'waiting') ? 'En attente du premier rapport' : 'Tout va bien';
+  const ok = apps.filter((a) => a.status === 'ok');
+  if (!ok.length) return 'En attente du premier rapport';
+  // « Tout va bien » engage : il faut le rapport de chaque appli, pas seulement un site qui répond.
+  if (ok.every((a) => a.reportAt)) return 'Tout va bien';
+  return ok.some((a) => a.reportAt) ? 'Rien à régler' : ok.length > 1 ? 'Tes sites répondent' : 'Ton site répond';
 }

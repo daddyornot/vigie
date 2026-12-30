@@ -1,24 +1,15 @@
-import { inject, Service, signal } from '@angular/core';
+import { Service, signal } from '@angular/core';
 import type { AppView } from '@contract';
-import { DashboardStore } from '../../core/dashboard-store';
 
 const KEY = 'vigie.cards';
-const OPEN_BY_DEFAULT = 2;
 
-/** Retient sur cet appareil les cartes que tu as ouvertes ou fermées. */
+/** Toutes les cartes sont fermées, sauf celles que tu ouvres : cet appareil les retient. */
 @Service()
 export class OpenCards {
-  private readonly store = inject(DashboardStore);
   private readonly chosen = signal<Record<string, boolean>>(read());
 
   isOpen(app: AppView): boolean {
-    const byDefault = () =>
-      this.store
-        .apps()
-        .filter((a) => a.report)
-        .slice(0, OPEN_BY_DEFAULT)
-        .some((a) => a.id === app.id);
-    return this.chosen()[app.id] ?? byDefault();
+    return this.chosen()[app.id] ?? false;
   }
 
   toggle(app: AppView): void {

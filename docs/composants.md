@@ -21,9 +21,10 @@ Un mouvement répond à un geste ou montre un changement réel. Rien ne bouge po
 
 ## D'un écran à l'autre
 
-Un élément se transforme en un autre : la carte devient la page de l'appli, la ligne devient sa fiche. `core/transitions.ts` dit qui devient quoi, `styles/transitions.css` dit comment.
+Un élément se transforme en un autre : la carte devient la page de l'appli. `core/transitions.ts` dit qui devient quoi, `styles/transitions.css` dit comment.
 
 - Pour un nouveau trajet : un cas dans `moveOf`, puis les éléments de départ et d'arrivée dans `onNavigation`.
+- Onglets et fiches se suivent vite : le nouveau contenu remplace l'ancien d'un coup et glisse de quelques pixels, sans `::view-transition`. Un passage photographié, interrompu par le clic suivant, se verrait comme un éclair.
 - Pour remplacer des données : `morph(document, 'swap', …)`, en gardant les anciennes affichées jusqu'à l'arrivée des nouvelles. Jamais d'écran vide entre les deux.
 - Ce qui a déjà été reçu reste dans `core/kept.ts` : revenir sur un écran ne le recharge pas sous les yeux.
 - La position de la page est retrouvée par `core/scroll.ts`, avant la première image du passage.

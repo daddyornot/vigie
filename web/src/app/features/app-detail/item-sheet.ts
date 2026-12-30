@@ -1,12 +1,14 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { formatNumber } from '../../core/format';
+import type { Link } from '../../core/links';
 import type { Item } from '../../core/rubrics';
+import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';
 
 @Component({
   selector: 'app-item-sheet',
-  imports: [RouterLink, StatusLine],
+  imports: [Icon, RouterLink, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="panel sheet" aria-labelledby="sheet-title">
@@ -22,6 +24,11 @@ import { StatusLine } from '../../shared/status-line';
       }
       @if (item().message && (item().state || item().message !== item().sub)) {
         <p>{{ item().message }}</p>
+      }
+      @if (item().open ?? fix(); as l) {
+        <a class="button start" [class.primary]="item().bad" [href]="l.url" target="_blank" rel="noreferrer"
+          ><app-icon name="open" />Ouvrir : {{ l.name }}<span class="sr-only"> (nouvel onglet)</span></a
+        >
       }
       @for (g of item().gauges ?? []; track g.label) {
         <div class="gauge" [class.over]="g.used > g.max">
@@ -61,5 +68,7 @@ export class ItemSheet {
   readonly item = input.required<Item>();
   /** Identifiant de l'appli. */
   readonly app = input.required<string>();
+  /** Où agir, dans l'appli. */
+  readonly fix = input<Link | null>(null);
   protected readonly number = formatNumber;
 }

@@ -32,6 +32,9 @@ public final class VigieReport {
 
     public enum Unit { COUNT, PERCENT, BYTES }
 
+    /** Une rubrique de Vigie qui peut avoir sa page dans l'appli. */
+    public enum Page { CLIENTS, JOBS, FEATURES, HEALTH }
+
     /** Vigie en accepte 40 : le dernier est gardé pour signaler un rapport incomplet. */
     private static final int MAX_CHECKS = 39;
     private static final int MAX_JOBS = 100;
@@ -41,6 +44,7 @@ public final class VigieReport {
     private static final int MAX_COUNT = 1_000_000_000;
 
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}");
+    private static final Pattern PATH = Pattern.compile("/(?!/)[a-zA-Z0-9_\\-.~/?=&#]{0,199}");
     private static final Pattern EMAIL = Pattern.compile("[^\\s@]+@[^\\s@]+\\.[^\\s@]+", Pattern.UNICODE_CHARACTER_CLASS);
     private static final Pattern PHONE =
             Pattern.compile("(?:\\+33|\\b0)\\s?[1-9](?:[\\s.-]?\\d{2}){4}\\b", Pattern.UNICODE_CHARACTER_CLASS);
@@ -50,6 +54,7 @@ public final class VigieReport {
     private final Map<String, Map<String, Object>> features = new LinkedHashMap<>();
     private final Map<String, Map<String, Object>> metrics = new LinkedHashMap<>();
     private final Map<String, Client> clients = new LinkedHashMap<>();
+    private final Map<String, Object> pages = new LinkedHashMap<>();
     private String clientsLabel;
     private Backup backup;
     private Map<String, Object> activity;
@@ -146,6 +151,16 @@ public final class VigieReport {
         return this;
     }
 
+    /**
+     * Où régler une rubrique dans l'espace d'exploitation de l'appli. Seulement le chemin, par exemple
+     * « /exploitation/taches » : l'adresse du site se règle dans Vigie.
+     */
+    public VigieReport page(Page rubric, String path) {
+        if (path == null || !PATH.matcher(path).matches()) throw new IllegalArgumentException("chemin invalide");
+        pages.put(name(rubric), path);
+        return this;
+    }
+
     public static final class Feature {
 
         private final Map<String, Object> fields;
@@ -156,7 +171,7 @@ public final class VigieReport {
 
         /** Ce que la fonction change pour les visiteurs. Un texte fixe. */
         public Feature description(String description) {
-            fields.put("description", text(description, 200));
+            fields.put("description", text(description, 600));
             return this;
         }
 
@@ -184,7 +199,7 @@ public final class VigieReport {
 
         /** Ce que le contrôle vérifie. Un texte fixe. */
         public Check description(String description) {
-            fields.put("description", text(description, 200));
+            fields.put("description", text(description, 600));
             return this;
         }
 
@@ -230,7 +245,7 @@ public final class VigieReport {
 
         /** À quoi sert la tâche. Un texte fixe. */
         public Job description(String description) {
-            return set("description", text(description, 200));
+            return set("description", text(description, 600));
         }
 
         public Job suspended(String detail) {
@@ -384,6 +399,7 @@ public final class VigieReport {
         features.putAll(part.features);
         metrics.putAll(part.metrics);
         clients.putAll(part.clients);
+        pages.putAll(part.pages);
         if (part.clientsLabel != null) clientsLabel = part.clientsLabel;
         if (part.backup != null) backup = part.backup;
         if (part.activity != null) activity = part.activity;
@@ -412,6 +428,7 @@ public final class VigieReport {
                     "items", clients.entrySet().stream().map(e -> e.getValue().write(e.getKey())).toList()));
         if (!metrics.isEmpty()) out.put("metrics", List.copyOf(metrics.values()));
         if (activity != null) out.put("activity", activity);
+        if (!pages.isEmpty()) out.put("pages", pages);
         return out;
     }
 

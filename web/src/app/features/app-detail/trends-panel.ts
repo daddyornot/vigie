@@ -8,16 +8,20 @@ import { Kept } from '../../core/kept';
 import { RANGES, trendsOf, type Range } from '../../core/trends';
 import { morph } from '../../core/transitions';
 import { ActionButton } from '../../shared/action-button';
+import { StatusLine } from '../../shared/status-line';
 import { TrendChart } from './trend-chart';
 
 const NAMES: Record<Range, string> = { 30: '30 jours', 90: '3 mois', 365: '1 an' };
 
 @Component({
   selector: 'app-trends-panel',
-  imports: [ActionButton, TrendChart],
+  imports: [ActionButton, StatusLine, TrendChart],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'trends' },
   template: `
+    @for (p of points(); track p.key) {
+      <app-status-line tone="bad" [text]="p.title + '. ' + p.why" />
+    }
     <div class="tabs glide" role="group" aria-label="Période">
       @for (r of ranges; track r) {
         <button type="button" class="tab" [class.on]="r === range()" [attr.aria-pressed]="r === range()" (click)="range.set(r)">
@@ -58,6 +62,7 @@ export class TrendsPanel {
   protected readonly ranges = RANGES;
   protected readonly names = NAMES;
   protected readonly range = signal<Range>(30);
+  protected readonly points = computed(() => this.app().points.filter((p) => p.rubric === 'metrics'));
   private readonly id = computed(() => this.app().id);
   protected readonly days = httpResource<DayView[]>(() => `/api/apps/${this.id()}/history?days=${this.range()}`);
   protected readonly retry = new Reload(this.days);

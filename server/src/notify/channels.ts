@@ -21,7 +21,11 @@ export function netFrom(fetch: Fetch): Net {
   };
   return {
     async post(url, body, headers = {}) {
-      const init = { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) };
+      const init = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: body instanceof Uint8Array ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body),
+      };
       await (await call(url, init)).body?.cancel();
     },
     get: async (url) => (await call(url, {})).text(),

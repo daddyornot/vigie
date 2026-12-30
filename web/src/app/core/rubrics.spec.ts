@@ -1,4 +1,4 @@
-import type { Job, Point } from '@contract';
+import type { AppView, Job, Point } from '@contract';
 import { appView, NOW } from '../testing';
 import { labelOf, twinOf } from './env';
 import { rhythmOf } from './rhythm';
@@ -24,9 +24,18 @@ describe('rubriques', () => {
   });
 
   it('ne montre que ce que l’appli envoie', () => {
-    expect(rubricsOf(appView({ report: null, uptime: null }), now).map((r) => r.id)).toEqual(['health', 'link']);
+    expect(rubricsOf(appView({ report: null, uptime: null }), now).map((r) => r.id)).toEqual(['health', 'reminders', 'link']);
     const full = appView({ report: { v: 1, version: '1', clients: { label: 'Clubs', items: [] }, jobs: [], features: [] } });
-    expect(rubricsOf(full, now).map((r) => r.label)).toEqual(['Clubs', 'Tâches', 'Fonctions', 'Santé', 'Mesures', 'Versions', 'Rapports']);
+    expect(rubricsOf(full, now).map((r) => r.label)).toEqual([
+      'Clubs',
+      'Tâches',
+      'Fonctions',
+      'Santé',
+      'Mesures',
+      'Versions',
+      'Rappels',
+      'Rapports',
+    ]);
   });
 
   it('signale un problème de santé même quand la disponibilité est parfaite', () => {
@@ -181,6 +190,24 @@ describe('rubriques', () => {
     expect(headline([prod, { ...staging, status: 'attention', points: [point()] }])).toBe('1 point à régler en staging');
   });
 
+  it('dit ce que Vigie sait d’une autre adresse, sans conclure derrière une page de connexion', () => {
+    const at = new Date(now).toISOString();
+    const show = (probe: { ok: boolean; gated: boolean; at?: string } | null, points = [] as AppView['points']) => {
+      const place = { id: 'ops', name: 'Exploitation', url: 'https://ops.example', watched: true, ops: true };
+      const app = appView({ places: [{ ...place, probe: probe && { at, ms: 80, ...probe } }], points });
+      return itemsOf(app, 'health', now).find((i) => i.key === 'place:ops');
+    };
+    expect(show(null)).toMatchObject({ sub: 'Premier contrôle dans les 5 minutes', bad: false });
+    expect(show(null)?.state).toBeUndefined();
+    expect(show({ ok: true, gated: false })?.state?.text).toBe('En ordre');
+    expect(show({ ok: true, gated: true })?.state).toMatchObject({ text: 'Connexion demandée', tone: 'none' });
+    expect(show({ ok: true, gated: false, at: new Date(now - 21 * 60_000).toISOString() })?.state?.text).toBe('À vérifier');
+    expect(show({ ok: false, gated: false }, [point({ rubric: 'health', key: 'place:ops' })])).toMatchObject({
+      bad: true,
+      sub: 'Ne répond plus',
+    });
+  });
+
   it('annonce le plus grave d’abord', () => {
     const ok = appView();
     const todo = appView({ status: 'attention', points: [point(), point()] });
@@ -194,5 +221,10 @@ describe('rubriques', () => {
     expect(headline([down, down])).toBe('2 applis ne répondent plus');
     expect(headline([appView({ status: 'waiting' })])).toBe('En attente du premier rapport');
     expect(statusLine(todo)).toBe('2 points à régler');
+    // Un site qui répond ne dit rien de l'intérieur de l'appli.
+    const outside = appView({ reportAt: null, report: null });
+    expect(statusLine(outside)).toBe('Le site répond');
+    expect(headline([outside])).toBe('Ton site répond');
+    expect(headline([outside, ok])).toBe('Rien à régler');
   });
 });

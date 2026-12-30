@@ -19,6 +19,7 @@
 - `server/src/store` : lecture et écriture, en SQL commun à SQLite et D1.
 - `server/src/notify` : canaux de notification, un fichier par fournisseur.
 - `server/src/http` : adresses du serveur.
+- `web/tools/sw.js` : l'appli installée (mises à jour, notifications). `pnpm build` y met la liste des fichiers. Absent de `pnpm dev`.
 - `server/src/cloudflare` : **tout ce qui est propre à Cloudflare**.
 - `server/src/node` et `server/src/demo` : version locale avec données inventées.
 - `server/scripts/en-ligne.ts` : installation et mise à jour.

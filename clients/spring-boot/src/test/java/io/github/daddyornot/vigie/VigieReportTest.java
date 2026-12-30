@@ -14,12 +14,14 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.skyscreamer.jsonassert.JSONAssert;
 import io.github.daddyornot.vigie.VigieReport.FeatureState;
 import io.github.daddyornot.vigie.VigieReport.JobState;
 import io.github.daddyornot.vigie.VigieReport.Level;
+import io.github.daddyornot.vigie.VigieReport.Page;
 import io.github.daddyornot.vigie.VigieReport.Unit;
 
 class VigieReportTest {
@@ -51,6 +53,7 @@ class VigieReportTest {
         r.clientsLabel("Clubs").client("lac", "Club du Lac", Level.WARN, "Formule dépassée")
                 .note("7 équipes pour 6 incluses.").gauge("Équipes", 7, 6).fact("Formule", "Moyenne");
         r.activity("pages vues", 12);
+        r.page(Page.JOBS, "/exploitation/taches").page(Page.CLIENTS, "/exploitation/clubs?tri=nom");
     }
 
     @Test
@@ -61,6 +64,27 @@ class VigieReportTest {
         var properties = Binder.get(environment).bind("vigie", VigieProperties.class).get();
         assertThat(properties.url()).isEqualTo("https://vigie.example");
         assertThat(properties.key()).isEqualTo("cle");
+    }
+
+    @Test
+    void lesPagesSeReglentParRubrique() {
+        var source = new MapConfigurationPropertySource(Map.of("vigie.pages.jobs", "/taches"));
+        assertThat(new Binder(source).bind("vigie", VigieProperties.class).get().pages()).isEqualTo(Map.of(Page.JOBS, "/taches"));
+    }
+
+    @Test
+    void unePageEstUnCheminJamaisUnSite() {
+        for (var path : new String[] {null, "", "taches", "https://ailleurs.example", "//ailleurs.example", "/\\ailleurs.example"})
+            assertThatIllegalArgumentException().isThrownBy(() -> new VigieReport().page(Page.JOBS, path)).withMessage("chemin invalide");
+    }
+
+    @Test
+    void uneDescriptionLongueNestCoupeeQuA600() {
+        var long600 = "a".repeat(600);
+        assertThat(written(r -> r.check("a", "A", Level.OK, "Bien").check("a").description(long600)).get("checks").toString()).contains(long600);
+        assertThat(written(r -> r.check("a", "A", Level.OK, "Bien").check("a").description(long600 + "a")).get("checks").toString())
+                .contains("a".repeat(599) + "…")
+                .doesNotContain(long600);
     }
 
     @Test

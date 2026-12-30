@@ -2,9 +2,11 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { RouterLink } from '@angular/router';
 import type { AppView } from '@contract';
 import { DashboardStore } from '../../core/dashboard-store';
+import { mainLinkOf } from '../../core/links';
 import { formatHour, formatNumber } from '../../core/format';
-import { rubricsOf, statusLine, statusTone } from '../../core/rubrics';
+import { newsLine, rubricsOf, statusLine, statusTone } from '../../core/rubrics';
 import { AppDisc } from '../../shared/app-disc';
+import { AppLinks } from '../../shared/app-links';
 import { EnvTag } from '../../shared/env-tag';
 import { Fold } from '../../shared/fold';
 import { Icon } from '../../shared/icon';
@@ -12,7 +14,7 @@ import { StatusLine } from '../../shared/status-line';
 
 @Component({
   selector: 'app-card',
-  imports: [AppDisc, EnvTag, Fold, Icon, RouterLink, StatusLine],
+  imports: [AppDisc, AppLinks, EnvTag, Fold, Icon, RouterLink, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[class]': '"card tint-" + app().color',
@@ -28,12 +30,12 @@ export class AppCard {
   readonly open = input.required<boolean>();
   readonly toggled = output();
 
+  protected readonly main = computed(() => mainLinkOf(this.app()));
   protected readonly rubrics = computed(() => rubricsOf(this.app(), this.store.now()));
   protected readonly status = computed(() => statusLine(this.app()));
   protected readonly tone = computed(() => statusTone(this.app()));
   protected readonly summary = computed(() => {
-    const { reportAt } = this.app();
-    return reportAt ? `Rapport ${this.store.since(reportAt)}` : 'Aucun rapport reçu';
+    return newsLine(this.app(), (at) => this.store.since(at));
   });
   /** Heure survolée ou touchée : la légende donne alors sa valeur. */
   protected readonly hour = signal<number | null>(null);

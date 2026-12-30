@@ -98,9 +98,12 @@ body:has(.tinted.staging) {
   padding: 6px 14px 6px 8px;
   border-radius: 31px;
 }
-.menu-item strong {
-  flex: 1;
-  min-width: 0;
+/* L'environnement sous le nom : à côté, un nom long passerait dessous. */
+.menu-item .stack {
+  gap: 4px;
+}
+.menu-item .env-tag {
+  align-self: flex-start;
 }
 .add-item {
   padding-left: 20px;
@@ -149,6 +152,12 @@ body:has(.tinted.staging) {
   min-height: 48px;
   padding: 7px 14px;
   border-radius: 18px;
+}
+.hits strong .icon {
+  width: 16px;
+  height: 16px;
+  margin-left: 7px;
+  vertical-align: -2px;
 }
 .hits small {
   color: var(--muted);
