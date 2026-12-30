@@ -203,3 +203,26 @@ test('Telegram se règle avec son jeton et un appui sur « Démarrer »', async 
   await page.getByRole('dialog').getByRole('button', { name: 'Retirer' }).click();
   await expect(page.getByRole('button', { name: 'Régler Telegram' })).toBeVisible();
 });
+
+test('le retour arrière retrouve la page où elle était, sans la recharger', async ({ page }) => {
+  await page.goto('/journal');
+  await expect(page.locator('.day h2').first()).toBeVisible();
+  await page.evaluate(() => {
+    window.scrollTo(0, 200);
+  });
+  const top = await page.evaluate(() => window.scrollY);
+  expect(top).toBeGreaterThan(0);
+  // Sans passer par la souris de Playwright, qui remonterait la page pour atteindre le menu.
+  const settings = page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Réglages' });
+  await settings.evaluate((link: HTMLElement) => {
+    link.click();
+  });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Réglages');
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  // Sans réponse du serveur, seul ce qui a été gardé peut s'afficher.
+  await page.route('/api/journal', () => new Promise(() => undefined));
+  await page.goBack();
+  await expect(page.locator('.day h2').first()).toBeVisible();
+  await expect(page.locator('.ghost')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(top);
+});
