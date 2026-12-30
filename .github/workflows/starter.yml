@@ -1,17 +1,25 @@
 name: Publier le starter Spring Boot
 
-# Sur Maven Central, à la main seulement. Une version déjà publiée ne se remplace pas : monter d'abord celle du pom.xml.
+# Sur Maven Central, à la main seulement. Une version déjà publiée ne se remplace pas : monter d'abord celle du pom.xml
+# et la décrire dans CHANGELOG.md.
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency: starter
+
 jobs:
   publier:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        working-directory: clients/spring-boot
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -24,9 +32,37 @@ jobs:
           server-password: CENTRAL_PASSWORD
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      - name: Lire la version et vérifier qu'elle a ses notes
+        id: version
+        run: |
+          version="$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          ./notes.sh "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: mvn -B deploy -Prelease
-        working-directory: clients/spring-boot
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+
+  # À part : ce travail peut écrire dans le dépôt, mais ne voit aucun secret de publication.
+  notes:
+    needs: publier
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      # En brouillon : la version n'est publique qu'une fois validée sur le site de Maven Central.
+      - name: Préparer les notes de version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publier.outputs.version }}
+        run: |
+          tag="vigie-spring-boot-starter-$VERSION"
+          clients/spring-boot/notes.sh "$VERSION" > notes.md
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release edit "$tag" --target "$GITHUB_SHA" --notes-file notes.md
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Starter Spring Boot $VERSION" --notes-file notes.md
+          fi

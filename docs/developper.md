@@ -28,6 +28,16 @@
 
 ## Publier le starter
 
-Sur Maven Central, par **Actions, Publier le starter Spring Boot, Run workflow**, après avoir monté la version de `clients/spring-boot/pom.xml`. Une version publiée ne se remplace ni ne se retire. Le dépôt est déposé sans être publié : il reste à le relire et à le valider sur <https://central.sonatype.com/publishing/deployments>.
+1. Monter la version dans `clients/spring-boot/pom.xml` et dans `docs/spring-boot.md`, et la décrire dans `clients/spring-boot/CHANGELOG.md`.
+2. Une fois dans `main` : **Actions, Publier le starter Spring Boot, Run workflow**.
+3. Relire et valider sur <https://central.sonatype.com/publishing/deployments>. **C'est définitif** : une version publiée ne se remplace ni ne se retire.
+4. Publier le brouillon préparé dans les **Releases** du dépôt : Dependabot y lit ce qui change.
 
 Secrets GitHub nécessaires : `CENTRAL_USERNAME` et `CENTRAL_PASSWORD` (jeton créé sur ce site), `GPG_PRIVATE_KEY` et `GPG_PASSPHRASE` (clé de signature, dont la partie publique est déposée sur `keys.openpgp.org`).
+
+### Changer de nom de domaine
+
+`xyz.daddyornot` n'est qu'un nom : le starter ne contacte jamais ce domaine, et les versions déjà publiées restent disponibles. Pour passer à un autre nom, **avant de laisser expirer l'ancien domaine** :
+
+1. Faire valider le nouveau nom sur Maven Central, changer le `groupId` et publier. Les paquets Java gardent leur nom : les applis ne changent que leur dépendance.
+2. Publier une dernière version sous l'ancien nom, réduite à un `pom.xml` avec une [redirection](https://maven.apache.org/guides/mini/guide-relocation.html) vers le nouveau.
