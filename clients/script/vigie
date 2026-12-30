@@ -6,11 +6,16 @@ set -u
 
 ETC="${VIGIE_ENV_FILE:-/etc/vigie.env}"
 
+# Ce que le script retient d'un passage à l'autre : les ports connus et les mises à jour en attente.
+STATE="${VIGIE_STATE_DIR:-/var/lib/vigie}"
+APT="${VIGIE_APT_DIR:-/var/lib/apt}"
+
 usage() {
   cat <<'EOF'
 vigie run "Nom" 24h commande...   lance la commande et dit à Vigie si elle a réussi
                                   24h : écart entre deux passages (30m, 24h, 7d)
 vigie server                      envoie l'état du serveur
+vigie ports                       accepte les ports ouverts en ce moment
 vigie forget "Nom"                ne suit plus ce script
 
 VIGIE_URL et VIGIE_KEY : dans l'environnement, dans le .env du dossier courant, ou dans /etc/vigie.env.
@@ -167,6 +172,85 @@ forgotten() {
   done | awk 'END { if (NR) print NR }'
 }
 
+remembers() { mkdir -p "$STATE" 2>/dev/null && [ -w "$STATE" ]; }
+
+# Les mises à jour de sécurité qui attendent, avec la date où chacune a été vue. Rien n'est installé ni téléchargé.
+updates() {
+  command -v apt-get >/dev/null 2>&1 && remembers || return 0
+  seen="$STATE/updates"
+  # Chercher prend quelques secondes : une fois par heure, ou dès qu'un paquet a changé.
+  if [ ! -e "$seen" ] || [ -n "$(find "$seen" -mmin +60 2>/dev/null)" ] || [ /var/lib/dpkg/status -nt "$seen" ]; then
+    found="$(LC_ALL=C apt-get -s -o Debug::NoLocking=1 upgrade --with-new-pkgs 2>/dev/null)" || {
+      check updates "Mises à jour" warn "apt ne répond pas : impossible de savoir s'il en manque"
+      return 0
+    }
+    printf '%s\n' "$found" | awk -v old="$seen" -v now="$(date +%s)" '
+      BEGIN { while ((getline line < old) > 0) { split(line, part, " "); since[part[2]] = part[1] } }
+      /^Inst / && tolower($0) ~ /security/ { print ($2 in since) ? since[$2] : now, $2 }' >"$seen.new" && mv "$seen.new" "$seen"
+  fi
+  count="$(awk 'END { print NR }' "$seen")"
+  if [ "$count" -gt 0 ]; then
+    late="$(sort -n "$seen" | awk -v now="$(date +%s)" 'NR == 1 { printf "%d", (now - $1) / 86400 }')"
+    fact Paquets "$(awk 'NR <= 4 { all = all (NR > 1 ? ", " : "") $2 } END { print substr(all (NR > 4 ? "…" : ""), 1, 76) }' "$seen")"
+    value="$count de sécurité en attente"
+    [ "$late" -lt 1 ] || value="$value, depuis $late jour$([ "$late" -lt 2 ] || echo s)"
+    check updates "Mises à jour" "$(level "$late" 7 14)" "$value"
+  elif [ -z "$(find "$APT/lists" "$APT/lists/partial" "$APT/periodic/update-success-stamp" -prune -mtime -8 2>/dev/null)" ]; then
+    check updates "Mises à jour" warn "Le serveur n'en cherche plus depuis une semaine : lancer « apt update »"
+  else
+    check updates "Mises à jour" ok "Aucune de sécurité en attente"
+  fi
+}
+
+# « port|programme » pour ce qui écoute au-delà du serveur lui-même. Un port élevé change à chaque démarrage : seul le programme compte.
+listening() {
+  heard="$(ss -Hltnp 2>/dev/null)" || return 1
+  printf '%s\n' "$heard" | awk '
+    NF < 4 { next }
+    {
+      port = $4; sub(/.*:/, "", port)
+      host = $4; sub(/:[^:]*$/, "", host)
+      if (host ~ /^127\./ || host == "[::1]" || host ~ /^\[::ffff:127\./) next
+      name = "programme inconnu"
+      if (match($0, /\(\("[^"]*"/)) name = substr($0, RSTART + 3, RLENGTH - 4)
+      gsub(/\|/, " ", name)
+      print (port + 0 >= 32768 ? "élevé" : port) "|" substr(name, 1, 40)
+    }' | sort -u
+}
+
+ports() {
+  command -v ss >/dev/null 2>&1 && remembers || return 0
+  now="$(listening)" || return 0
+  # Le premier passage retient ce qui est ouvert ; ensuite, tout ajout se voit.
+  [ -e "$STATE/ports" ] || printf '%s\n' "$now" >"$STATE/ports"
+  # Un port se reconnaît à son numéro : le même peut être annoncé sous un autre nom. Un port élevé, à son programme.
+  added="$(printf '%s\n' "$now" | awk -F'|' -v old="$STATE/ports" '
+    function key() { return $1 == "élevé" ? $0 : $1 }
+    BEGIN { while ((getline < old) > 0) known[key()] = 1 }
+    NF == 2 && !(key() in known) { all = all (n++ ? ", " : "") $1 " (" $2 ")" }
+    END { print substr(all, 1, 80) }')"
+  while IFS='|' read -r name list; do
+    [ -z "$name" ] || fact "$name" "$list"
+  done <<EOF
+$(printf '%s\n' "$now" | awk -F'|' 'NF == 2 { all[$2] = all[$2] (all[$2] ? ", " : "") $1 } END { for (name in all) print name "|" substr(all[name], 1, 80) }' | sort | head -n 10)
+EOF
+  if [ -n "$added" ]; then
+    fact "Si c'est voulu" "sudo vigie ports"
+    check ports "Ports ouverts" bad "Nouveau : $added"
+  else
+    check ports "Ports ouverts" ok "Rien de nouveau"
+  fi
+}
+
+accept_ports() {
+  command -v ss >/dev/null 2>&1 || { say "la commande « ss » manque sur ce serveur."; exit 1; }
+  remembers || { say "à lancer avec sudo."; exit 1; }
+  now="$(listening)" || exit 1
+  printf '%s\n' "$now" >"$STATE/ports"
+  echo "Ports acceptés :"
+  printf '%s\n' "$now" | awk -F'|' 'NF == 2 { print "  " $1 " (" $2 ")" }'
+}
+
 containers() {
   command -v docker >/dev/null 2>&1 || return 0
   list="$(docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null)" || {
@@ -260,6 +344,8 @@ EOF
     metric load Charge "$used"
   fi
   containers
+  updates
+  ports
   up="$(awk '{ m = int($1 / 60); if (m >= 2880) printf "%d jours", m / 1440; else if (m >= 120) printf "%d heures", m / 60; else printf "%d min", m }' /proc/uptime 2>/dev/null)"
   if [ -n "$up" ]; then
     fact Noyau "$(uname -r | cut -c1-40)"
@@ -274,6 +360,7 @@ command="${1:-}"
 case "$command" in
   run) run "$@" ;;
   server) server ;;
+  ports) accept_ports ;;
   forget) forget "$@" ;;
   help | --help | -h) usage ;;
   *) usage >&2; exit 2 ;;

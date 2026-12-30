@@ -1,6 +1,6 @@
 import { serve } from '@hono/node-server';
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +18,7 @@ const HOUR = 60 * MIN;
 
 /** Le vrai script, contre le vrai serveur. */
 describe('script vigie', () => {
-  let now: number, store: Store, key: string, id: string, dir: string, url: string, server: ReturnType<typeof serve>;
+  let now: number, store: Store, key: string, id: string, dir: string, tools: string, url: string, server: ReturnType<typeof serve>;
   beforeEach(async () => {
     now = NOW;
     store = new Store(sqlite());
@@ -31,24 +31,37 @@ describe('script vigie', () => {
     });
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     dir = mkdtempSync(join(tmpdir(), 'vigie-'));
+    // Jamais les vrais outils de la machine : lents, et différents d'un poste à l'autre.
+    tools = mkdtempSync(join(tmpdir(), 'vigie-outils-'));
+    for (const name of ['apt-get', 'ss', 'docker', 'systemctl', 'journalctl']) fake(name, 'exit 1', tools);
     writeFileSync(join(dir, '.env'), `AUTRE=$(touch pirate)\nVIGIE_URL="${url}"\nVIGIE_KEY=${key}\r\n`);
   });
   afterEach(() => {
     server.close();
     rmSync(dir, { recursive: true });
+    rmSync(tools, { recursive: true });
   });
 
   /** Une commande du serveur, remplacée par une fausse. */
-  const fake = (name: string, body: string) => {
-    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
-    chmodSync(join(dir, name), 0o755);
+  const fake = (name: string, body: string, where = dir) => {
+    writeFileSync(join(where, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(where, name), 0o755);
   };
   const vigie = (args: string[], env: Record<string, string> = {}) =>
     new Promise<{ code: number; out: string; err: string }>((done) =>
       execFile(
         'sh',
         [VIGIE, ...args],
-        { cwd: dir, env: { PATH: `${dir}:${process.env['PATH']}`, VIGIE_ENV_FILE: join(dir, 'absent'), ...env } },
+        {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${tools}:${process.env['PATH']}`,
+            VIGIE_ENV_FILE: join(dir, 'absent'),
+            VIGIE_STATE_DIR: join(dir, 'etat'),
+            VIGIE_APT_DIR: dir,
+            ...env,
+          },
+        },
         (e, out, err) => done({ code: typeof e?.code === 'number' ? e.code : 0, out, err }),
       ),
     );
@@ -185,6 +198,76 @@ describe('script vigie', () => {
     const after = (await phare()).report!.checks!;
     expect(after.find((c) => c.id === 'forgotten')).toBeUndefined();
     expect(after.find((c) => c.id === 'containers')!.facts!.at(-1)).toEqual({ label: 'Autres conteneurs', value: '9' });
+  });
+
+  it('signale un nouveau port jusqu’à ce qu’il soit accepté', { timeout: 20_000 }, async () => {
+    const env = { VIGIE_URL: url, VIGIE_KEY: key };
+    const line = (at: string, name: string) => `LISTEN 0 1 ${at} 0.0.0.0:* users:((\\"${name}\\",pid=1,fd=3))`;
+    const listen = (...lines: string[]) => fake('ss', lines.map((l) => `echo "${l}"`).join('\n'));
+    const ports = async () => {
+      now += MIN;
+      expect(await vigie(['server'], env)).toMatchObject({ code: 0, err: '' });
+      return (await phare()).report!.checks!.find((c) => c.id === 'ports')!;
+    };
+    const base = [line('0.0.0.0:22', 'sshd'), line('[::]:22', 'sshd'), line('0.0.0.0:41001', 'rpc'), line('127.0.0.1:5432', 'postgres')];
+    listen(...base);
+    expect(await ports()).toEqual({
+      id: 'ports',
+      label: 'Ports ouverts',
+      level: 'ok',
+      value: 'Rien de nouveau',
+      facts: [
+        { label: 'rpc', value: 'élevé' },
+        { label: 'sshd', value: '22' },
+      ],
+    });
+    // Un même port change parfois de nom, un port élevé change à chaque démarrage, et la base n'écoute encore que le serveur lui-même.
+    listen(line('0.0.0.0:22', 'systemd'), line('0.0.0.0:52345', 'rpc'), line('[::1]:5432', 'postgres'));
+    expect((await ports()).level).toBe('ok');
+    listen(...base, line('*:5432', 'postgres'));
+    expect(await ports()).toMatchObject({ level: 'bad', value: 'Nouveau : 5432 (postgres)' });
+    expect((await ports()).level).toBe('bad');
+    expect((await vigie(['ports'], env)).out).toContain('5432 (postgres)');
+    expect((await ports()).level).toBe('ok');
+  });
+
+  it('compte les mises à jour de sécurité et depuis quand elles attendent', { timeout: 20_000 }, async () => {
+    const env = { VIGIE_URL: url, VIGIE_KEY: key };
+    const updates = async () => {
+      now += MIN;
+      await vigie(['server'], env);
+      return (await phare()).report!.checks!.find((c) => c.id === 'updates')!;
+    };
+    const file = join(dir, 'etat', 'updates');
+    const DAY = 86_400;
+    const today = Math.floor(Date.now() / 1000);
+    const stale = () => utimesSync(file, today - 2 * 3600, today - 2 * 3600);
+    fake(
+      'apt-get',
+      'echo "Inst openssl [1] (2 Debian-Security:12/stable-security [amd64])"\necho "Inst vim [1] (2 Debian:12.9/stable [amd64])"\necho "Conf openssl (2 Debian-Security:12)"',
+    );
+    expect(await updates()).toMatchObject({
+      level: 'ok',
+      value: '1 de sécurité en attente',
+      facts: [{ label: 'Paquets', value: 'openssl' }],
+    });
+    for (const [days, level] of [
+      [1, 'ok'],
+      [8, 'warn'],
+      [15, 'bad'],
+    ] as const) {
+      writeFileSync(file, `${today - days * DAY - 60} openssl\n`);
+      stale();
+      expect(await updates()).toMatchObject({ level, value: `1 de sécurité en attente, depuis ${days} jour${days > 1 ? 's' : ''}` });
+    }
+    fake('apt-get', 'true');
+    stale();
+    expect((await updates()).value).toContain("n'en cherche plus");
+    mkdirSync(join(dir, 'lists'));
+    expect(await updates()).toMatchObject({ level: 'ok', value: 'Aucune de sécurité en attente' });
+    fake('apt-get', 'exit 100');
+    stale();
+    expect(await updates()).toMatchObject({ level: 'warn', value: expect.stringContaining('ne répond pas') as string });
   });
 
   it('dit que Docker est illisible plutôt que de se taire', async () => {

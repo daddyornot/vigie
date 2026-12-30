@@ -98,9 +98,12 @@ body:has(.tinted.staging) {
   padding: 6px 14px 6px 8px;
   border-radius: 31px;
 }
-.menu-item strong {
-  flex: 1;
-  min-width: 0;
+/* L'environnement sous le nom : à côté, un nom long passerait dessous. */
+.menu-item .stack {
+  gap: 4px;
+}
+.menu-item .env-tag {
+  align-self: flex-start;
 }
 .add-item {
   padding-left: 20px;

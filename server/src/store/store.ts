@@ -19,6 +19,7 @@ import type {
 import type { Validity } from '../domain/certificate.ts';
 import { dayOf, dueAt, nextDue, nextWeek } from '../domain/reminder.ts';
 import type { ScriptRun } from '../domain/script.ts';
+import { daysToFull, FILLS, FORECAST_DAYS, type Forecast } from '../domain/forecast.ts';
 import { backupIsLate, pointsOf, statusOf } from '../domain/status.ts';
 import type { Db, Statement } from './db.ts';
 
@@ -168,6 +169,21 @@ function group<T extends { app_id: string }>(rows: T[]): (id: string) => T[] {
   return (id) => m.get(id) ?? [];
 }
 
+interface FillRow {
+  app_id: string;
+  id: string;
+  day: number;
+  label: string;
+  value: number;
+}
+
+const forecastsOf = (rows: FillRow[], now: number): Forecast[] =>
+  FILLS.flatMap((id) => {
+    const fills = rows.filter((r) => r.id === id);
+    const days = daysToFull(fills, Math.floor(now / DAY));
+    return days === null ? [] : [{ id, label: fills.at(-1)?.label ?? id, days }];
+  });
+
 export class Store {
   private readonly db: Db;
   constructor(db: Db) {
@@ -179,7 +195,7 @@ export class Store {
   }
 
   async state(now: number): Promise<State> {
-    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs] = await Promise.all([
+    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs, fills] = await Promise.all([
       this.db.all<AppRow>(
         `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms, c.from_at AS cert_from, c.to_at AS cert_to
          FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id
@@ -212,6 +228,14 @@ export class Store {
          WHERE n <= ? ORDER BY at DESC, id DESC`,
         SHOWN_PROOFS,
       ),
+      this.db.all<FillRow>(
+        FILLS.map(
+          (id) =>
+            `SELECT app_id, '${id}' AS id, day, json_extract(metrics, '$.${id}.label') AS label, json_extract(metrics, '$.${id}.value') AS value
+             FROM history WHERE day > ?1 AND json_extract(metrics, '$.${id}.unit') = 'percent'`,
+        ).join(' UNION ALL ') + ' ORDER BY day',
+        Math.floor(now / DAY) - FORECAST_DAYS,
+      ),
     ]);
     const daysOf = group(days),
       outagesOf = group(outages),
@@ -221,7 +245,8 @@ export class Store {
       changesOf = group(changes),
       placesOf = group(places),
       remindersOf = group(reminders),
-      proofsOf = group(proofs);
+      proofsOf = group(proofs),
+      fillsOf = group(fills);
 
     return {
       now: iso(now),
@@ -257,7 +282,7 @@ export class Store {
           ignored: a.ignored ? (JSON.parse(a.ignored) as string[]) : [],
           probe: a.health_url && a.probe_at !== null ? { at: iso(a.probe_at), ok: a.probe_ok === 1, ms: a.probe_ms ?? 0 } : null,
         };
-        const points = pointsOf(facts, now);
+        const points = pointsOf(facts, now, forecastsOf(fillsOf(a.id), now));
         return {
           ...facts,
           points,

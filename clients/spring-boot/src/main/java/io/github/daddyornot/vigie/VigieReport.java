@@ -171,7 +171,7 @@ public final class VigieReport {
 
         /** Ce que la fonction change pour les visiteurs. Un texte fixe. */
         public Feature description(String description) {
-            fields.put("description", text(description, 200));
+            fields.put("description", text(description, 600));
             return this;
         }
 
@@ -199,7 +199,7 @@ public final class VigieReport {
 
         /** Ce que le contrôle vérifie. Un texte fixe. */
         public Check description(String description) {
-            fields.put("description", text(description, 200));
+            fields.put("description", text(description, 600));
             return this;
         }
 
@@ -245,7 +245,7 @@ public final class VigieReport {
 
         /** À quoi sert la tâche. Un texte fixe. */
         public Job description(String description) {
-            return set("description", text(description, 200));
+            return set("description", text(description, 600));
         }
 
         public Job suspended(String detail) {

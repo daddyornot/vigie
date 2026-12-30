@@ -147,13 +147,13 @@ describe('Vigie', () => {
     expect(element('.hits a').textContent).toContain('Événements');
   });
 
-  it('retient les cartes fermées', async () => {
+  it('ferme toutes les cartes au départ, et retient celles qu’on ouvre', async () => {
     await show([appView()]);
-    expect(element('.card').classList).toContain('open');
+    expect(element('.card').classList).not.toContain('open');
     element('.card-head').click();
     await page.whenStable();
-    expect(element('.card').classList).not.toContain('open');
-    expect(localStorage.getItem('vigie.cards')).toBe('{"phare":false}');
+    expect(element('.card').classList).toContain('open');
+    expect(localStorage.getItem('vigie.cards')).toBe('{"phare":true}');
   });
 
   it('ajoute une appli à partir de sa seule adresse', async () => {

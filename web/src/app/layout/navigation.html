@@ -17,10 +17,12 @@
   @for (app of apps(); track app.id) {
     <a class="menu-item" [routerLink]="['/applis', app.id]" (click)="close()">
       <app-disc [app]="app" />
-      <strong>{{ app.name }}</strong>
-      @if (app.env === 'staging') {
-        <app-env-tag env="staging" />
-      }
+      <span class="stack">
+        <strong>{{ app.name }}</strong>
+        @if (app.env === 'staging') {
+          <app-env-tag env="staging" />
+        }
+      </span>
       @if (app.points.length) {
         <span class="count">{{ app.points.length }}<span class="sr-only"> à régler</span></span>
       }

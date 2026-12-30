@@ -1,4 +1,5 @@
 import { dueAt } from './reminder.ts';
+import type { Forecast } from './forecast.ts';
 import type { AppStatus, AppView, Backup, Point } from '../../../shared/contract.ts';
 
 const MIN = 60_000;
@@ -14,6 +15,10 @@ type Facts = Pick<
   AppView,
   'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe' | 'scripts' | 'places' | 'reminders' | 'certificate'
 >;
+
+/** Plein d'ici là : à régler vite, puis seulement à surveiller. */
+const FULL_SOON = 7;
+const FULL_LATER = 21;
 
 const age = (now: number, iso: string) => now - Date.parse(iso);
 
@@ -37,7 +42,7 @@ const expiresSoon = (c: { from: string; to: string }, now: number) =>
   Date.parse(c.to) - now < Math.min(10 * DAY, (Date.parse(c.to) - Date.parse(c.from)) / 5);
 
 /** Tout ce qui demande une action, du plus grave au moins grave. */
-export function pointsOf(a: Facts, now: number): Point[] {
+export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Point[] {
   const out: Point[] = [];
   const add = (weight: Point['weight'], rubric: Point['rubric'], key: string, title: string, why: string) =>
     out.push({ appId: a.id, weight, rubric, key, title, why });
@@ -124,6 +129,18 @@ export function pointsOf(a: Facts, now: number): Point[] {
         add(2, 'health', 'backup', 'Test de restauration raté', 'La dernière sauvegarde testée n’a pas pu être restaurée.');
     }
     for (const c of r.checks ?? []) if (c.level !== 'ok') add(c.level === 'bad' ? 2 : 1, 'health', `check:${c.id}`, c.label, c.value);
+    for (const f of forecasts) {
+      // Déjà presque plein : le contrôle le dit, une prévision n'apprendrait rien.
+      if (f.days > FULL_LATER || r.checks?.some((c) => c.id === f.id && c.level === 'bad')) continue;
+      const when = f.days < 1 ? 'd’ici demain' : f.days === 1 ? 'dans 1 jour' : `dans ${f.days} jours`;
+      add(
+        f.days <= FULL_SOON ? 2 : 1,
+        'metrics',
+        `forecast:${f.id}`,
+        `${f.label} : bientôt plus de place`,
+        `Au rythme des derniers jours, il n’y en aura plus ${when}.`,
+      );
+    }
     for (const j of r.jobs ?? []) {
       if (j.state === 'failed') {
         const why = j.failedStep ? `Arrêt à l’étape « ${j.failedStep} ».` : 'La dernière exécution a échoué.';

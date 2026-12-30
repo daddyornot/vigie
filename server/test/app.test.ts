@@ -288,6 +288,30 @@ describe.each([
     expect((await call('GET', '/api/apps/inconnue/history')).status).toBe(404);
   });
 
+  it('prévient avant que la mémoire soit pleine, et se tait après un nettoyage', async () => {
+    const { key } = await add();
+    const day = async (value: number) => {
+      now += 24 * 60 * MIN;
+      const metrics = [
+        { id: 'memory', label: 'Mémoire', value, unit: 'percent' },
+        { id: 'mails', label: 'Mails lus', value, unit: 'percent' },
+        { id: 'disk', label: 'Disque', value, unit: 'count' },
+      ];
+      expect((await send(key, { v: 1, version: '1.0.0', metrics })).status).toBe(204);
+      return (await store.state(now)).apps[0]!.points.filter((p) => p.rubric === 'metrics');
+    };
+    for (const value of [60, 64, 68, 72, 76]) expect(await day(value)).toEqual([]);
+    expect(await day(80)).toMatchObject([
+      {
+        key: 'forecast:memory',
+        weight: 2,
+        title: 'Mémoire : bientôt plus de place',
+        why: expect.stringContaining('dans 6 jours') as string,
+      },
+    ]);
+    expect(await day(30)).toEqual([]);
+  });
+
   it('filtre le journal sur une appli', async () => {
     const { id } = await add();
     await add({ name: 'Autre' });

@@ -1,7 +1,12 @@
 .app-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
+}
+/* Le nom garde sa place : ce sont les boutons qui passent à la ligne. */
+.app-title .stack {
+  flex: 1 1 240px;
 }
 .app-title .disc {
   width: 52px;
@@ -472,9 +477,6 @@
   }
 }
 @media (max-width: 900px) {
-  .app-title {
-    flex-wrap: wrap;
-  }
   .app-title .disc {
     width: 44px;
     height: 44px;

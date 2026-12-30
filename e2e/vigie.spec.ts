@@ -223,6 +223,7 @@ test('les rappels du mois sont sur l’accueil', async ({ page }) => {
 
 test('au doigt, la valeur d’une heure reste affichée', async ({ page, hasTouch }) => {
   test.skip(!hasTouch, 'Écran tactile seulement');
+  await page.locator('.card-head').first().click();
   await page.locator('.bars span').nth(12).tap();
   await expect(page.locator('.chart figcaption').first()).toHaveText(/^Vers /);
 });
@@ -248,6 +249,8 @@ test('annonce ce qui change entre deux actualisations, et l’œil suit', async 
 
 test('une carte repliée n’est plus atteignable au clavier', async ({ page }) => {
   const card = page.locator('.card').first();
+  await expect(card.locator('.rubric').first()).toBeHidden();
+  await card.locator('.card-head').click();
   await expect(card.locator('.rubric').first()).toBeVisible();
   await card.locator('.card-head').click();
   await expect(card.locator('.rubric').first()).toBeHidden();
