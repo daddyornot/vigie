@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, untracked } from '@angular/core';
 import { form, FormField, maxLength, pattern, required, submit } from '@angular/forms/signals';
 import type { AppView, ReminderView } from '@contract';
@@ -27,8 +28,9 @@ export class ReminderPanel {
 
   protected readonly rhythms = RHYTHMS.map((m) => ({ value: String(m), name: rhythmName(m) }));
   private readonly appId = computed(() => this.app().id);
-  /** Le rappel en cours de modification. Sans lui, le formulaire en ajoute un. */
-  protected readonly editing = linkedSignal<string, ReminderView | null>({ source: this.appId, computation: () => null });
+  protected readonly editingId = linkedSignal<string, number | null>({ source: this.appId, computation: () => null });
+  /** Le rappel en cours de modification. Sans lui, ou s'il vient d'être retiré, le formulaire en ajoute un. */
+  protected readonly editing = computed(() => this.app().reminders.find((r) => r.id === this.editingId()) ?? null);
   protected readonly model = linkedSignal<string, Draft>({
     // Une actualisation ne doit pas effacer la saisie en cours.
     source: () => `${this.appId()} ${this.editing()?.id ?? ''}`,
@@ -52,7 +54,7 @@ export class ReminderPanel {
 
   /** Le formulaire est sous la liste : on y va. */
   protected edit(reminder: ReminderView): void {
-    this.editing.set(reminder);
+    this.editingId.set(reminder.id);
     this.fields.title().focusBoundControl();
   }
 
@@ -72,8 +74,10 @@ export class ReminderPanel {
         try {
           await (known ? this.store.updateReminder(this.appId(), known.id, input) : this.store.addReminder(this.appId(), input));
           result.kept = true;
-        } catch {
-          this.failure.set('Rien n’est enregistré. Le titre ne doit contenir aucune donnée personnelle.');
+        } catch (e) {
+          // Le serveur explique ce qu'il refuse. Sans réponse de sa part, la saisie n'y est pour rien.
+          const why = e instanceof HttpErrorResponse && e.status < 500 ? (e.error as { error?: string } | null)?.error : undefined;
+          this.failure.set(`Rien n’est enregistré. ${why ?? 'Réessaie dans un instant.'}`);
         }
       });
       if (!result.kept) throw new Error('Rien n’est enregistré');
@@ -82,7 +86,7 @@ export class ReminderPanel {
       this.fields().errorSummary()[0]?.fieldTree().focusBoundControl();
       return;
     }
-    this.editing.set(null);
+    this.editingId.set(null);
     this.fields().reset(this.initial());
   }
 }

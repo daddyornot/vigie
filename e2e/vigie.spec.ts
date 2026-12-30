@@ -125,9 +125,14 @@ test('un rappel s’ajoute, se modifie, se coche et se retire', async ({ page },
   await expect(row).toContainText('Tous les 3 mois');
   await row.getByRole('button', { name: 'C’est fait' }).click();
   await expect(row).toContainText('Fait le');
+  // Retiré pendant qu'on le modifie : le formulaire ne reste pas sur un rappel disparu.
+  await row.getByRole('button', { name: 'Modifier' }).click();
+  await expect(page.getByRole('heading', { name: 'Modifier le rappel' })).toBeVisible();
   await row.getByRole('button', { name: 'Retirer' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Retirer le rappel' }).click();
   await expect(row).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Ajouter un rappel' })).toBeVisible();
+  await expect(page.getByLabel('À faire')).toHaveValue('');
 });
 
 test('les mesures gardées se voient, sur la période choisie', async ({ page }) => {

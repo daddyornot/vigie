@@ -57,7 +57,7 @@
           [state]="sending.step()"
         />
         @if (editing()) {
-          <button type="button" class="button" (click)="editing.set(null)">Annuler</button>
+          <button type="button" class="button" (click)="editingId.set(null)">Annuler</button>
         }
       </div>
       @if (failure()) {
