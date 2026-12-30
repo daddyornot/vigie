@@ -874,10 +874,11 @@ export class Store {
     return new Map(rows.map((r) => [r.id, r.sealed]));
   }
 
-  async saveSetting(id: string, sealed: string, text: string, now: number): Promise<void> {
+  /** `text` : ce qu'en dit le journal, s'il y a quelque chose à en dire. */
+  async saveSetting(id: string, sealed: string, text: string | null, now: number): Promise<void> {
     await this.db.write(
       ['INSERT INTO setting (id, sealed) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET sealed = excluded.sealed', id, sealed],
-      ['INSERT INTO log (at, text) VALUES (?, ?)', now, text],
+      ...(text === null ? [] : [['INSERT INTO log (at, text) VALUES (?, ?)', now, text] satisfies Statement]),
     );
   }
 

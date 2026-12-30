@@ -5,15 +5,17 @@ import { firstValueFrom } from 'rxjs';
 import { Action } from '../../core/action';
 import { ActionButton } from '../../shared/action-button';
 import { StatusLine } from '../../shared/status-line';
+import { DevicePanel } from './device-panel';
 import { ChannelForm } from './channel-form';
 
 /** Où Vigie prévient : régler chaque canal, et l'essayer avant d'en avoir besoin. */
 @Component({
   selector: 'app-notification-panel',
-  imports: [ActionButton, ChannelForm, StatusLine],
+  imports: [ActionButton, ChannelForm, DevicePanel, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (settings.hasValue()) {
+      <app-device-panel [devices]="settings.value().devices" (changed)="settings.reload()" />
       <section class="settings" aria-labelledby="notifications-title">
         <h2 id="notifications-title">Notifications</h2>
         <div class="panel notifications">
@@ -28,7 +30,7 @@ import { ChannelForm } from './channel-form';
               (click)="test()"
             />
           } @else {
-            <p>Aucun canal n’est réglé : Vigie ne te préviendra de rien. Telegram est le plus simple.</p>
+            <p>Aucun canal n’est réglé : Vigie ne te préviendra de rien. Le plus simple : les activer sur cet appareil, juste au-dessus.</p>
           }
           <div role="status">
             @for (d of results(); track d.channel) {

@@ -29,6 +29,13 @@
   </div>
 }
 
+@if (installed.ready()) {
+  <div class="notice" role="status">
+    <p>Une nouvelle version de Vigie est prête.</p>
+    <button type="button" class="button" (click)="installed.update()">Mettre à jour</button>
+  </div>
+}
+
 <main id="content" tabindex="-1">
   @if (store.ready()) {
     <router-outlet />

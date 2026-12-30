@@ -6,7 +6,7 @@
 
 - **Commencer tout de suite** : colle l'adresse de ton site, Vigie le surveille, certificat compris.
 - **Voir** : pannes, sauvegardes, tâches planifiées, versions, chiffres clés.
-- **Être prévenu** : ntfy ou Telegram, un message quand ça casse, un quand c'est réglé.
+- **Être prévenu** : sur ton téléphone, par Telegram ou ntfy, un message quand ça casse, un quand c'est réglé.
 - **Aller au bon endroit** : un lien vers chaque site et son espace d'exploitation, et des rappels pour ce qui revient de temps en temps.
 - **Rendre des comptes** : ce qui est fait garde sa date et ta note, et le bilan du mois est prêt à envoyer.
 - **Rester tranquille** : Vigie n'entre jamais dans tes serveurs. Tes applis lui envoient, si tu veux, un petit rapport sans donnée personnelle.
@@ -52,6 +52,7 @@ VIGIE_KEY=vigie_…
 ## En savoir plus
 
 - [Ce que Vigie voit avec une simple adresse, et le bilan du mois](docs/suivi.md)
+- [Installer Vigie sur ton téléphone](docs/installer-appli.md)
 - [Recevoir des notifications](docs/notifications.md)
 - [En cas de problème](docs/incident.md)
 - [Modifier le code de Vigie](docs/developper.md)

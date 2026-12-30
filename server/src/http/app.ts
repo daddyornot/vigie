@@ -67,6 +67,12 @@ const reminderInput: z.ZodType<ReminderInput> = z.strictObject({
   dueOn: z.iso.date(),
 });
 
+/** Ce que donne un navigateur abonné : son adresse d'envoi, sa clé publique (65 octets) et un secret (16 octets). */
+const deviceInput = z.strictObject({
+  endpoint: z.url({ protocol: /^https$/ }).max(1000),
+  p256dh: z.string().regex(/^[\w-]{87}$/),
+  auth: z.string().regex(/^[\w-]{22}$/),
+});
 const lookInput = z.strictObject({ url: address });
 const doneInput = z.strictObject({ note: text(200).nullable() });
 
@@ -95,6 +101,7 @@ export function createApp(deps: Deps): Hono {
     c.header('X-Robots-Tag', 'noindex, nofollow');
   });
   app.onError((e, c) => {
+    if (e instanceof Rejected) return c.json({ error: e.message }, 422);
     console.error(e instanceof Error ? `${e.name}: ${e.message}` : 'erreur inconnue');
     return c.json({ error: 'Erreur du tableau de bord.' }, 500);
   });
@@ -172,17 +179,24 @@ export function createApp(deps: Deps): Hono {
   app.put('/api/notifications/:id', async (c) => {
     const values = z.record(z.string(), z.string()).safeParse(await c.req.json().catch(() => null));
     if (!values.success) return c.json({ error: 'Réglage illisible.' }, 400);
-    try {
-      const connection = await notifications.connect(c.req.param('id'), values.data);
-      return connection ? c.json<Connection>(connection) : await c.notFound();
-    } catch (e) {
-      if (e instanceof Rejected) return c.json({ error: e.message }, 422);
-      throw e;
-    }
+    const connection = await notifications.connect(c.req.param('id'), values.data);
+    return connection ? c.json<Connection>(connection) : c.notFound();
   });
   app.delete('/api/notifications/:id', async (c) =>
     (await notifications.disconnect(c.req.param('id'))) ? c.body(null, 204) : c.notFound(),
   );
+
+  app.post('/api/devices/key', async (c) => c.json({ key: await notifications.deviceKey() }));
+  app.post('/api/devices', async (c) => {
+    const input = deviceInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: 'Cet appareil n’est pas reconnu.' }, 400);
+    await notifications.addDevice(input.data);
+    return c.body(null, 204);
+  });
+  app.delete('/api/devices/:id', async (c) => {
+    await notifications.removeDevice(c.req.param('id'));
+    return c.body(null, 204);
+  });
 
   app.post('/api/look', async (c) => {
     const input = lookInput.safeParse(await c.req.json().catch(() => null));

@@ -18,6 +18,7 @@ export type Settings = Readonly<Record<string, unknown>>;
 
 /** Les appels vers l'extérieur. Leurs erreurs ne citent jamais l'adresse, qui peut contenir un jeton. */
 export interface Net {
+  /** En JSON, sauf des octets, envoyés tels quels. */
   post(url: string, body: unknown, headers?: Record<string, string>): Promise<void>;
   /** Rend le texte de la réponse. */
   get(url: string): Promise<string>;

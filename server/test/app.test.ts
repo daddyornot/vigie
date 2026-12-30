@@ -8,6 +8,7 @@ import { probeAll, readCertificates, type Fetch } from '../src/domain/probe.ts';
 import { createApp } from '../src/http/app.ts';
 import { migrations, sqlite } from '../src/node/sqlite.ts';
 import { NotificationCenter } from '../src/notify/center.ts';
+import { newIdentity } from '../src/notify/push.ts';
 import { startCode } from '../src/notify/telegram.ts';
 import type { Message, Notifier, Settings } from '../src/notify/notifier.ts';
 import type { Db } from '../src/store/db.ts';
@@ -161,6 +162,9 @@ describe.each([
       ['DELETE', '/api/apps/x/reminders/1'],
       ['DELETE', '/api/apps/x/proofs/1'],
       ['POST', '/api/look'],
+      ['POST', '/api/devices'],
+      ['POST', '/api/devices/key'],
+      ['DELETE', '/api/devices/x'],
       ['POST', '/api/apps/x/check'],
       ['GET', '/api/apps/x/month/2026-12'],
       ['GET', '/api/inconnu'],
@@ -522,6 +526,40 @@ describe.each([
         url.endsWith('/getMe') ? Response.json({ result: { username: 'mon_bot' } }) : Response.json({ result: updates }),
       );
     const start = (code: string, id: number) => ({ message: { text: `/start ${code}`, chat: { id, type: 'private' } } });
+
+    it('envoie aux appareils abonnés, sans jamais montrer ni garder en clair leur adresse', async () => {
+      const { publicKey } = await newIdentity();
+      const device = { endpoint: 'https://push.example/secret', p256dh: publicKey, auth: 'BTBZMqHH6r4Tts7J_aSIgg' };
+      expect((await call('POST', '/api/devices', device)).status).toBe(422);
+      const { key } = await (await call('POST', '/api/devices/key')).json<{ key: string }>();
+      expect(await (await call('POST', '/api/devices/key')).json()).toEqual({ key });
+      expect((await call('POST', '/api/devices', { ...device, endpoint: 'http://push.example' })).status).toBe(400);
+
+      reply.mockImplementation(async () => new Response(null, { status: 500 }));
+      expect((await call('POST', '/api/devices', device)).status).toBe(422);
+      expect((await seen()).devices).toEqual([]);
+
+      reply.mockImplementation(async () => new Response(null, { status: 201 }));
+      for (let i = 0; i < 2; i++) expect((await call('POST', '/api/devices', device)).status).toBe(204);
+      const view = await seen();
+      expect(view.channels).toEqual(['les appareils installés']);
+      expect(view.devices).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+      expect(JSON.stringify([view, [...(await store.settings())], await (await call('GET', '/api/log')).json()])).not.toContain(
+        'push.example',
+      );
+
+      // Désabonné depuis le téléphone : Vigie l'apprend en envoyant, le dit et l'oublie.
+      reply.mockImplementation(async () => new Response(null, { status: 410 }));
+      expect(await (await call('POST', '/api/notifications/test')).json()).toEqual([
+        { channel: 'les appareils installés', error: 'plus aucun appareil abonné, à réactiver dans Réglages' },
+      ]);
+      expect((await seen()).devices).toEqual([]);
+
+      reply.mockImplementation(async () => new Response(null, { status: 201 }));
+      await call('POST', '/api/devices', device);
+      expect((await call('DELETE', `/api/devices/${(await seen()).devices[0]!}`)).status).toBe(204);
+      expect(await seen()).toMatchObject({ devices: [], channels: [] });
+    });
 
     it('branche Telegram avec le seul jeton, et jamais sur la conversation d’un inconnu', async () => {
       const code = await startCode(TOKEN);

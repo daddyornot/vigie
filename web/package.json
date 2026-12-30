@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "scripts": {
     "dev": "ng serve",
-    "build": "ng build",
+    "build": "ng build && node tools/service-worker.ts",
     "test": "ng test --watch=false",
     "check": "ngc -p tsconfig.app.json --noEmit && ngc -p tsconfig.spec.json --noEmit"
   },

@@ -264,6 +264,8 @@ export interface Notifications {
   /** Noms des canaux qui préviennent. */
   channels: string[];
   setups: ChannelSetup[];
+  /** Appareils qui reçoivent les notifications : une empreinte de chacun, jamais son adresse. */
+  devices: string[];
   /** Faux si le serveur n'a pas de quoi protéger un réglage : il faut relancer la mise en ligne. */
   canSave: boolean;
 }

@@ -153,6 +153,10 @@
   outline-offset: 2px;
 }
 
+app-notification-panel,
+app-device-panel {
+  display: contents;
+}
 .settings {
   display: flex;
   flex-direction: column;

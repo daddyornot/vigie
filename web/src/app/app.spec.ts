@@ -69,7 +69,7 @@ describe('Vigie', () => {
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
     await requests();
     await requests();
-    http.expectOne('/api/notifications').flush({ channels: ['ntfy', 'Telegram'], canSave: true, setups: [] });
+    http.expectOne('/api/notifications').flush({ channels: ['ntfy', 'Telegram'], canSave: true, devices: [], setups: [] });
     await page.whenStable();
     expect(text()).toContain('ntfy et Telegram');
     element('.notifications button').click();
@@ -99,7 +99,7 @@ describe('Vigie', () => {
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
     await requests();
     await requests();
-    http.expectOne('/api/notifications').flush({ channels: [], canSave: true, setups: [setup] });
+    http.expectOne('/api/notifications').flush({ channels: [], canSave: true, devices: [], setups: [setup] });
     await page.whenStable();
     expect(text()).toContain('Pas réglé');
     element('.channel-head button').click();
@@ -118,7 +118,7 @@ describe('Vigie', () => {
     http.expectOne('/api/notifications/telegram').flush({ done: true });
     await requests();
     await requests();
-    http.expectOne('/api/notifications').flush({ channels: ['Telegram'], canSave: true, setups: [{ ...setup, set: 'here' }] });
+    http.expectOne('/api/notifications').flush({ channels: ['Telegram'], canSave: true, devices: [], setups: [{ ...setup, set: 'here' }] });
     await page.whenStable();
     expect(text()).toContain('Vigie te prévient sur Telegram');
     expect(input.value).toBe('');
