@@ -1,8 +1,8 @@
 import { announce } from '../domain/alerts.ts';
 import { probeAll } from '../domain/probe.ts';
 import { createApp } from '../http/app.ts';
-import { channelsFrom } from '../notify/channels.ts';
-import { setting, type Settings } from '../notify/notifier.ts';
+import { NotificationCenter } from '../notify/center.ts';
+import type { Settings } from '../notify/notifier.ts';
 import { Store } from '../store/store.ts';
 import { cloudflareAccess } from './access.ts';
 import { d1 } from './d1.ts';
@@ -21,23 +21,22 @@ let app: ReturnType<typeof createApp> | undefined;
 
 export default {
   fetch(request, env) {
+    const store = new Store(d1(env.DB));
     app ??= createApp({
-      store: new Store(d1(env.DB)),
+      store,
       isOwner: cloudflareAccess({ team: env.ACCESS_TEAM, audience: env.ACCESS_AUD, owners: env.OWNER_EMAILS }),
       now: Date.now,
-      channels: channelsFrom(env, send),
+      notifications: new NotificationCenter({ store, now: Date.now, fetch: send, env }),
     });
     return app.fetch(request);
   },
   async scheduled(event, env) {
     const store = new Store(d1(env.DB));
+    const notifications = new NotificationCenter({ store, now: Date.now, fetch: send, env });
     await probeAll(store, send, Date.now);
     const at = new Date(event.scheduledTime);
     if (at.getUTCHours() === 3 && at.getUTCMinutes() < 5) await store.tidy(event.scheduledTime);
-    const told = await announce(store, channelsFrom(env, send), Date.now());
-    // Un service extérieur attend ce signal et prévient s'il manque : Vigie ne peut pas annoncer sa propre panne.
-    const heartbeat = setting(env, 'HEARTBEAT_URL');
-    if (told && heartbeat)
-      await send(heartbeat, { signal: AbortSignal.timeout(8_000) }).catch(() => console.error('Signal de vie non envoyé'));
+    const told = await announce(store, await notifications.channels(), Date.now());
+    if (told) await notifications.beat();
   },
 } satisfies ExportedHandler<Env>;

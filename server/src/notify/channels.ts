@@ -1,34 +1,36 @@
 import type { Delivery } from '../../../shared/contract.ts';
 import type { Fetch } from '../domain/probe.ts';
-import type { Message, Notifier, Post, Provider, Settings } from './notifier.ts';
+import { Refused, type Message, type Net, type Notifier, type Provider, type Settings } from './notifier.ts';
 import { ntfy } from './ntfy.ts';
 import { telegram } from './telegram.ts';
 
-/** Ajouter un fournisseur : un fichier à côté de ceux-ci, et son nom ici. Rien d'autre ne change. */
-const PROVIDERS: readonly Provider[] = [ntfy, telegram];
+/** Ajouter un fournisseur : un fichier à côté de ceux-ci, et son nom ici. Rien d'autre ne change, même à l'écran. */
+export const PROVIDERS: readonly Provider[] = [telegram, ntfy];
 
 const TIMEOUT = 8_000;
 
 /** L'adresse peut contenir un jeton (Telegram) : elle n'apparaît dans aucune erreur. */
-const poster =
-  (fetch: Fetch): Post =>
-  async (url, body, headers = {}) => {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(TIMEOUT),
-    }).catch(() => {
+export function netFrom(fetch: Fetch): Net {
+  const call = async (url: string, init: RequestInit) => {
+    const response = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT) }).catch(() => {
       throw new Error('service injoignable');
     });
+    if (response.ok) return response;
     await response.body?.cancel();
-    if (!response.ok) throw new Error(`réponse ${response.status}`);
+    throw new Refused(response.status);
   };
+  return {
+    async post(url, body, headers = {}) {
+      const init = { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) };
+      await (await call(url, init)).body?.cancel();
+    },
+    get: async (url) => (await call(url, {})).text(),
+  };
+}
 
 export function channelsFrom(settings: Settings, fetch: Fetch): Notifier[] {
-  const post = poster(fetch);
-  return PROVIDERS.flatMap((provider) => provider(settings, post) ?? []);
+  const net = netFrom(fetch);
+  return PROVIDERS.flatMap((provider) => provider.channel(settings, net) ?? []);
 }
 
 /** Envoie sur tous les canaux. L'échec de l'un ne prive pas des autres. */

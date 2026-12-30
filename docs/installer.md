@@ -31,7 +31,9 @@ La commande demande ensuite trois réglages, gardés comme secrets par Cloudflar
 - `ACCESS_AUD` : l'identifiant **AUD** de la première application ;
 - `OWNER_EMAILS` : ton adresse e-mail.
 
-Tant qu'il en manque un, Vigie refuse toute visite. Commande interrompue ? Relance-la, elle reprend.
+Un quatrième, `SETTINGS_KEY`, se crée tout seul : il chiffre les réglages que tu fais dans Vigie.
+
+Tant qu'un des trois manque, Vigie refuse toute visite. Commande interrompue ? Relance-la, elle reprend.
 
 ## Vérifier
 

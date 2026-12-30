@@ -1,0 +1,224 @@
+/*
+ * D'un écran à l'autre. core/transitions.ts dit qui devient quoi (les noms) et quel est le trajet (data-move, data-way).
+ * Règle contre les éclairs : l'ancien et le nouveau ne sont jamais tous les deux absents, et un fond ne passe jamais par vide.
+ */
+:root {
+  --move: 420ms;
+}
+:root[data-way='next'] {
+  --dx: 1;
+}
+:root[data-way='back'] {
+  --dx: -1;
+}
+::view-transition {
+  /* On peut déjà cliquer pendant le mouvement. */
+  pointer-events: none;
+}
+::view-transition-group(*) {
+  animation-duration: var(--move);
+  animation-timing-function: var(--ease);
+}
+
+/* Barre du haut : elle reste, seule la pastille de sélection bouge. */
+.nav {
+  view-transition-name: nav;
+}
+.search {
+  view-transition-name: search;
+}
+::view-transition-group(nav),
+::view-transition-group(search) {
+  z-index: 9;
+}
+::view-transition-old(nav) {
+  display: none;
+}
+::view-transition-new(nav) {
+  animation: none;
+}
+
+/* Ce qui voyage : la pastille, le nom de l'appli, le titre. */
+.stack > strong,
+.app-title h1,
+.sheet h2 {
+  width: fit-content;
+}
+::view-transition-group(disc),
+::view-transition-group(name),
+::view-transition-group(title) {
+  z-index: 5;
+}
+
+/* La surface qui grandit ou rétrécit. Son contenu garde sa taille : seul le cadre change. */
+.stage {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background: var(--tint);
+}
+:root:not([data-move='in'], [data-move='out']) .stage {
+  display: none;
+}
+::view-transition-group(stage),
+::view-transition-group(sheet) {
+  overflow: clip;
+  border-radius: 32px;
+}
+::view-transition-group(stage) {
+  z-index: 1;
+}
+::view-transition-group(sheet) {
+  z-index: 3;
+}
+::view-transition-old(stage),
+::view-transition-new(stage),
+::view-transition-old(sheet),
+::view-transition-new(sheet) {
+  width: 100%;
+  height: 100%;
+  object-fit: none;
+  object-position: top left;
+}
+::view-transition-old(stage),
+::view-transition-old(sheet) {
+  animation: leave 0.2s linear both;
+}
+/* Le nouveau fond est plein dès le départ, sous l'ancien qui s'efface : la couleur ne clignote pas. */
+::view-transition-new(stage),
+::view-transition-new(sheet) {
+  z-index: -1;
+  animation: none;
+}
+::view-transition-image-pair(stage),
+::view-transition-image-pair(sheet) {
+  isolation: auto;
+}
+::view-transition-old(stage),
+::view-transition-new(stage),
+::view-transition-old(sheet),
+::view-transition-new(sheet) {
+  mix-blend-mode: normal;
+}
+
+::view-transition-group(page-old),
+::view-transition-group(page-new) {
+  z-index: 2;
+}
+::view-transition-old(page-old),
+::view-transition-old(pane-old),
+::view-transition-old(sheet-old) {
+  animation: leave 0.16s linear both;
+}
+::view-transition-new(page-new) {
+  animation: enter 0.22s linear 0.22s both;
+}
+
+/* Vers une appli : l'écran d'où l'on vient reste en place jusqu'à être recouvert. */
+[data-move='in']::view-transition-old(root),
+[data-move='in']::view-transition-old(page-old) {
+  animation: none;
+}
+[data-move='in']::view-transition-group(page-old) {
+  z-index: 0;
+}
+[data-move='in']::view-transition-group(*),
+[data-move='out']::view-transition-group(*) {
+  animation-duration: 480ms;
+  animation-timing-function: cubic-bezier(0.3, 0, 0.1, 1);
+}
+[data-move='in']::view-transition-new(root) {
+  display: none;
+}
+/* Retour à l'accueil : il est déjà là, dessous, et la page rejoint sa carte. */
+[data-move='out']::view-transition-old(root) {
+  display: none;
+}
+[data-move='out']::view-transition-new(root),
+[data-move='out']::view-transition-new(page-new) {
+  animation: none;
+}
+[data-move='out']::view-transition-group(page-new) {
+  z-index: 0;
+}
+[data-move='out']::view-transition-old(page-old) {
+  animation-duration: 0.1s;
+}
+
+/* Entre écrans et entre onglets : le contenu glisse du côté où l'on va. */
+[data-move='page']::view-transition-old(root),
+[data-move='page']::view-transition-new(root) {
+  animation-duration: 0.3s;
+}
+[data-move='page']::view-transition-old(page-old),
+[data-move='tab']::view-transition-old(pane-old) {
+  animation:
+    leave 0.16s linear both,
+    away var(--move) var(--ease) both;
+}
+[data-move='page']::view-transition-new(page-new),
+[data-move='tab']::view-transition-new(pane-new) {
+  animation:
+    enter 0.18s linear both,
+    come var(--move) var(--ease) both;
+}
+
+/* Le reste de l'écran ne bouge pas : on montre tout de suite le nouveau, vivant. */
+[data-move='tab']::view-transition-old(root),
+[data-move='open']::view-transition-old(root),
+[data-move='close']::view-transition-old(root) {
+  display: none;
+}
+[data-move='tab']::view-transition-new(root),
+[data-move='open']::view-transition-new(root),
+[data-move='close']::view-transition-new(root) {
+  animation: none;
+}
+
+[data-move='swap']::view-transition-old(root),
+[data-move='swap']::view-transition-new(root) {
+  animation-duration: 0.3s;
+}
+/* Clair ou sombre : toute la page fond d'un bloc. */
+[data-move='theme'] :is(.nav, .search) {
+  view-transition-name: none;
+}
+[data-move='theme']::view-transition-old(root),
+[data-move='theme']::view-transition-new(root) {
+  animation-duration: 0.45s;
+  animation-timing-function: ease-in-out;
+}
+
+@keyframes leave {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes away {
+  to {
+    translate: calc(var(--dx, 1) * -40px) 0;
+  }
+}
+@keyframes come {
+  from {
+    translate: calc(var(--dx, 1) * 56px) 0;
+  }
+}
+
+/* La place de ce qui arrive : le contenu s'y pose, sans écran vide entre les deux. */
+.ghost {
+  min-height: 292px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

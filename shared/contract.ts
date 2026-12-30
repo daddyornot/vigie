@@ -157,10 +157,34 @@ export interface LogEntry {
   text: string;
 }
 
-/** Noms des canaux réglés sur le serveur. Leurs réglages ne sont jamais envoyés à l'écran. */
+/** Les canaux et ce qu'il faut saisir pour les régler. Les valeurs déjà réglées ne sont jamais envoyées à l'écran. */
 export interface Notifications {
+  /** Noms des canaux qui préviennent. */
   channels: string[];
+  setups: ChannelSetup[];
+  /** Faux si le serveur n'a pas de quoi protéger un réglage : il faut relancer la mise en ligne. */
+  canSave: boolean;
 }
+
+export interface ChannelSetup {
+  id: string;
+  name: string;
+  help: string;
+  link?: { url: string; label: string };
+  fields: ChannelField[];
+  /** `here` : réglé dans Vigie. `server` : réglé chez l'hébergeur. `broken` : illisible, à refaire. `null` : pas réglé. */
+  set: 'here' | 'server' | 'broken' | null;
+}
+
+export interface ChannelField {
+  name: string;
+  label: string;
+  placeholder: string;
+  optional?: boolean;
+}
+
+/** Réglé, ou une adresse à ouvrir avant de redemander. */
+export type Connection = { done: true } | { done: false; open: string };
 
 export interface Delivery {
   channel: string;

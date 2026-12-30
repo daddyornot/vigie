@@ -23,21 +23,21 @@ describe('canaux de notification', () => {
     const names = (s: Settings) => channelsFrom(s, fetch).map((c) => c.name);
     expect(names({ DB: {} })).toEqual([]);
     expect(names(TELEGRAM)).toEqual(['Telegram']);
-    expect(names({ ...NTFY, ...TELEGRAM })).toEqual(['ntfy', 'Telegram']);
+    expect(names({ ...NTFY, ...TELEGRAM })).toEqual(['Telegram', 'ntfy']);
   });
 
   it('parle à chaque service dans son format', async () => {
     const { calls, deliveries } = await send({ ...NTFY, ...TELEGRAM });
     expect(calls).toEqual([
       {
-        url: 'https://ntfy.example',
-        body: { topic: 'ops', title: MESSAGE.title, message: MESSAGE.body, priority: 5 },
-        auth: 'Bearer tk_secret',
-      },
-      {
         url: 'https://api.telegram.org/bot123:secret/sendMessage',
         body: { chat_id: '42', text: 'Phare ne répond plus\n\nDétail.', disable_notification: false },
         auth: null,
+      },
+      {
+        url: 'https://ntfy.example',
+        body: { topic: 'ops', title: MESSAGE.title, message: MESSAGE.body, priority: 5 },
+        auth: 'Bearer tk_secret',
       },
     ]);
     expect(deliveries.every((d) => d.error === null)).toBe(true);

@@ -5,6 +5,7 @@ import { DashboardStore } from './core/dashboard-store';
 import { formatWhen } from './core/format';
 import { sessionEnded } from './core/session';
 import { ThemeChoice } from './core/theme';
+import { followTouch } from './core/transitions';
 import { Navigation } from './layout/navigation';
 import { NewsStrip } from './layout/news-strip';
 import { Search } from './layout/search';
@@ -30,6 +31,7 @@ export class App {
   constructor() {
     // Applique dès l'ouverture le thème retenu.
     inject(ThemeChoice);
+    followTouch(this.document);
     // Rien ne part quand l'onglet est caché ; au retour, on actualise tout de suite.
     const refresh = () => {
       if (!this.document.hidden) this.store.reload();

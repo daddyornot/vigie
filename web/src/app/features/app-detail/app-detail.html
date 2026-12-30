@@ -1,3 +1,6 @@
+@if (app()) {
+  <div class="stage"></div>
+}
 <div class="page">
   @if (app(); as a) {
     <div class="app-title">
@@ -34,42 +37,45 @@
       }
     </nav>
 
-    @if (current()?.id === 'link') {
-      <app-link-panel [app]="a" />
-    } @else if (current()?.id === 'metrics') {
-      <app-trends-panel [app]="a" />
-    } @else if (items().length) {
-      <div class="split" [class.has-sheet]="item()">
-        <ul class="panel list" [attr.aria-label]="current()?.label">
-          @for (i of items(); track i.key) {
-            <li>
-              <a
-                class="row"
-                [routerLink]="['/applis', a.id, current()?.id]"
-                [queryParams]="{ voir: i.key }"
-                [class.on]="i === item()"
-                [attr.aria-current]="i === item() ? 'true' : null"
-              >
-                <span class="stack">
-                  <strong>{{ i.title }}</strong>
-                  <small>{{ i.sub }}</small>
-                </span>
-                @if (i.bad) {
-                  <app-icon class="bad" name="alert" /><span class="sr-only">À régler</span>
-                }
-                <span class="value">{{ i.value }}</span>
-                <app-icon class="chevron" name="chevron" />
-              </a>
-            </li>
+    <div class="pane">
+      @if (current()?.id === 'link') {
+        <app-link-panel [app]="a" />
+      } @else if (current()?.id === 'metrics') {
+        <app-trends-panel [app]="a" />
+      } @else if (items().length) {
+        <div class="split" [class.has-sheet]="item()">
+          <ul class="panel list" [attr.aria-label]="current()?.label">
+            @for (i of items(); track i.key) {
+              <li>
+                <a
+                  class="row"
+                  [attr.data-key]="i.key"
+                  [routerLink]="['/applis', a.id, current()?.id]"
+                  [queryParams]="{ voir: i.key }"
+                  [class.on]="i === item()"
+                  [attr.aria-current]="i === item() ? 'true' : null"
+                >
+                  <span class="stack">
+                    <strong>{{ i.title }}</strong>
+                    <small>{{ i.sub }}</small>
+                  </span>
+                  @if (i.bad) {
+                    <app-icon class="bad" name="alert" /><span class="sr-only">À régler</span>
+                  }
+                  <span class="value">{{ i.value }}</span>
+                  <app-icon class="chevron" name="chevron" />
+                </a>
+              </li>
+            }
+          </ul>
+          @if (item(); as i) {
+            <app-item-sheet [item]="i" />
           }
-        </ul>
-        @if (item(); as i) {
-          <app-item-sheet [item]="i" />
-        }
-      </div>
-    } @else {
-      <p>Rien à montrer ici pour l’instant.</p>
-    }
+        </div>
+      } @else {
+        <p>Rien à montrer ici pour l’instant.</p>
+      }
+    </div>
   } @else {
     <h1>Appli introuvable</h1>
     <p>Elle a peut-être été retirée.</p>
