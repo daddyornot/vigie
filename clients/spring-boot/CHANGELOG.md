@@ -1,0 +1,13 @@
+# Versions du starter Spring Boot
+
+La section d'une version devient sa note sur GitHub : Dependabot la montre dans sa proposition de mise à jour. Dire ce que l'appli y gagne, et ce qu'il faut y changer s'il y a lieu.
+
+## 0.1.0
+
+Première version.
+
+- Version de l'appli, contrôles de santé, disque et nombre de requêtes envoyés toutes les 5 minutes.
+- Batchs Spring Batch et méthodes `@Scheduled` trouvés tout seuls.
+- Données métier par annotation : `@VigieMetric`, `@VigieFeature`, `@VigieCheck`, `@VigieJob`.
+- Listes et sauvegardes par une classe `VigieReporter`.
+- Spring Boot 4.1 ou plus récent, Java 21 ou plus récent.

@@ -1,4 +1,4 @@
-package xyz.daddyornot.vigie;
+package io.github.daddyornot.vigie;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
@@ -17,10 +17,10 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.skyscreamer.jsonassert.JSONAssert;
-import xyz.daddyornot.vigie.VigieReport.FeatureState;
-import xyz.daddyornot.vigie.VigieReport.JobState;
-import xyz.daddyornot.vigie.VigieReport.Level;
-import xyz.daddyornot.vigie.VigieReport.Unit;
+import io.github.daddyornot.vigie.VigieReport.FeatureState;
+import io.github.daddyornot.vigie.VigieReport.JobState;
+import io.github.daddyornot.vigie.VigieReport.Level;
+import io.github.daddyornot.vigie.VigieReport.Unit;
 
 class VigieReportTest {
 

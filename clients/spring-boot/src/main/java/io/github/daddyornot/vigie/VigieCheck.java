@@ -1,4 +1,4 @@
-package xyz.daddyornot.vigie;
+package io.github.daddyornot.vigie;
 
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
@@ -7,14 +7,16 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Le nom affiché d'une tâche, à côté de {@code @Scheduled} ou sur le {@code @Bean} d'un batch. Facultatif : sans lui, le
- * nom est tiré du code.
+ * Un contrôle, sur une méthode sans paramètre qui rend {@code true} si tout va bien. Une exception vaut non.
  */
 @Documented
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
-public @interface VigieJob {
+public @interface VigieCheck {
 
     /** Nom affiché. */
     String value();
+
+    /** Par défaut « Classe.methode ». À fixer avant de renommer la méthode, pour garder la même ligne dans Vigie. */
+    String id() default "";
 }

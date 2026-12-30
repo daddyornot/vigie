@@ -1,4 +1,4 @@
-package xyz.daddyornot.vigie;
+package io.github.daddyornot.vigie;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -15,7 +15,7 @@ import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.StepExecution;
-import xyz.daddyornot.vigie.VigieReport.JobState;
+import io.github.daddyornot.vigie.VigieReport.JobState;
 
 /**
  * Les batchs Spring Batch, lus dans son propre journal : il survit aux redémarrages, et il garde un échec même quand le

@@ -63,6 +63,14 @@ Dans ta copie du dépôt, **Actions, Mise en ligne, Run workflow** fait la même
 
 Mets bien les trois dans **Secrets**, pas dans **Variables** : les journaux d'un dépôt public sont publics, et GitHub n'y masque que les secrets.
 
+## Changer d'adresse
+
+1. Dans Cloudflare Access, ajouter la nouvelle adresse aux **deux** applications, à côté de l'ancienne.
+2. Mettre la nouvelle adresse dans `server/wrangler.local.json`, ou dans `VIGIE_DOMAIN` sur GitHub, puis relancer la mise en ligne.
+3. Changer `VIGIE_URL` sur chaque serveur et relancer les applis. Les clés et l'historique ne changent pas.
+
+L'ancienne adresse peut cesser de répondre dès l'étape 2 : les applis apparaissent « Plus de nouvelles » jusqu'à l'étape 3. Le nouveau domaine doit être dans le même compte Cloudflare, et le jeton de GitHub doit y donner accès.
+
 ## Quitter Cloudflare
 
 `pnpm exec wrangler d1 export vigie --remote --output vigie.sql`, depuis `server`, donne toute la base en SQL. Il reste à fournir l'équivalent de `server/src/cloudflare` : l'accès à la base, la connexion et le déclenchement toutes les 5 minutes.

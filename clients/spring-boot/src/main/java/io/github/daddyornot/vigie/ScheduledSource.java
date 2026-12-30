@@ -1,4 +1,4 @@
-package xyz.daddyornot.vigie;
+package io.github.daddyornot.vigie;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -18,7 +18,7 @@ import org.springframework.scheduling.config.TriggerTask;
 import org.springframework.scheduling.support.SimpleTriggerContext;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
-import xyz.daddyornot.vigie.VigieReport.JobState;
+import io.github.daddyornot.vigie.VigieReport.JobState;
 
 /**
  * Les méthodes {@code @Scheduled}. Quand l'une d'elles ne fait que lancer un batch du même nom, elle donne au batch ses

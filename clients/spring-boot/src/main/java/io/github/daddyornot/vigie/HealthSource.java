@@ -1,4 +1,4 @@
-package xyz.daddyornot.vigie;
+package io.github.daddyornot.vigie;
 
 import java.util.Map;
 import java.util.Set;
@@ -10,8 +10,8 @@ import org.springframework.boot.health.contributor.HealthContributor;
 import org.springframework.boot.health.contributor.HealthContributors;
 import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.boot.health.contributor.Status;
-import xyz.daddyornot.vigie.VigieReport.Level;
-import xyz.daddyornot.vigie.VigieReport.Unit;
+import io.github.daddyornot.vigie.VigieReport.Level;
+import io.github.daddyornot.vigie.VigieReport.Unit;
 
 /** Les contrôles d'Actuator. Leurs détails ne sont jamais envoyés : ils contiennent des messages d'erreur bruts. */
 final class HealthSource implements Part {
