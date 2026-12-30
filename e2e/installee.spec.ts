@@ -72,9 +72,21 @@ test('une notification reçue s’affiche, même illisible', async ({ page, cont
   });
   await session.send('ServiceWorker.enable');
   const registrationId = await found;
+  // Le navigateur allégé des tests n'affiche rien : on relève ce que Vigie lui demande d'afficher.
+  const worker = context.serviceWorkers().find((w) => w.url() === 'http://localhost:4300/sw.js')!;
+  await worker.evaluate(() => {
+    const scope = globalThis as unknown as { registration: ServiceWorkerRegistration; shown: unknown[] };
+    scope.shown = [];
+    scope.registration.showNotification = async (title, options) => {
+      scope.shown.push([title, options?.body, options?.requireInteraction]);
+    };
+  });
   for (const data of [JSON.stringify({ title: 'Phare ne répond plus', body: 'Depuis 5 minutes', priority: 'high' }), 'illisible'])
     await session.send('ServiceWorker.deliverPushMessage', { origin: 'http://localhost:4300', registrationId, data });
-  const shown = () =>
-    page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.title).sort());
-  await expect.poll(shown).toEqual(['Phare ne répond plus', 'Vigie']);
+  await expect
+    .poll(() => worker.evaluate(() => (globalThis as unknown as { shown: unknown[] }).shown))
+    .toEqual([
+      ['Phare ne répond plus', 'Depuis 5 minutes', true],
+      ['Vigie', 'Ouvre Vigie pour voir ce qui se passe.', false],
+    ]);
 });
