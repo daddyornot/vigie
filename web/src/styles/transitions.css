@@ -63,44 +63,33 @@
 :root:not([data-move='in'], [data-move='out']) .stage {
   display: none;
 }
-::view-transition-group(stage),
-::view-transition-group(sheet) {
+::view-transition-group(stage) {
   overflow: clip;
   border-radius: 32px;
 }
 ::view-transition-group(stage) {
   z-index: 1;
 }
-::view-transition-group(sheet) {
-  z-index: 3;
-}
 ::view-transition-old(stage),
-::view-transition-new(stage),
-::view-transition-old(sheet),
-::view-transition-new(sheet) {
+::view-transition-new(stage) {
   width: 100%;
   height: 100%;
   object-fit: none;
   object-position: top left;
 }
-::view-transition-old(stage),
-::view-transition-old(sheet) {
+::view-transition-old(stage) {
   animation: leave 0.3s linear both;
 }
 /* Le nouveau fond est plein dès le départ, sous l'ancien qui s'efface : la couleur ne clignote pas. */
-::view-transition-new(stage),
-::view-transition-new(sheet) {
+::view-transition-new(stage) {
   z-index: -1;
   animation: none;
 }
-::view-transition-image-pair(stage),
-::view-transition-image-pair(sheet) {
+::view-transition-image-pair(stage) {
   isolation: auto;
 }
 ::view-transition-old(stage),
-::view-transition-new(stage),
-::view-transition-old(sheet),
-::view-transition-new(sheet) {
+::view-transition-new(stage) {
   mix-blend-mode: normal;
 }
 
@@ -147,7 +136,7 @@
 }
 
 /*
- * Entre écrans et entre onglets : le contenu glisse du côté où l'on va. Les deux images se complètent à chaque instant
+ * Entre écrans : le contenu glisse du côté où l'on va. Les deux images se complètent à chaque instant
  * (même durée, linéaire, plus-lighter) : ce qui est pareil des deux côtés ne pâlit pas.
  */
 ::view-transition-group(content) {
@@ -169,13 +158,7 @@
     come var(--move) var(--ease) both;
 }
 [data-move='page']::view-transition-old(root),
-[data-move='page']::view-transition-new(root),
-[data-move='tab']::view-transition-old(root),
-[data-move='tab']::view-transition-new(root),
-[data-move='open']::view-transition-old(root),
-[data-move='open']::view-transition-new(root),
-[data-move='close']::view-transition-old(root),
-[data-move='close']::view-transition-new(root) {
+[data-move='page']::view-transition-new(root) {
   animation-duration: 0.22s;
   animation-timing-function: linear;
 }
@@ -218,9 +201,10 @@
   }
 }
 
-/* La place de ce qui arrive : le contenu s'y pose, sans écran vide entre les deux. */
+/* La place de ce qui arrive. Le cadre vide ne se montre que si l'attente dure : aperçu un instant, il ferait un éclair. */
 .ghost {
   min-height: 292px;
+  animation: enter 0.2s linear 0.4s both;
 }
 
 @media (prefers-reduced-motion: reduce) {

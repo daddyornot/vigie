@@ -9,8 +9,9 @@ import { filter, take } from 'rxjs';
  * Ici, on dit seulement qui devient quoi. Les mouvements sont dans styles/transitions.css.
  *
  * - `in` et `out` : la carte ou le point touché devient la page de l'appli, et inversement.
- * - `open` et `close` : la ligne touchée devient sa fiche, et inversement.
- * - `tab` : le contenu d'un onglet glisse du côté où l'on va. `page` : pareil pour un écran entier.
+ * - `tab` : le contenu d'un onglet glisse du côté où l'on va. `open` et `close` : une fiche s'ouvre ou se ferme.
+ *   On les enchaîne vite : ils bougent sur place, sans photo de l'écran. Une photo interrompue saute d'un coup, comme un éclair.
+ * - `page` : un écran entier glisse du côté où l'on va.
  * - `swap` : des données remplacent les précédentes. `theme` : clair ou sombre.
  */
 export type Move = 'in' | 'out' | 'open' | 'close' | 'tab' | 'page' | 'swap' | 'theme';
@@ -113,6 +114,18 @@ function wayTo(link: Element | undefined): 'back' | 'next' {
   return link && on && link.compareDocumentPosition(on) & Node.DOCUMENT_POSITION_FOLLOWING ? 'back' : 'next';
 }
 
+const slides = new WeakMap<Element, Animation>();
+
+/** Un élément déjà plein vient se poser. Un nouveau clic repart de zéro sans rien laisser voir d'autre. */
+function slide(element: Element | null, from: number): void {
+  if (!element) return;
+  slides.get(element)?.cancel();
+  slides.set(
+    element,
+    element.animate([{ translate: `${from}px 0` }, { translate: '0 0' }], { duration: 280, easing: 'cubic-bezier(0.2, 0, 0, 1)' }),
+  );
+}
+
 export function onNavigation({ transition, from, to }: ViewTransitionInfo): void {
   const doc = inject(DOCUMENT);
   const injector = inject(Injector);
@@ -120,14 +133,34 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
   const b = placeOf(to);
   let move = moveOf(a, b);
   forget();
-  if (!move || still(doc)) {
-    transition.skipTransition();
-    return;
-  }
   const back = inject(Router).currentNavigation()?.trigger === 'popstate';
   const link = !back && touched && performance.now() - touched.at < 2000 ? touched.link : undefined;
   touched = undefined;
   const find = (selector: string) => (selector ? doc.querySelector(selector) : null);
+  const landed = inject(Router).events.pipe(
+    filter((e) => e instanceof NavigationEnd || e instanceof NavigationCancel || e instanceof NavigationError),
+    take(1),
+  );
+  if (!move || still(doc)) {
+    transition.skipTransition();
+    return;
+  }
+  if (move === 'tab' || move === 'open' || move === 'close') {
+    transition.skipTransition();
+    const way = back || wayTo(link) === 'back' ? -1 : 1;
+    const opened = move === 'open' && !find('.sheet');
+    landed.subscribe((e) => {
+      if (!(e instanceof NavigationEnd)) return;
+      afterNextRender(
+        () => {
+          if (move === 'tab') slide(find('.pane'), way * 12);
+          if (opened) slide(find('.sheet'), -12);
+        },
+        { injector },
+      );
+    });
+    return;
+  }
   const byKey = (attribute: string, key = '') => find(`[${attribute}="${CSS.escape(key)}"]`);
 
   // Avant : ce qui va se transformer.
@@ -147,63 +180,39 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
   }
   if (move === 'in' || move === 'out') name('page-old', find('.page'));
   // Le même nom avant et après : le navigateur fond l'un dans l'autre sans jamais laisser voir le fond.
-  const same = move === 'page' ? '.page' : move === 'tab' ? '.pane' : '';
+  const same = move === 'page' ? '.page' : '';
   const topOf = () => find(same)?.getBoundingClientRect().top ?? 0;
   const before = same && topOf();
   if (same) name('content', find(same));
-  if (move === 'open') {
-    // Une fiche déjà ouverte change sur place ; sinon c'est la ligne qui grandit.
-    const row = find('.sheet') ? null : (link?.closest('.row') ?? byKey('data-key', b.item));
-    name('sheet', row ?? find('.sheet'));
-    name('title', row?.querySelector('strong') ?? find('.sheet h2'));
-  }
-  if (move === 'close') {
-    name('sheet', find('.sheet'));
-    name('title', find('.sheet h2'));
-  }
   doc.documentElement.dataset['way'] = back ? 'back' : wayTo(link);
   follow(doc, move, transition);
 
   // Après : ce qu'il est devenu. L'ancien écran est déjà photographié quand la navigation aboutit.
-  inject(Router)
-    .events.pipe(
-      filter((e) => e instanceof NavigationEnd || e instanceof NavigationCancel || e instanceof NavigationError),
-      take(1),
-    )
-    .subscribe(() => {
-      forget();
-      afterNextRender(
-        () => {
-          if (running !== transition) return;
-          if (move === 'in') {
-            name('stage', find('.stage'));
-            name('disc', find('.app-title .disc'));
-            name('name', find('.app-title h1'));
-            name('title', find('.sheet h2'));
-          }
-          if (move === 'out') {
-            const card = byKey('data-app', a.app);
-            name('stage', card);
-            name('disc', card?.querySelector('.disc'));
-            name('name', card?.querySelector('strong'));
-          }
-          if (move === 'in' || move === 'out') name('page-new', find('.page'));
-          if (same) {
-            // L'ancien contenu reste où on le voyait, même si la page n'est plus défilée pareil.
-            doc.documentElement.style.setProperty('--dy', `${Number(before) - topOf()}px`);
-            name('content', find(same));
-          }
-          if (move === 'open') {
-            name('sheet', find('.sheet'));
-            name('title', find('.sheet h2'));
-          }
-          if (move === 'close') {
-            const row = byKey('data-key', a.item);
-            name('sheet', row);
-            name('title', row?.querySelector('strong'));
-          }
-        },
-        { injector },
-      );
-    });
+  landed.subscribe(() => {
+    forget();
+    afterNextRender(
+      () => {
+        if (running !== transition) return;
+        if (move === 'in') {
+          name('stage', find('.stage'));
+          name('disc', find('.app-title .disc'));
+          name('name', find('.app-title h1'));
+          name('title', find('.sheet h2'));
+        }
+        if (move === 'out') {
+          const card = byKey('data-app', a.app);
+          name('stage', card);
+          name('disc', card?.querySelector('.disc'));
+          name('name', card?.querySelector('strong'));
+        }
+        if (move === 'in' || move === 'out') name('page-new', find('.page'));
+        if (same) {
+          // L'ancien contenu reste où on le voyait, même si la page n'est plus défilée pareil.
+          doc.documentElement.style.setProperty('--dy', `${Number(before) - topOf()}px`);
+          name('content', find(same));
+        }
+      },
+      { injector },
+    );
+  });
 }

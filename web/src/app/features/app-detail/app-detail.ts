@@ -98,7 +98,7 @@ export class AppDetail {
       const app = id();
       const timer = setTimeout(() => {
         if (app) kept.fetchHistory(app, 30);
-      }, 600);
+      }, 150);
       onCleanup(() => {
         clearTimeout(timer);
       });

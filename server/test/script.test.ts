@@ -123,7 +123,7 @@ describe('script vigie', () => {
   it('envoie l’état du serveur avec sa propre clé', async () => {
     fake(
       'df',
-      'printf "T b u a p m\\n/dev/sda1 1 1 1 41%% /\\n/dev/sdb1 1 1 1 86%% /data\\n/dev/loop1 1 1 1 100%% /snap\\ntmpfs 1 1 1 99%% /run\\n"',
+      'printf "T b u a p m\\n/dev/sda1 10485760 4299162 1 41%% /\\n/dev/sdb1 104857600 90177536 1 86%% /data\\n/dev/loop1 1 1 1 100%% /snap\\ntmpfs 1 1 1 99%% /run\\n"',
     );
     fake('docker', 'printf "web|running|Up 2 days\\nbase|running|Up 2 days (unhealthy)\\nancien|exited|Exited (0) 3 days ago\\n"');
     // Dans le dossier d'une appli, sa clé ne doit pas servir au serveur.
@@ -132,11 +132,59 @@ describe('script vigie', () => {
     const { report } = await phare();
     expect(report!.checks).toEqual(
       expect.arrayContaining([
-        { id: 'disk', label: 'Disque', level: 'warn', value: '86 % utilisés sur /data' },
-        { id: 'containers', label: 'Conteneurs', level: 'bad', value: 'En panne : base' },
+        {
+          id: 'disk',
+          label: 'Disque',
+          level: 'warn',
+          value: '86 % utilisés sur /data',
+          facts: [
+            { label: '/data', value: '86 Go sur 100 Go, 86 %' },
+            { label: '/', value: '4,1 Go sur 10 Go, 41 %' },
+          ],
+        },
+        {
+          id: 'containers',
+          label: 'Conteneurs',
+          level: 'bad',
+          value: 'En panne : base',
+          facts: [
+            { label: 'base', value: 'En marche, mais ne répond pas bien' },
+            { label: 'web', value: 'En marche' },
+            { label: 'ancien', value: 'Arrêté' },
+          ],
+        },
       ]),
     );
     expect(report!.metrics!.map((m) => m.id)).toEqual(['disk', 'memory', 'load']);
+  });
+
+  it('dit ce qui occupe la mémoire, ce qui a été arrêté et ce que Docker a oublié', async () => {
+    const [known, lost] = ['a'.repeat(64), 'b'.repeat(64)];
+    fake('ps', 'printf "2097152 proxy\\n1048576 proxy\\n524288 java\\n"');
+    fake('journalctl', 'echo "kernel: Out of memory: Killed process 2848 (proxy) total-vm:1kB"');
+    fake('systemctl', `printf "docker-${known}.scope loaded active running x\\ndocker-${lost}.scope loaded active running x\\n"`);
+    fake('docker', `case "$*" in *no-trunc*) echo ${known} ;; *) echo "web|running|Up 2 days" ;; esac`);
+    expect(await vigie(['server'], { VIGIE_URL: url, VIGIE_KEY: key })).toMatchObject({ code: 0, err: '' });
+    const checks = (await phare()).report!.checks!;
+    const memory = checks.find((c) => c.id === 'memory')!;
+    expect(memory.level).not.toBe('ok');
+    expect(memory.value).toContain('débordé');
+    expect(memory.facts).toEqual(
+      expect.arrayContaining([
+        { label: 'Occupée par proxy', value: '3,0 Go' },
+        { label: 'Occupée par java', value: '512 Mo' },
+        { label: 'Arrêté faute de mémoire depuis 24 h', value: 'proxy' },
+      ]),
+    );
+    expect(checks).toContainEqual(expect.objectContaining({ id: 'forgotten', level: 'warn' }));
+
+    now += MIN;
+    fake('systemctl', `echo "docker-${known}.scope loaded active running x"`);
+    fake('docker', `case "$*" in *no-trunc*) echo ${known} ;; *) seq 1 20 | sed "s/.*/c&|running|Up/" ;; esac`);
+    await vigie(['server'], { VIGIE_URL: url, VIGIE_KEY: key });
+    const after = (await phare()).report!.checks!;
+    expect(after.find((c) => c.id === 'forgotten')).toBeUndefined();
+    expect(after.find((c) => c.id === 'containers')!.facts!.at(-1)).toEqual({ label: 'Autres conteneurs', value: '9' });
   });
 
   it('dit que Docker est illisible plutôt que de se taire', async () => {

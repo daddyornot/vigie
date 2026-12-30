@@ -46,8 +46,15 @@ Le serveur est une appli comme une autre :
 | Disque      | 80 %                      | 90 %                                  |
 | Mémoire     | 90 %                      | 95 %                                  |
 | Charge      | deux fois les processeurs |                                       |
-| Conteneurs  | Docker illisible          | en panne, ou qui redémarre sans arrêt |
+| Conteneurs  | Docker illisible, oubliés | en panne, ou qui redémarre sans arrêt |
 | Redémarrage | attendu par le système    |                                       |
+
+La fiche de chaque ligne donne le détail : place libre, programmes qui occupent la mémoire, état de chaque conteneur, temps depuis le dernier redémarrage. Seuls des noms de programmes et de conteneurs sont envoyés, jamais leurs réglages.
+
+- **Conteneurs oubliés** : encore en marche, mais Docker ne les connaît plus, souvent après sa mise à jour. Ils occupent la mémoire sans se voir. Redémarrer le serveur.
+- **La mémoire a débordé** : le système a dû arrêter un programme depuis moins de 24 heures. Son nom est dans la fiche.
+
+Pour mettre le script à jour, relancer la commande `curl` du début.
 
 Seul ce qui est « à régler » envoie une notification. Un conteneur arrêté exprès n'est pas une panne. Un serveur éteint n'envoie plus rien : Vigie le signale après 15 minutes.
 

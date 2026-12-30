@@ -297,6 +297,38 @@ test('des clics rapides pendant les passages ne laissent rien en suspens', async
   expect(crashes).toEqual([]);
 });
 
+test('des onglets et des fiches enchaînés ne pâlissent jamais et ne superposent pas deux images', async ({ page }) => {
+  await page.goto('/applis/la-boutique/health');
+  await expect(page.locator('.row').first()).toBeVisible();
+  // À chaque image : aucun passage photographié en cours, et un contenu toujours plein.
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
+    const look = () => {
+      for (const a of document.getAnimations()) {
+        const pseudo = a.effect instanceof KeyframeEffect ? a.effect.pseudoElement : null;
+        if (pseudo?.startsWith('::view-transition')) seen.push(pseudo);
+      }
+      const pane = document.querySelector('.pane');
+      if (!pane || getComputedStyle(pane).opacity !== '1') seen.push('contenu absent ou pâle');
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const click = async (selector: string, at: number) => {
+    await page
+      .locator(selector)
+      .nth(at)
+      .evaluate((e: HTMLElement) => {
+        e.click();
+      });
+    await page.waitForTimeout(100);
+  };
+  for (const at of [0, 1, 2]) await click('.row', at);
+  for (const at of [0, 1, 2]) await click('nav.tabs .tab', at);
+  await expect(page.locator('nav.tabs .tab').nth(2)).toHaveClass(/on/);
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+});
+
 test('avec les mouvements réduits, les écrans changent sans passage', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('link', { name: /AS Montclair : formule dépassée/ }).click();
