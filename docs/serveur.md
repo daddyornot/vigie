@@ -15,8 +15,10 @@ sudo chmod 755 /usr/local/bin/vigie
 Dans la ligne cron qui existe déjà, ajouter `vigie run`, un nom et l'écart prévu entre deux passages :
 
 ```
-15 3 * * * cd /opt/monappli && vigie run "Sauvegarde" 24h ./scripts/backup-db.sh
+15 3 * * * cd /opt/monappli && /usr/local/bin/vigie run "Sauvegarde" 24h ./scripts/backup-db.sh
 ```
+
+**Garder le chemin complet** : cron ne cherche pas dans `/usr/local/bin`, et la sauvegarde ne se lancerait pas.
 
 Le script apparaît dans les **Tâches** de l'appli. Tu es prévenu s'il échoue, et aussi s'il ne passe plus du tout.
 
