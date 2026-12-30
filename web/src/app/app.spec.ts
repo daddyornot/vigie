@@ -171,7 +171,7 @@ describe('Vigie', () => {
     // La page n'est « stable » qu'une fois la réponse reçue : on laisse seulement partir la requête.
     await sent();
     const request = http.expectOne('/api/apps');
-    expect(request.request.body).toEqual({ name: 'Phare', color: 'terre', icon: 'tasse', healthUrl: null });
+    expect(request.request.body).toEqual({ name: 'Phare', color: 'terre', icon: 'tasse', healthUrl: null, env: 'production' });
     request.flush({ id: 'phare', key: 'vigie_abc' });
     await sent();
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
@@ -206,6 +206,7 @@ describe('Vigie', () => {
       color: 'ciel',
       icon: 'route',
       healthUrl: 'https://phare.example/health',
+      env: 'production',
     });
     request.flush(null);
     await sent();

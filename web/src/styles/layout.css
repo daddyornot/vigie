@@ -42,6 +42,9 @@ body:has(.tinted) {
   --soft: var(--surface);
   background: var(--tint);
 }
+body:has(.tinted.staging) {
+  background: var(--staging);
+}
 .tinted {
   display: block;
 }

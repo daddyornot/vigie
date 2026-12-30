@@ -11,18 +11,23 @@ import {
   untracked,
 } from '@angular/core';
 import { form, FormField, maxLength, pattern, required, submit } from '@angular/forms/signals';
-import { COLORS, ICONS, type AppInput, type AppView, type Color } from '@contract';
+import { COLORS, ENVS, ICONS, type AppInput, type AppView, type Color, type Env } from '@contract';
 import { Action, seen } from '../core/action';
 import { DashboardStore } from '../core/dashboard-store';
+import { ENV_NAME } from '../core/env';
 import { ActionButton } from './action-button';
 import { AppDisc } from './app-disc';
+import { EnvTag } from './env-tag';
 import { Icon } from './icon';
 import { StatusLine } from './status-line';
 
-/** Nom, couleur, icône et adresse d'une appli, avec leur aperçu. Sert à l'ajout comme à la modification. */
+/** Tout ce que l'écran sait d'une appli, sauf sa clé. */
+type Draft = AppInput & { healthUrl: string; env: Env };
+
+/** Nom, environnement, couleur, icône et adresse d'une appli, avec leur aperçu. Sert à l'ajout comme à la modification. */
 @Component({
   selector: 'app-app-form',
-  imports: [ActionButton, AppDisc, FormField, Icon, StatusLine],
+  imports: [ActionButton, AppDisc, EnvTag, FormField, Icon, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './app-form.html',
 })
@@ -39,9 +44,11 @@ export class AppForm {
 
   protected readonly colors = COLORS;
   protected readonly icons = ICONS;
+  protected readonly envs = ENVS;
+  protected readonly envName = ENV_NAME;
 
   /** Rempli une fois par appli : une actualisation ne doit pas effacer la saisie en cours. */
-  protected readonly model = linkedSignal<string | undefined, AppInput & { healthUrl: string }>({
+  protected readonly model = linkedSignal<string | undefined, Draft>({
     source: () => this.app()?.id,
     computation: (id, previous) => (previous && previous.source === id ? previous.value : untracked(() => this.initial())),
   });
@@ -58,11 +65,11 @@ export class AppForm {
   private kept = false;
   protected readonly failure = signal('');
 
-  private initial(): AppInput & { healthUrl: string } {
+  private initial(): Draft {
     const app = this.app();
     return app
-      ? { name: app.name, color: app.color, icon: app.icon, healthUrl: app.healthUrl ?? '' }
-      : { name: '', color: COLORS.find((c) => !this.taken(c)) ?? COLORS[0], icon: 'tasse', healthUrl: '' };
+      ? { name: app.name, color: app.color, icon: app.icon, healthUrl: app.healthUrl ?? '', env: app.env }
+      : { name: '', color: COLORS.find((c) => !this.taken(c)) ?? COLORS[0], icon: 'tasse', healthUrl: '', env: 'production' };
   }
 
   protected taken(color: Color): boolean {

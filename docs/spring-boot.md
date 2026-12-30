@@ -8,7 +8,7 @@ Le starter envoie le rapport toutes les 5 minutes. Il demande Spring Boot 4.1 ou
 <dependency>
     <groupId>io.github.daddyornot</groupId>
     <artifactId>vigie-spring-boot-starter</artifactId>
-    <version>0.1.1</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -26,7 +26,7 @@ Sans `VIGIE_KEY`, rien n'est envoyé : l'appli tourne normalement sur ton poste.
 **C'est fini.** Partent tout seuls :
 
 - la version de l'appli ;
-- les contrôles de santé d'Actuator, et le disque suivi dans le temps ;
+- les contrôles de santé d'Actuator avec leur temps de réponse, et le disque suivi dans le temps ;
 - le nombre de requêtes reçues ;
 - chaque batch Spring Batch : dernier passage, durée, éléments lus, écrits et ignorés, étape en échec, 5 derniers passages ;
 - chaque méthode `@Scheduled` qui passe au plus une fois par minute.
@@ -55,6 +55,12 @@ interface ClubJpaRepository extends JpaRepository<ClubEntity, UUID> {
 
 Sans `@VigieJob`, le nom est tiré du code : `ExpiredAccessPurgeJob.run` devient « Expired access purge ».
 
+`@VigieFeature` et `@VigieCheck` acceptent une phrase affichée dans Vigie, et les fonctions une famille :
+
+```java
+@VigieFeature(value = "Codes promo", description = "Le champ « code » dans le panier.", group = "Paiements")
+```
+
 L'historique est rangé sous « Classe.methode ». Avant de renommer une méthode, fixer l'ancien nom : `@VigieMetric(value = "Clubs", id = "ClubJpaRepository.count")`.
 
 ## 4. Les listes : une classe, si besoin
@@ -73,7 +79,9 @@ class MonVigie implements VigieReporter {
 }
 ```
 
-`r.job("orderCleanupJob")` complète un batch déjà trouvé : `.label("...")`, `.cron("...")`, ou `.suspended("...")`. **Un batch suspendu à la main doit être dit suspendu**, sinon Vigie le signale en retard.
+Une fonction ou un contrôle donné par cette classe se complète ensuite : `r.feature(f.key()).description("…").group("…").since(f.updatedAt())`, ou `r.check("colis").description("…").fact("Expédiés aujourd'hui", "12")`.
+
+`r.job("orderCleanupJob")` complète un batch déjà trouvé : `.label("...")`, `.description("...")`, `.cron("...")`, ou `.suspended("...")`. **Un batch suspendu à la main doit être dit suspendu**, sinon Vigie le signale en retard.
 
 Ce que dit cette classe l'emporte sur les annotations, qui l'emportent sur ce qui est deviné.
 

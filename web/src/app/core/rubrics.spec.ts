@@ -1,6 +1,8 @@
-import type { Point } from '@contract';
+import type { Job, Point } from '@contract';
 import { appView, NOW } from '../testing';
-import { headline, itemsOf, rubricsOf, statusLine } from './rubrics';
+import { labelOf, twinOf } from './env';
+import { rhythmOf } from './rhythm';
+import { headline, itemsOf, rubricsOf, sectionsOf, statusLine, summaryOf } from './rubrics';
 
 const now = Date.parse(NOW);
 const point = (over: Partial<Point> = {}): Point => ({
@@ -80,13 +82,103 @@ describe('rubriques', () => {
     expect(item).toMatchObject({ bad: true, message: 'Arrêt à l’étape « envoi ».' });
     expect(item.facts).toContainEqual({ label: 'Étape en échec', value: 'envoi' });
     expect(item.facts).toContainEqual({ label: 'Ignorés', value: '2' });
-    expect(item.runs).toMatchObject([{ state: 'En échec', tone: 'bad' }]);
+    expect(item.history?.rows).toMatchObject([{ state: 'En échec', tone: 'bad' }]);
   });
 
   it('ne dit ni « tout est passé » ni « jamais » quand l’appli ne sait pas', () => {
     const app = appView({ report: { v: 1, version: '1', jobs: [{ id: 'j', label: 'Purge', state: 'unknown' }] } });
     expect(rubricsOf(app, now).find((r) => r.id === 'jobs')?.value).toBe('1 sans nouvelles');
     expect(itemsOf(app, 'jobs', now)[0]!.facts).toContainEqual({ label: 'Dernier passage', value: 'Inconnu' });
+  });
+
+  const job = (id: string, every: number, over: Partial<Job> = {}): Job => ({
+    id,
+    label: id,
+    state: 'ok',
+    lastAt: new Date(now - 60_000).toISOString(),
+    nextAt: new Date(now - 60_000 + every).toISOString(),
+    ...over,
+  });
+  const HOUR = 3_600_000;
+
+  it('range une longue liste de tâches par rythme, les problèmes en tête', () => {
+    const jobs = [
+      job('mois', 30 * 24 * HOUR),
+      job('nuit', 24 * HOUR),
+      job('cinq', HOUR / 12),
+      job('heure', HOUR),
+      job('deux', HOUR / 30),
+      job('ratée', 24 * HOUR, { state: 'failed' }),
+      job('stop', 24 * HOUR, { state: 'suspended' }),
+      job('muette', 0, { state: 'unknown', lastAt: undefined, nextAt: undefined }),
+    ];
+    const app = appView({ report: { v: 1, version: '1', jobs } });
+    expect(sectionsOf(itemsOf(app, 'jobs', now)).map((s) => [s.title, ...s.items.map((i) => i.key)])).toEqual([
+      ['À régler', 'ratée'],
+      ['Plusieurs fois par heure', 'deux', 'cinq'],
+      ['Plusieurs fois par jour', 'heure'],
+      ['Chaque jour', 'nuit'],
+      ['Moins souvent', 'mois'],
+      ['Sans horaire connu', 'muette'],
+      ['Suspendues', 'stop'],
+    ]);
+    expect(summaryOf(app, 'jobs', now)).toMatch(/^8 tâches\. Prochaine : deux, aujourd’hui, /);
+    expect(sectionsOf(itemsOf(appView({ report: { v: 1, version: '1', jobs: jobs.slice(0, 3) } }), 'jobs', now))).toHaveLength(1);
+  });
+
+  it('ne laisse pas un passage relancé à la main changer le rythme', () => {
+    const at = (h: number) => new Date(now - h * HOUR).toISOString();
+    const runs = [0.1, 1, 25, 49].map((h) => ({ at: at(h), state: 'ok' as const }));
+    expect(rhythmOf(job('j', 0, { lastAt: at(0.1), nextAt: at(-23), runs }))?.group).toBe('Chaque jour');
+  });
+
+  it('dit depuis quand une fonction est dans son état, et l’avoue quand il ne sait pas', () => {
+    const features = [
+      { id: 'a', label: 'Avis : envoi', state: 'on' as const },
+      { id: 'b', label: 'Avis : affichage', state: 'off' as const },
+    ];
+    const at = '2026-12-20T08:00:00Z';
+    const changes = [
+      { item: 'feature:b', state: 'off' as const, at },
+      { item: 'feature:a', state: 'on' as const, at },
+      { item: 'feature:b', state: 'on' as const, at: '2026-12-01T08:00:00Z' },
+    ];
+    const app = appView({ report: { v: 1, version: '1', features }, changes });
+    const [off, on] = itemsOf(app, 'features', now);
+    expect(off).toMatchObject({ key: 'b', group: 'Coupées', history: { rows: [{ state: 'Coupée' }, { state: 'Active' }] } });
+    expect(off!.facts[0]!.value).toMatch(/^Depuis le 20 déc/);
+    expect(on).toMatchObject({ key: 'a', group: 'Avis', sub: '' });
+    expect(on!.facts[0]!.value).toMatch(/^Au moins depuis le 20 déc/);
+    expect(summaryOf(app, 'features', now)).toMatch(/^2 fonctions : 1 active, 1 coupée\. Dernier changement : Avis : affichage/);
+  });
+
+  it('détaille un contrôle : temps de réponse, jauge et incidents passés', () => {
+    const checks = [
+      { id: 'disk', label: 'Disque', level: 'ok' as const, value: '52 % utilisé' },
+      { id: 'db', label: 'Base', level: 'ok' as const, value: 'Répond', ms: 12 },
+    ];
+    const changes = [
+      { item: 'check:db', state: 'ok' as const, at: '2026-12-20T09:30:00Z' },
+      { item: 'check:db', state: 'bad' as const, at: '2026-12-20T08:00:00Z' },
+      { item: 'check:db', state: 'ok' as const, at: '2026-12-01T08:00:00Z' },
+    ];
+    const metrics = [{ id: 'disk', label: 'Disque', value: 52, unit: 'percent' as const }];
+    const items = itemsOf(appView({ report: { v: 1, version: '1', checks, metrics }, changes }), 'health', now);
+    expect(items.find((i) => i.key === 'check:disk')?.gauges).toMatchObject([{ used: 52, max: 100 }]);
+    expect(items.find((i) => i.key === 'check:db')).toMatchObject({
+      sub: 'Répond en 12 ms',
+      history: { rows: [{ state: 'En panne', duration: '1 h 30' }] },
+    });
+  });
+
+  it('nomme le staging hors de sa page, et retrouve la même appli en production', () => {
+    const prod = appView({ id: 'p', name: 'Phare' });
+    const staging = appView({ id: 's', name: 'STAGING Phare', env: 'staging' });
+    expect(labelOf(staging)).toBe('STAGING Phare');
+    expect(labelOf({ ...staging, name: 'Phare' })).toBe('Phare (staging)');
+    expect(twinOf(staging, [appView({ name: 'Quai' }), prod, staging])?.id).toBe('p');
+    expect(twinOf(prod, [prod])).toBeUndefined();
+    expect(headline([prod, { ...staging, status: 'attention', points: [point()] }])).toBe('1 point à régler en staging');
   });
 
   it('annonce le plus grave d’abord', () => {

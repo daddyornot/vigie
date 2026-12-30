@@ -2,6 +2,14 @@
 
 La section d'une version devient sa note sur GitHub : Dependabot la montre dans sa proposition de mise à jour. Dire ce que l'appli y gagne, et ce qu'il faut y changer s'il y a lieu.
 
+## 0.2.0
+
+- Santé : chaque contrôle envoie son temps de réponse, et le disque la place qui reste. Rien à écrire.
+- Fonctions et contrôles : `description` dans `@VigieFeature` et `@VigieCheck`, et `group` pour ranger les fonctions par famille.
+- Dans une classe `VigieReporter` : `r.feature("…").description("…").group("…").since(date)`, `r.check("…").description("…").fact("…", "…")` et `r.job("…").description("…")`.
+
+Mettre Vigie à jour avant l'appli, sinon elle signale des champs qu'elle ne connaît pas. Rien d'autre à changer.
+
 ## 0.1.1
 
 - Base de données injoignable : les batchs ne sont plus annoncés en retard à tort. Leur état est « inconnu » et Vigie dit que le rapport est incomplet.

@@ -5,6 +5,7 @@ import { RouterLink } from '@angular/router';
 import type { AppView, LogEntry } from '@contract';
 import { Reload } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
+import { labelOf } from '../../core/env';
 import { Kept } from '../../core/kept';
 import { morph } from '../../core/transitions';
 import { formatDayName, formatTime } from '../../core/format';
@@ -28,7 +29,7 @@ import { AppDisc } from '../../shared/app-disc';
               [queryParams]="{ appli: a.id }"
               [class.on]="a.id === appli()"
               [attr.aria-current]="a.id === appli() ? 'true' : null"
-              >{{ a.name }}</a
+              >{{ label(a) }}</a
             >
           }
         </nav>
@@ -59,8 +60,11 @@ import { AppDisc } from '../../shared/app-disc';
                       <strong>{{ e.text }}</strong>
                       @if (e.app) {
                         <small
-                          ><a [routerLink]="['/applis', e.appId]">{{ e.appName }}</a></small
-                        >
+                          ><a [routerLink]="['/applis', e.appId]">{{ e.appName }}</a>
+                          @if (e.app.env === 'staging') {
+                            (staging)
+                          }
+                        </small>
                       } @else {
                         <small>{{ e.appName }}</small>
                       }
@@ -91,6 +95,7 @@ export class Journal {
     const appli = this.appli();
     return appli ? `/api/journal?appli=${encodeURIComponent(appli)}` : '/api/journal';
   });
+  protected readonly label = labelOf;
   protected readonly retry = new Reload(this.entries);
   private readonly kept = inject(Kept);
   /** `undefined` : on ne sait pas encore. Un filtre qui ne trouve rien dans « Toutes » attend la réponse du serveur. */

@@ -1,6 +1,8 @@
-import type { AppView, Client, Feature, Job, Metric, Rubric } from '@contract';
+import type { AppView, Check, Client, Feature, Job, Level, Metric, Rubric, StateChange } from '@contract';
 import type { Glyph } from '../shared/icon';
-import { formatDay, formatDecimal, formatDuration, formatNumber, formatSize, formatUptime, formatWhen, plural } from './format';
+import { formatAgo, formatDay, formatDecimal, formatDuration, formatNumber, formatSize, formatUptime, formatWhen, plural } from './format';
+import { labelOf } from './env';
+import { median, rhythmOf } from './rhythm';
 
 /** Traduit le rapport d'une appli en rubriques, puis en lignes à afficher. Fonctions pures. */
 
@@ -27,11 +29,44 @@ export interface Item {
   sub: string;
   value: string;
   bad: boolean;
+  /** L'état, avec son icône. Sans lui, la fiche montre `sub`. */
+  state?: { text: string; tone: Tone; icon?: Glyph };
+  /** À quoi sert cette ligne : un texte fixe, qui ne dit rien de l'état. */
+  about?: string;
   message?: string;
-  gauges?: { label: string; used: number; max: number }[];
+  /** `text` remplace « 5 sur 6 ». */
+  gauges?: { label: string; used: number; max: number; text?: string }[];
   facts: Fact[];
-  /** Derniers passages d'une tâche, du plus récent au plus ancien. */
-  runs?: { at: string; when: string; state: string; tone: 'good' | 'bad' | 'none'; duration: string }[];
+  /** Ce qui s'est passé, du plus récent au plus ancien. */
+  history?: { title: string; rows: { when: string; state: string; tone: Tone; duration: string }[] };
+  /** Derniers passages d'une tâche, du plus ancien au plus récent : hauteur selon la durée, de 0 à 100. */
+  beats?: { height: number; tone: Tone }[];
+  /** Titre sous lequel ranger la ligne quand la liste est longue. */
+  group?: string;
+  /** La rubrique qui en montre l'évolution. */
+  trend?: boolean;
+}
+
+export type Tone = 'good' | 'bad' | 'none';
+
+export interface Section {
+  title: string;
+  items: Item[];
+}
+
+/** En dessous, tout se lit d'un coup d'œil : des titres gêneraient. */
+const GROUP_FROM = 8;
+
+/** Ce qui cloche d'abord, puis les groupes dans l'ordre des lignes. */
+export function sectionsOf(items: Item[]): Section[] {
+  const bad = items.filter((i) => i.bad);
+  const rest = items.filter((i) => !i.bad);
+  const titles = [...new Set(rest.map((i) => i.group ?? ''))];
+  if (items.length < GROUP_FROM || titles.length < 2) return items.length ? [{ title: '', items: [...bad, ...rest] }] : [];
+  return [
+    ...(bad.length ? [{ title: 'À régler', items: bad }] : []),
+    ...titles.map((title) => ({ title, items: rest.filter((i) => (i.group ?? '') === title) })),
+  ];
 }
 
 const isBad = (app: AppView, rubric: Rubric, key: string) => app.points.some((p) => p.rubric === rubric && p.key === key);
@@ -140,9 +175,9 @@ export function itemsOf(app: AppView, rubric: Rubric, now: number): Item[] {
     case 'clients':
       return (r?.clients?.items ?? []).map(clientItem);
     case 'jobs':
-      return jobsOf(app).map((j) => jobItem(app, j, now));
+      return jobItems(app, now);
     case 'features':
-      return (r?.features ?? []).map(featureItem);
+      return featureItems(app, now);
     case 'health':
       return healthItems(app, now);
     case 'metrics':
@@ -200,21 +235,60 @@ const UNKNOWN_JOB = 'L’appli ne sait pas quand cette tâche est passée. C’e
 /** Vigie attend un passage qui ne vient pas : c'est le serveur qui en juge. */
 const isLate = (app: AppView, j: Job) => j.state !== 'failed' && isBad(app, 'jobs', j.id);
 
-function jobItem(app: AppView, j: Job, now: number): Item {
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Les groupes, du plus fréquent au plus rare. */
+const JOB_GROUPS = [
+  'Plusieurs fois par heure',
+  'Plusieurs fois par jour',
+  'Chaque jour',
+  'Moins souvent',
+  'Sans horaire connu',
+  'Suspendues',
+] as const;
+
+function jobItems(app: AppView, now: number): Item[] {
+  return jobsOf(app)
+    .map((j) => {
+      const rhythm = rhythmOf(j);
+      const group = j.state === 'suspended' ? 'Suspendues' : (rhythm?.group ?? 'Sans horaire connu');
+      return { item: jobItem(app, j, rhythm?.text, group, now), rank: JOB_GROUPS.findIndex((g) => g === group), order: rhythm?.order ?? 0 };
+    })
+    .sort((x, y) => x.rank - y.rank || x.order - y.order)
+    .map((x) => x.item);
+}
+
+function jobItem(app: AppView, j: Job, rhythm: string | undefined, group: string, now: number): Item {
   const late = isLate(app, j);
+  const bad = late || j.state === 'failed';
   const point = app.points.find((p) => p.rubric === 'jobs' && p.key === j.id);
   const message = point?.why ?? j.detail ?? (j.state === 'unknown' ? UNKNOWN_JOB : undefined);
+  const state = late ? 'En retard' : JOB_STATE[j.state];
+  // « Terminée » est le cas normal : répété sur chaque ligne, il cacherait les autres.
+  const told = j.state === 'suspended' && j.detail;
+  const sub = [bad || j.state !== 'ok' || !(rhythm ?? j.detail) ? (told ? '' : state) : '', told ? '' : rhythm, j.detail]
+    .filter(Boolean)
+    .join('. ');
+  const runs = j.runs ?? [];
+  const longest = Math.max(1, ...runs.map((r) => r.durationMs ?? 0));
+  const failures = runs.filter((r) => r.state === 'failed').length;
+  const usual = runs.length > 2 ? median(runs.flatMap((r) => r.durationMs ?? [])) : null;
   return {
     key: j.id,
     title: j.label,
-    sub: late ? 'En retard' : (j.detail ?? JOB_STATE[j.state]),
-    value: j.lastAt ? formatWhen(j.lastAt, now) : '',
-    bad: late || j.state === 'failed',
+    sub,
+    value: j.lastAt ? capital(formatAgo(j.lastAt, now)) : '',
+    bad,
+    state: { text: state, tone: bad ? 'bad' : j.state === 'ok' ? 'good' : 'none' },
+    group,
+    ...(j.description ? { about: j.description } : {}),
     ...(message ? { message } : {}),
     facts: [
-      { label: 'État', value: JOB_STATE[j.state] },
+      ...(rhythm ? [{ label: 'Rythme', value: rhythm }] : []),
       { label: 'Dernier passage', value: j.lastAt ? formatWhen(j.lastAt, now) : j.state === 'unknown' ? 'Inconnu' : 'Jamais' },
+      ...(j.nextAt ? [{ label: late ? 'Passage attendu' : 'Prochain passage', value: formatWhen(j.nextAt, now) }] : []),
       ...(j.durationMs === undefined ? [] : [{ label: 'Durée', value: formatDuration(j.durationMs) }]),
+      ...(usual === null ? [] : [{ label: 'Durée habituelle', value: formatDuration(usual) }]),
       ...(j.failedStep ? [{ label: 'Étape en échec', value: j.failedStep }] : []),
       ...(j.counts
         ? [
@@ -223,29 +297,138 @@ function jobItem(app: AppView, j: Job, now: number): Item {
             { label: 'Ignorés', value: formatNumber(j.counts.skipped) },
           ]
         : []),
-      ...(j.nextAt ? [{ label: late ? 'Passage attendu' : 'Prochain passage', value: formatWhen(j.nextAt, now) }] : []),
     ],
-    runs: (j.runs ?? []).map((r) => ({
-      at: r.at,
-      when: formatWhen(r.at, now),
-      state: JOB_STATE[r.state],
-      tone: RUN_TONE[r.state],
-      duration: r.durationMs === undefined ? '' : formatDuration(r.durationMs),
-    })),
+    ...(runs.length
+      ? {
+          beats: runs.toReversed().map((r) => ({ height: Math.max(18, ((r.durationMs ?? 0) / longest) * 100), tone: RUN_TONE[r.state] })),
+          history: {
+            title: failures ? `Derniers passages, dont ${plural(failures, 'échec', 'échecs')}` : 'Derniers passages',
+            rows: runs.map((r) => ({
+              when: formatWhen(r.at, now),
+              state: JOB_STATE[r.state],
+              tone: RUN_TONE[r.state],
+              duration: r.durationMs === undefined ? '' : formatDuration(r.durationMs),
+            })),
+          },
+        }
+      : {}),
   };
 }
 
-const FEATURE_STATE: Record<Feature['state'], string> = { on: 'Active', pilot: 'En pilote', off: 'Coupée' };
+const changesOf = (app: AppView, item: string): StateChange[] => app.changes.filter((c) => c.item === item);
 
-function featureItem(f: Feature): Item {
+/**
+ * Depuis quand l'état dure. Le tout premier relevé ne dit pas quand il a commencé : « au moins » le précise.
+ */
+const sinceOf = (at: string, sure: boolean, now: number): string =>
+  `${sure ? 'Depuis' : 'Au moins depuis'} ${formatWhen(at, now)
+    .toLowerCase()
+    .replace(/^(?=\d)/, 'le ')}`;
+
+const FEATURE_STATE = {
+  on: { text: 'Active', tone: 'good' },
+  pilot: { text: 'En pilote', tone: 'none', icon: 'clients' },
+  off: { text: 'Coupée', tone: 'none', icon: 'stop' },
+} as const satisfies Record<Feature['state'], Item['state']>;
+
+const OTHERS = 'Autres fonctions';
+
+/** « Avis : invitations » se range sous « Avis » quand plusieurs fonctions commencent ainsi. */
+function familyOf(f: Feature, all: Feature[]): string {
+  if (f.group) return f.group;
+  const prefix = (x: Feature) => x.group ?? x.label.split(' : ')[0] ?? '';
+  return all.filter((x) => prefix(x) === prefix(f)).length > 1 ? prefix(f) : OTHERS;
+}
+
+function featureItems(app: AppView, now: number): Item[] {
+  const all = app.report?.features ?? [];
+  const rank = (i: Item) => (i.group === 'Coupées' ? 0 : i.group === 'En pilote' ? 1 : i.group === OTHERS ? 3 : 2);
+  return all
+    .map((f) => featureItem(app, f, f.state === 'off' ? 'Coupées' : f.state === 'pilot' ? 'En pilote' : familyOf(f, all), now))
+    .sort((x, y) => rank(x) - rank(y));
+}
+
+function featureItem(app: AppView, f: Feature, group: string, now: number): Item {
+  const changes = changesOf(app, `feature:${f.id}`);
+  const at = f.since ?? changes[0]?.at;
+  const sure = f.since !== undefined || changes.length > 1;
+  const since = at ? sinceOf(at, sure, now) : '';
   return {
     key: f.id,
     title: f.label,
-    sub: f.detail ?? '',
-    value: FEATURE_STATE[f.state],
+    sub: f.detail ?? f.description ?? (sure ? since : ''),
+    value: '',
     bad: false,
+    state: FEATURE_STATE[f.state],
+    group,
+    ...(f.description ? { about: f.description } : {}),
     ...(f.detail ? { message: f.detail } : {}),
-    facts: [{ label: 'État', value: FEATURE_STATE[f.state] }],
+    facts: [...(since ? [{ label: FEATURE_STATE[f.state].text, value: since }] : []), { label: 'Nom dans l’appli', value: f.id }],
+    ...(changes.length > 1
+      ? {
+          history: {
+            title: 'Derniers changements',
+            rows: changes.map((c) => {
+              const { text, tone } = FEATURE_STATE[c.state as Feature['state']];
+              return { when: formatWhen(c.at, now), state: text, tone, duration: '' };
+            }),
+          },
+        }
+      : {}),
+  };
+}
+
+const LEVEL = {
+  ok: { text: 'En ordre', tone: 'good' },
+  warn: { text: 'À surveiller', tone: 'bad' },
+  bad: { text: 'En panne', tone: 'bad' },
+} as const satisfies Record<Level, Item['state']>;
+
+/** Les moments où un contrôle n'était pas en ordre, avec leur durée. */
+function troublesOf(changes: StateChange[], now: number): NonNullable<Item['history']>['rows'] {
+  return changes.flatMap((c, i) => {
+    if (c.state === 'ok') return [];
+    const end = changes[i - 1];
+    return [
+      {
+        when: formatWhen(c.at, now),
+        state: LEVEL[c.state as Level].text,
+        tone: 'bad' as const,
+        duration: end ? duration(Date.parse(end.at) - Date.parse(c.at)) : 'En cours',
+      },
+    ];
+  });
+}
+
+function checkItem(app: AppView, c: Check, now: number): Item {
+  const changes = changesOf(app, `check:${c.id}`);
+  const troubles = troublesOf(changes, now);
+  const since = changes[0] ? sinceOf(changes[0].at, changes.length > 1, now) : '';
+  const first = changes.at(-1);
+  // Une mesure en % de même identifiant est la même chose, suivie dans le temps.
+  const metric = app.report?.metrics?.find((m) => m.id === c.id && m.unit === 'percent');
+  const speed = c.ms === undefined ? '' : `${formatNumber(c.ms)} ms`;
+  return {
+    key: `check:${c.id}`,
+    title: c.label,
+    sub: speed && c.level === 'ok' && c.value === 'Répond' ? `Répond en ${speed}` : c.value,
+    value: '',
+    bad: c.level !== 'ok',
+    state: LEVEL[c.level],
+    ...(c.description ? { about: c.description } : {}),
+    ...(metric
+      ? { gauges: [{ label: metric.label, used: metric.value, max: 100, text: formatMetric(metric.value, metric.unit) }], trend: true }
+      : {}),
+    facts: [
+      // La jauge dit déjà la valeur.
+      ...(metric && c.level === 'ok' ? [] : [{ label: 'Résultat', value: c.value }]),
+      ...(speed ? [{ label: 'Temps de réponse', value: speed }] : []),
+      ...(c.facts ?? []),
+      ...(since ? [{ label: LEVEL[c.level].text, value: since }] : []),
+      ...(app.reportAt ? [{ label: 'Dernier contrôle', value: formatWhen(app.reportAt, now) }] : []),
+      ...(first && !troubles.length ? [{ label: 'Incidents', value: `Aucun depuis le ${formatDay(first.at, now)}` }] : []),
+    ],
+    ...(troubles.length ? { history: { title: 'Incidents relevés', rows: troubles } } : {}),
   };
 }
 
@@ -258,33 +441,54 @@ function healthItems(app: AppView, now: number): Item[] {
     out.push({
       key: 'probe',
       title: 'Disponibilité',
-      sub: !p ? 'Premier contrôle dans les 5 minutes' : p.ok ? 'Répond' : 'Ne répond plus',
-      value: app.uptime === null ? '' : formatUptime(app.uptime),
+      sub: [
+        !p ? 'Premier contrôle dans les 5 minutes' : p.ok ? `Répond en ${formatNumber(p.ms)} ms` : 'Ne répond plus',
+        app.uptime === null ? '' : `${formatUptime(app.uptime)} sur 30 jours`,
+      ]
+        .filter(Boolean)
+        .join('. '),
+      value: '',
       bad,
+      ...(p ? { state: bad ? { text: p.ok ? 'À vérifier' : 'En panne', tone: 'bad' as const } : LEVEL.ok } : {}),
+      about: 'Vigie ouvre l’adresse de l’appli de l’extérieur, comme un visiteur, toutes les 5 minutes.',
       ...(bad ? { message: whyOf(app, 'health', 'probe') } : {}),
       facts: [
         ...(p ? [{ label: 'Dernier contrôle', value: formatWhen(p.at, now) }] : []),
         ...(p?.ok ? [{ label: 'Temps de réponse', value: `${formatNumber(p.ms)} ms` }] : []),
         ...(app.uptime === null ? [] : [{ label: 'Sur 30 jours', value: formatUptime(app.uptime) }]),
-        ...app.outages.map((o) => ({
-          label: `Coupure, ${formatWhen(o.from, now)}`,
-          value: o.to ? duration(Date.parse(o.to) - Date.parse(o.from)) : 'En cours',
-        })),
+        ...(app.uptime !== null && !app.outages.length ? [{ label: 'Coupures', value: 'Aucune récente' }] : []),
       ],
+      ...(app.outages.length
+        ? {
+            history: {
+              title: 'Dernières coupures',
+              rows: app.outages.map((o) => ({
+                when: formatWhen(o.from, now),
+                state: 'En panne',
+                tone: 'bad' as const,
+                duration: o.to ? duration(Date.parse(o.to) - Date.parse(o.from)) : 'En cours',
+              })),
+            },
+          }
+        : {}),
+      trend: true,
     });
   }
   if (b) {
     const bad = isBad(app, 'health', 'backup');
+    const size = b.sizeBytes === undefined ? '' : formatSize(b.sizeBytes);
     out.push({
       key: 'backup',
       title: 'Sauvegardes',
-      sub: b.lastAt ? formatWhen(b.lastAt, now) : 'Aucune',
-      value: b.sizeBytes === undefined ? '' : formatSize(b.sizeBytes),
+      sub: b.lastAt ? [formatWhen(b.lastAt, now), size, b.remoteOk ? 'copiée hors du serveur' : ''].filter(Boolean).join(', ') : 'Aucune',
+      value: '',
       bad,
+      state: bad ? { text: 'À régler', tone: 'bad' } : LEVEL.ok,
       ...(bad ? { message: whyOf(app, 'health', 'backup') } : {}),
       facts: [
         { label: 'Dernière', value: b.lastAt ? formatWhen(b.lastAt, now) : 'Aucune' },
-        ...(b.sizeBytes === undefined ? [] : [{ label: 'Taille', value: formatSize(b.sizeBytes) }]),
+        { label: 'Attendue', value: `Toutes les ${formatDecimal(b.maxAgeHours)} h` },
+        ...(size ? [{ label: 'Taille', value: size }] : []),
         { label: 'Copie hors du serveur', value: b.remoteOk ? 'Oui' : 'Non' },
         ...(b.restoreTestedAt
           ? [
@@ -293,20 +497,43 @@ function healthItems(app: AppView, now: number): Item[] {
                 value: `${formatDay(b.restoreTestedAt, now)}, ${b.restoreOk === false ? 'ratée' : 'réussie'}`,
               },
             ]
-          : []),
+          : [{ label: 'Restauration testée', value: 'Pas indiqué' }]),
       ],
     });
   }
-  for (const c of app.report?.checks ?? [])
-    out.push({
-      key: `check:${c.id}`,
-      title: c.label,
-      sub: c.value,
-      value: '',
-      bad: c.level !== 'ok',
-      facts: [{ label: 'Dernier état', value: c.value }],
-    });
-  return out;
+  return [...out, ...(app.report?.checks ?? []).map((c) => checkItem(app, c, now))];
+}
+
+/** Une phrase au-dessus de la liste : ce qu'elle dit en gros, et le prochain fait à attendre. */
+export function summaryOf(app: AppView, rubric: Rubric, now: number): string {
+  const r = app.report;
+  if (rubric === 'jobs') {
+    const jobs = jobsOf(app);
+    const next = jobs
+      .filter((j) => j.nextAt && j.state !== 'suspended' && Date.parse(j.nextAt) > now)
+      .sort((x, y) => Date.parse(x.nextAt ?? '') - Date.parse(y.nextAt ?? ''))[0];
+    const count = jobs.length ? `${plural(jobs.length, 'tâche', 'tâches')}.` : '';
+    return next?.nextAt ? `${count} Prochaine : ${next.label}, ${formatWhen(next.nextAt, now).toLowerCase()}.` : count;
+  }
+  if (rubric === 'features' && r?.features?.length) {
+    const count = (state: Feature['state']) => r.features?.filter((f) => f.state === state).length ?? 0;
+    const parts = [
+      plural(count('on'), 'active', 'actives'),
+      ...(count('pilot') ? [`${formatNumber(count('pilot'))} en pilote`] : []),
+      ...(count('off') ? [plural(count('off'), 'coupée', 'coupées')] : []),
+    ];
+    const last = app.changes.find((c) => c.item.startsWith('feature:') && changesOf(app, c.item).length > 1);
+    const label = r.features.find((f) => `feature:${f.id}` === last?.item)?.label;
+    return `${plural(r.features.length, 'fonction', 'fonctions')} : ${parts.join(', ')}.${last && label ? ` Dernier changement : ${label}, ${formatWhen(last.at, now).toLowerCase()}.` : ''}`;
+  }
+  if (rubric === 'health') {
+    const items = healthItems(app, now);
+    const bad = items.filter((i) => i.bad).length;
+    if (!items.length || (!r && !app.probe)) return '';
+    const age = app.reportAt ? ` Dernier rapport ${formatAgo(app.reportAt, now)}.` : '';
+    return `${plural(items.length, 'contrôle', 'contrôles')}, ${bad ? `dont ${formatNumber(bad)} à régler` : 'tous en ordre'}${app.status === 'silent' ? ' au dernier rapport' : ''}.${age}`;
+  }
+  return '';
 }
 
 function duration(ms: number): string {
@@ -336,12 +563,15 @@ export const statusTone = (app: AppView): 'good' | 'none' | 'bad' =>
 export function headline(apps: AppView[]): string {
   if (!apps.length) return 'Ajoute ta première appli';
   const named = (list: AppView[], one: (n: string) => string, many: string) =>
-    list.length === 1 && list[0] ? one(list[0].name) : `${list.length} ${many}`;
+    list.length === 1 && list[0] ? one(labelOf(list[0])) : `${list.length} ${many}`;
   const down = apps.filter((a) => a.status === 'down');
   if (down.length) return named(down, (n) => `${n} ne répond plus`, 'applis ne répondent plus');
   const silent = apps.filter((a) => a.status === 'silent');
   if (silent.length) return named(silent, (n) => `Plus de nouvelles de ${n}`, 'applis ne donnent plus de nouvelles');
   const points = apps.reduce((n, a) => n + a.points.length, 0);
-  if (points) return plural(points, 'point à régler', 'points à régler');
+  if (points) {
+    const staging = apps.every((a) => !a.points.length || a.env === 'staging');
+    return `${plural(points, 'point à régler', 'points à régler')}${staging ? ' en staging' : ''}`;
+  }
   return apps.every((a) => a.status === 'waiting') ? 'En attente du premier rapport' : 'Tout va bien';
 }

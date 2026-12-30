@@ -60,6 +60,29 @@
   border-radius: 32px;
   background: var(--tint);
 }
+/*
+ * Le staging se voit sans lire : fond à peine teinté et contour en pointillés, là où la production est pleine.
+ * Même code pour la carte, la page de l'appli et la pastille en creux.
+ */
+.card.staging {
+  background: var(--staging);
+  outline: 2px dashed var(--bar);
+  outline-offset: -2px;
+}
+.env {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.env + .env {
+  margin-top: 14px;
+}
+.env > h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 8px;
+}
 .card.open {
   padding: 26px 28px 20px;
 }
@@ -244,8 +267,11 @@
   .card-top .chevron {
     order: 0;
   }
-  .card-top .status {
-    padding-left: 59px;
+  .card-top :is(.status, .env-tag) {
+    margin-left: 59px;
+  }
+  .card-top .env-tag {
+    align-self: flex-start;
   }
   .rubric small {
     display: none;

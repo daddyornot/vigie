@@ -11,6 +11,19 @@
     </div>
 
     <fieldset>
+      <legend>Environnement</legend>
+      <div class="choices">
+        @for (e of envs; track e) {
+          <label class="choice">
+            <input type="radio" [value]="e" [formField]="fields.env" />
+            {{ envName[e] }}
+          </label>
+        }
+      </div>
+      <p class="muted">Le staging se range à part, en pointillés, et ses alertes ne sont jamais urgentes.</p>
+    </fieldset>
+
+    <fieldset>
       <legend>Couleur</legend>
       <div class="colors">
         @for (c of colors; track c) {
@@ -77,7 +90,7 @@
 
   <aside aria-label="Aperçu">
     <h2>Aperçu</h2>
-    <div [class]="'card tint-' + model().color">
+    <div [class]="'card tint-' + model().color" [class.staging]="model().env === 'staging'">
       <div class="card-head">
         <app-disc [app]="model()" />
         <span class="stack">
@@ -86,6 +99,9 @@
             <small>Aucun rapport reçu</small>
           }
         </span>
+        @if (model().env === 'staging') {
+          <app-env-tag env="staging" />
+        }
       </div>
       @if (!app()) {
         <app-status-line tone="none" text="En attente du premier rapport" />

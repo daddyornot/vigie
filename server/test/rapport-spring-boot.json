@@ -2,7 +2,15 @@
   "v": 1,
   "version": "1.9.0",
   "checks": [
-    { "id": "stripe", "label": "Paiements", "level": "ok", "value": "Répond" },
+    {
+      "id": "stripe",
+      "label": "Paiements",
+      "level": "ok",
+      "value": "Répond",
+      "description": "Stripe répond.",
+      "ms": 120,
+      "facts": [{ "label": "Mode", "value": "Réel" }]
+    },
     { "id": "mail", "label": "E-mails", "level": "warn", "value": "2 refusés \"ce matin\"" },
     { "id": "vigie:report", "label": "Rapport incomplet", "level": "warn", "value": "Partie illisible : VigieReportTest" }
   ],
@@ -27,11 +35,19 @@
       "runs": [{ "at": "2026-12-24T12:00:00Z", "state": "failed", "durationMs": 14000 }]
     },
     { "id": "rappels", "label": "Rappels", "state": "suspended", "detail": "Suspendue à la main" },
-    { "id": "purge", "label": "purge", "state": "unknown", "detail": "Purge des accès" }
+    { "id": "purge", "label": "purge", "state": "unknown", "detail": "Purge des accès", "description": "Retire les accès expirés." }
   ],
   "features": [
     { "id": "push", "label": "Notifications", "state": "on" },
-    { "id": "tournois", "label": "Tournois", "state": "pilot", "detail": "2 clubs pilotes" }
+    {
+      "id": "tournois",
+      "label": "Tournois",
+      "state": "pilot",
+      "detail": "2 clubs pilotes",
+      "description": "Inscriptions et tableaux.",
+      "group": "Compétition",
+      "since": "2026-12-24T12:00:00Z"
+    }
   ],
   "clients": {
     "label": "Clubs",

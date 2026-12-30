@@ -27,13 +27,18 @@
     </section>
   }
 
-  @if (apps().length) {
-    <div class="cards">
-      @for (app of apps(); track app.id) {
-        <app-card [app]="app" [open]="cards.isOpen(app)" (toggled)="cards.toggle(app)" />
+  @for (g of groups(); track g.env) {
+    <section class="env" [attr.aria-label]="g.title || 'Applis'">
+      @if (g.title) {
+        <h2><app-icon [name]="g.env" />{{ g.title }}</h2>
       }
-    </div>
-  } @else {
+      <div class="cards">
+        @for (app of g.apps; track app.id) {
+          <app-card [app]="app" [open]="cards.isOpen(app)" (toggled)="cards.toggle(app)" />
+        }
+      </div>
+    </section>
+  } @empty {
     <p>Donne-lui un nom et une couleur : tu recevras la clé qui lui permet d’envoyer ses rapports.</p>
     <a class="button primary start" routerLink="/ajouter">Ajouter une appli</a>
   }

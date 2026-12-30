@@ -9,6 +9,7 @@ export const appView = (over: Partial<AppView> = {}): AppView => ({
   color: 'ciel',
   icon: 'route',
   healthUrl: 'https://phare.example/health',
+  env: 'production',
   status: 'ok',
   points: [],
   report: { v: 1, version: '1.0.0' },
@@ -23,5 +24,6 @@ export const appView = (over: Partial<AppView> = {}): AppView => ({
   outages: [],
   activity: null,
   versions: [{ version: '1.0.0', since: NOW }],
+  changes: [],
   ...over,
 });

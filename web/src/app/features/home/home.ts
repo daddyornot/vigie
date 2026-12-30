@@ -1,12 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { AppStatus } from '@contract';
+import { ENVS, type AppStatus } from '@contract';
 import { Reload } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
+import { ENV_NAME } from '../../core/env';
 import { plural } from '../../core/format';
 import { headline } from '../../core/rubrics';
 import { ActionButton } from '../../shared/action-button';
 import { Eye, type Look } from '../../shared/eye';
+import { Icon } from '../../shared/icon';
 import { LiveText } from '../../shared/live-text';
 import { PointList } from '../../shared/point-list';
 import { AppCard } from './app-card';
@@ -17,7 +19,7 @@ const SHOWN = 4;
 
 @Component({
   selector: 'app-home',
-  imports: [ActionButton, AppCard, Eye, LiveText, PointList, RouterLink],
+  imports: [ActionButton, AppCard, Eye, Icon, LiveText, PointList, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './home.html',
 })
@@ -53,5 +55,11 @@ export class Home {
     return n > SHOWN ? `Voir les ${plural(n, 'point', 'points')} à régler` : '';
   });
   /** Les applis qui ont besoin de toi d'abord ; à égalité, l'ordre d'ajout. */
-  protected readonly apps = computed(() => this.store.apps().toSorted((a, b) => ORDER[a.status] - ORDER[b.status]));
+  private readonly apps = computed(() => this.store.apps().toSorted((a, b) => ORDER[a.status] - ORDER[b.status]));
+  /** La production d'abord. Sans staging, pas de titre : il n'y a rien à distinguer. */
+  protected readonly groups = computed(() => {
+    const apps = this.apps();
+    if (apps.every((a) => a.env === 'production')) return apps.length ? [{ env: 'production' as const, title: '', apps }] : [];
+    return ENVS.map((env) => ({ env, title: ENV_NAME[env], apps: apps.filter((a) => a.env === env) })).filter((g) => g.apps.length);
+  });
 }

@@ -29,8 +29,10 @@ export class DashboardStore {
   readonly clock = computed(() => Math.max(this.now(), this.tick() + this.offset()));
   readonly isLoading = this.resource.isLoading;
   readonly apps = computed<AppView[]>(() => this.state()?.apps ?? []);
+  /** Du plus grave au moins grave ; à égalité, la production d'abord. */
   readonly points = computed<Point[]>(() =>
     this.apps()
+      .toSorted((a, b) => Number(a.env === 'staging') - Number(b.env === 'staging'))
       .flatMap((a) => a.points)
       .sort((a, b) => b.weight - a.weight),
   );

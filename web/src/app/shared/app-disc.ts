@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal } from '@angular/core';
-import type { AppView, Color, IconName } from '@contract';
+import type { AppView, Color, Env, IconName } from '@contract';
 import { DashboardStore } from '../core/dashboard-store';
 import { Icon } from './icon';
 
@@ -8,13 +8,13 @@ const SILENT_AFTER = 15 * 60_000;
 
 /**
  * La pastille d'une appli : sa couleur et son icône. Avec `live`, un anneau se vide depuis le dernier rapport et se
- * remplit à chaque nouveau : vide, l'appli est muette. L'âge exact est toujours écrit à côté.
+ * remplit à chaque nouveau : vide, l'appli est muette. L'âge exact est toujours écrit à côté. En creux : du staging.
  */
 @Component({
   selector: 'app-disc',
   imports: [Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[class]': '"disc tint-" + app().color' },
+  host: { '[class]': '"disc tint-" + app().color', '[class.staging]': 'app().env === "staging"' },
   template: `
     <app-icon [name]="app().icon" />
     @if (live()) {
@@ -30,7 +30,7 @@ const SILENT_AFTER = 15 * 60_000;
 })
 export class AppDisc {
   private readonly store = inject(DashboardStore);
-  readonly app = input.required<{ color: Color; icon: IconName }>();
+  readonly app = input.required<{ color: Color; icon: IconName; env?: Env }>();
   /** L'appli dont suivre les nouvelles. */
   readonly live = input<AppView>();
 

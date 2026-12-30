@@ -9,8 +9,14 @@
         <h1>{{ a.name }}</h1>
         <p class="muted">{{ age() }}</p>
       </div>
+      <app-env-tag [env]="a.env" />
       <app-status-line [tone]="tone()" [text]="status()" />
       <div class="actions">
+        @if (twin(); as t) {
+          <a class="button" [routerLink]="['/applis', t.id, current()?.id]"
+            ><app-icon [name]="t.env" />Voir en {{ t.name.toLowerCase() }}</a
+          >
+        }
         @if (site(); as s) {
           <a class="button" [href]="s" target="_blank" rel="noreferrer"
             ><app-icon name="open" />Ouvrir<span class="sr-only"> le site (nouvel onglet)</span></a
@@ -43,33 +49,71 @@
       } @else if (current()?.id === 'metrics') {
         <app-trends-panel [app]="a" />
       } @else if (items().length) {
-        <div class="split" [class.has-sheet]="item()">
-          <ul class="panel list" [attr.aria-label]="current()?.label">
-            @for (i of items(); track i.key) {
-              <li>
-                <a
-                  class="row"
-                  [attr.data-key]="i.key"
-                  [routerLink]="['/applis', a.id, current()?.id]"
-                  [queryParams]="{ voir: i.key }"
-                  [class.on]="i === item()"
-                  [attr.aria-current]="i === item() ? 'true' : null"
-                >
-                  <span class="stack">
-                    <strong>{{ i.title }}</strong>
-                    <small>{{ i.sub }}</small>
-                  </span>
-                  @if (i.bad) {
-                    <app-icon class="bad" name="alert" /><span class="sr-only">À régler</span>
-                  }
-                  <span class="value">{{ i.value }}</span>
-                  <app-icon class="chevron" name="chevron" />
-                </a>
-              </li>
+        @if (summary() || long()) {
+          <div class="lead" [class.behind]="item()">
+            <p>{{ summary() }}</p>
+            @if (long()) {
+              <input
+                #field
+                type="search"
+                autocomplete="off"
+                placeholder="Filtrer la liste"
+                aria-label="Filtrer la liste"
+                [value]="filter()"
+                (input)="filter.set(field.value)"
+              />
             }
-          </ul>
+          </div>
+        }
+        <div class="split" [class.has-sheet]="item()">
+          <div class="panel list">
+            @for (s of sections(); track s.title) {
+              @if (s.title) {
+                <h2 class="group">
+                  <span>{{ s.title }}</span><small>{{ s.items.length }}</small>
+                </h2>
+              }
+              <ul [attr.aria-label]="s.title || current()?.label">
+                @for (i of s.items; track i.key) {
+                  <li>
+                    <a
+                      class="row"
+                      [attr.data-key]="i.key"
+                      [routerLink]="['/applis', a.id, current()?.id]"
+                      [queryParams]="{ voir: i.key }"
+                      [class.on]="i === item()"
+                      [attr.aria-current]="i === item() ? 'true' : null"
+                    >
+                      <span class="stack">
+                        <strong>{{ i.title }}</strong>
+                        <small>{{ i.sub }}</small>
+                      </span>
+                      @if (i.beats; as beats) {
+                        <span class="beats" aria-hidden="true">
+                          @for (b of beats; track $index) {
+                            <i [style.height.%]="b.height" [class.bad]="b.tone === 'bad'"></i>
+                          }
+                        </span>
+                      }
+                      @if (i.bad && (i.value || !i.state)) {
+                        <app-icon class="bad" name="alert" /><span class="sr-only">À régler</span>
+                      }
+                      @if (i.value) {
+                        <span class="value">{{ i.value }}</span>
+                      } @else if (i.state) {
+                        <app-status-line class="value" [tone]="i.state.tone" [text]="i.state.text" [icon]="i.state.icon" />
+                      }
+                      <app-icon class="chevron" name="chevron" />
+                    </a>
+                  </li>
+                }
+              </ul>
+            } @empty {
+              <p class="none" role="status">Rien ne correspond.</p>
+            }
+          </div>
           @if (item(); as i) {
-            <app-item-sheet [item]="i" />
+            <app-item-sheet [item]="i" [app]="a.id" />
           }
         </div>
       } @else {

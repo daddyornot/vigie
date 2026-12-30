@@ -12,6 +12,8 @@ body {
   color: var(--ink);
   font: 17px/1.42 var(--font);
   accent-color: var(--action);
+  caret-color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
 }
 h1,
 h2,
@@ -151,6 +153,38 @@ main:focus {
   border-radius: 50%;
   background: var(--disc);
   color: var(--disc-ink);
+}
+.disc.staging {
+  background: var(--page);
+  box-shadow: inset 0 0 0 2px var(--bar);
+  color: var(--bar);
+}
+.env-tag {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 3px 11px 3px 8px;
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.env-tag.staging {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  color: var(--ink);
+}
+.env-tag .icon {
+  width: 17px;
+  height: 17px;
+}
+.stack > .env-tag {
+  align-self: flex-start;
+  margin: 3px 0;
 }
 .disc .icon {
   width: 24px;

@@ -41,16 +41,18 @@
 :root,
 [class*='tint-'],
 body:has(.tinted) {
-  --quiet: light-dark(#f8f2f5, oklch(calc(0.225 + var(--lift)) var(--tone) var(--h)));
-  --soft: light-dark(#f5eef2, oklch(calc(0.29 + var(--lift)) var(--tone) var(--h)));
+  --quiet: light-dark(oklch(0.967 0.008 var(--h)), oklch(calc(0.225 + var(--lift)) var(--tone) var(--h)));
+  --soft: light-dark(oklch(0.956 0.009 var(--h)), oklch(calc(0.29 + var(--lift)) var(--tone) var(--h)));
   --surface: light-dark(#fff, oklch(calc(0.3 + var(--lift)) var(--tone) var(--h)));
-  --hover: light-dark(#f5eef2, oklch(calc(0.35 + var(--lift)) var(--tone) var(--h)));
-  --button: light-dark(#f3e9ef, oklch(calc(0.4 + var(--lift)) var(--tone) var(--h)));
+  --hover: light-dark(oklch(0.956 0.009 var(--h)), oklch(calc(0.35 + var(--lift)) var(--tone) var(--h)));
+  --button: light-dark(oklch(0.944 0.013 var(--h)), oklch(calc(0.4 + var(--lift)) var(--tone) var(--h)));
   --raised: light-dark(#fff, oklch(calc(0.4 + var(--lift)) var(--tone) var(--h)));
-  --selected: light-dark(#f1e4ec, oklch(calc(0.41 + var(--lift)) var(--tone) var(--h)));
+  --selected: light-dark(oklch(0.931 0.018 var(--h)), oklch(calc(0.41 + var(--lift)) var(--tone) var(--h)));
   --accent-soft: light-dark(#f1d7e5, oklch(calc(0.41 + var(--lift)) var(--tone) var(--h)));
-  --button-hover: light-dark(#e8d5e0, oklch(calc(0.46 + var(--lift)) var(--tone) var(--h)));
-  --track: light-dark(#eadfe6, oklch(calc(0.43 + var(--lift)) var(--tone) var(--h)));
+  --button-hover: light-dark(oklch(0.892 0.026 var(--h)), oklch(calc(0.46 + var(--lift)) var(--tone) var(--h)));
+  --track: light-dark(oklch(0.914 0.015 var(--h)), oklch(calc(0.43 + var(--lift)) var(--tone) var(--h)));
+  /* Le fond d'une appli en staging : sa teinte, à peine posée. */
+  --staging: color-mix(in oklab, var(--tint, transparent) 38%, var(--page));
 }
 
 /* Une teinte par appli : fond, pastille, encre de la pastille, texte secondaire sur ce fond, barres.
