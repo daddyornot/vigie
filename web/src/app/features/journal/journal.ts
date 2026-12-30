@@ -1,5 +1,5 @@
 import { httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AppView, LogEntry } from '@contract';
 import { Reload } from '../../core/action';
@@ -31,45 +31,52 @@ import { AppDisc } from '../../shared/app-disc';
         </nav>
       }
       <p class="muted">Pannes, versions et changements, du plus récent au plus ancien.</p>
-      @if (entries.error()) {
-        <p role="alert">Le journal n’a pas pu être chargé.</p>
-        <app-action-button
-          label="Réessayer"
-          busy="Nouvel essai…"
-          done="Rechargé"
-          icon="refresh"
-          [state]="retry.step()"
-          (click)="retry.ask()"
-        />
-      } @else {
-        @for (d of days(); track d.name) {
-          <section class="day">
-            <h2>{{ d.name }}</h2>
-            <ul class="panel log">
-              @for (e of d.entries; track e.id) {
-                <li>
-                  @if (e.app; as app) {
-                    <app-disc [app]="app" />
-                  }
-                  <span class="stack">
-                    <strong>{{ e.text }}</strong>
-                    @if (e.app) {
-                      <small
-                        ><a [routerLink]="['/applis', e.appId]">{{ e.appName }}</a></small
-                      >
-                    } @else {
-                      <small>{{ e.appName }}</small>
+      <div class="pane">
+        @if (entries.error()) {
+          <p role="alert">Le journal n’a pas pu être chargé.</p>
+          <app-action-button
+            label="Réessayer"
+            busy="Nouvel essai…"
+            done="Rechargé"
+            icon="refresh"
+            [state]="retry.step()"
+            (click)="retry.ask()"
+          />
+        } @else {
+          @for (d of days(); track d.name) {
+            <section class="day">
+              <h2>{{ d.name }}</h2>
+              <ul class="panel log">
+                @for (e of d.entries; track e.id) {
+                  <li>
+                    @if (e.app; as app) {
+                      <app-disc [app]="app" />
                     }
-                  </span>
-                  <time [attr.datetime]="e.at">{{ e.time }}</time>
-                </li>
-              }
-            </ul>
-          </section>
-        } @empty {
-          <p>{{ entries.isLoading() ? 'Chargement…' : 'Rien pour l’instant.' }}</p>
+                    <span class="stack">
+                      <strong>{{ e.text }}</strong>
+                      @if (e.app) {
+                        <small
+                          ><a [routerLink]="['/applis', e.appId]">{{ e.appName }}</a></small
+                        >
+                      } @else {
+                        <small>{{ e.appName }}</small>
+                      }
+                    </span>
+                    <time [attr.datetime]="e.at">{{ e.time }}</time>
+                  </li>
+                }
+              </ul>
+            </section>
+          } @empty {
+            @if (shown()) {
+              <p>Rien pour l’instant.</p>
+            } @else {
+              <p class="sr-only" role="status">Chargement…</p>
+              <div class="panel log day ghost" aria-hidden="true"></div>
+            }
+          }
         }
-      }
+      </div>
     </div>
   `,
 })
@@ -82,9 +89,22 @@ export class Journal {
     return appli ? `/api/journal?appli=${encodeURIComponent(appli)}` : '/api/journal';
   });
   protected readonly retry = new Reload(this.entries);
+  /** Tout ce qui a déjà été reçu, par filtre : changer de filtre ne vide pas l'écran. */
+  private readonly received = linkedSignal<{ appli: string; entries: LogEntry[] | null }, Record<string, LogEntry[]>>({
+    source: () => ({ appli: this.appli() ?? '', entries: this.entries.hasValue() ? this.entries.value() : null }),
+    computation: (now, previous) => ({ ...previous?.value, ...(now.entries ? { [now.appli]: now.entries } : {}) }),
+  });
+  /** `undefined` : on ne sait pas encore. Un filtre qui ne trouve rien dans « Toutes » attend la réponse du serveur. */
+  protected readonly shown = computed(() => {
+    const appli = this.appli() ?? '';
+    const known = this.received()[appli];
+    if (known) return known;
+    const some = this.received()['']?.filter((e) => e.appId === appli);
+    return some?.length ? some : undefined;
+  });
   protected readonly days = computed(() => {
     const days: { name: string; entries: (LogEntry & { time: string; app: AppView | undefined })[] }[] = [];
-    for (const e of this.entries.hasValue() ? this.entries.value() : []) {
+    for (const e of this.shown() ?? []) {
       const name = formatDayName(e.at, this.store.now());
       if (days.at(-1)?.name !== name) days.push({ name, entries: [] });
       days.at(-1)?.entries.push({ ...e, time: formatTime(e.at), app: e.appId ? this.store.app(e.appId) : undefined });

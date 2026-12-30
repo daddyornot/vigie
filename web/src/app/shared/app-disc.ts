@@ -14,7 +14,7 @@ const SILENT_AFTER = 15 * 60_000;
   selector: 'app-disc',
   imports: [Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[class]': '"disc tint-" + app().color', '[style.view-transition-name]': 'live() ? "disc-" + live()?.id : null' },
+  host: { '[class]': '"disc tint-" + app().color' },
   template: `
     <app-icon [name]="app().icon" />
     @if (live()) {
@@ -31,7 +31,7 @@ const SILENT_AFTER = 15 * 60_000;
 export class AppDisc {
   private readonly store = inject(DashboardStore);
   readonly app = input.required<{ color: Color; icon: IconName }>();
-  /** L'appli dont suivre les nouvelles. Une seule pastille `live` par appli et par écran : elle relie les écrans entre eux. */
+  /** L'appli dont suivre les nouvelles. */
   readonly live = input<AppView>();
 
   /** Part du délai restante, `null` quand Vigie ne sait pas. */

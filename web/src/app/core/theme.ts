@@ -1,4 +1,5 @@
 import { DOCUMENT, inject, Service, signal } from '@angular/core';
+import { morph } from './transitions';
 
 export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
@@ -18,13 +19,10 @@ export class ThemeChoice {
 
   choose(theme: Theme): void {
     this.chosen.set(theme);
-    const apply = () => {
+    // Un fondu plutôt qu'un éclair.
+    morph(this.root.ownerDocument, 'theme', () => {
       this.root.dataset['theme'] = theme;
-    };
-    // Un fondu plutôt qu'un éclair, là où le navigateur sait faire.
-    const doc = this.root.ownerDocument;
-    if ('startViewTransition' in doc) doc.startViewTransition(apply);
-    else apply();
+    });
     try {
       localStorage.setItem(KEY, theme);
     } catch {

@@ -484,22 +484,6 @@
   }
 }
 
-/* D'un écran à l'autre : fondu court, la pastille de l'appli fait le trajet. */
-.nav {
-  view-transition-name: nav;
-}
-.search {
-  view-transition-name: search;
-}
-::view-transition-group(*) {
-  animation-duration: var(--calm);
-  animation-timing-function: var(--ease);
-}
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: var(--fast);
-}
-
 @media (max-width: 900px) {
   .eye {
     width: 52px;
@@ -525,12 +509,5 @@
   .news {
     right: 16px;
     bottom: calc(88px + env(safe-area-inset-bottom));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
   }
 }

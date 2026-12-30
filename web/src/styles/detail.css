@@ -74,7 +74,6 @@
   flex-direction: column;
   gap: 18px;
   padding: 30px 32px 34px;
-  animation: slide 0.26s var(--ease);
 }
 .sheet h2 {
   font-size: 27px;
@@ -91,11 +90,6 @@
 }
 .sheet .close + h2 + .status {
   margin-top: -10px;
-}
-@keyframes slide {
-  from {
-    transform: translateX(24px);
-  }
 }
 
 .facts {
@@ -205,6 +199,11 @@
 }
 .day h2 {
   padding: 0 0 8px 26px;
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
 }
 .trends {
   display: flex;

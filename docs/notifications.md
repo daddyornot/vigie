@@ -9,7 +9,7 @@ Vigie prévient quand un problème apparaît, puis quand il est réglé. Jamais 
 
 ## Régler un canal
 
-Dans `server`, avec `pnpm exec wrangler secret put <NOM>` :
+Dans Cloudflare : **Workers et Pages**, le Worker de Vigie, **Paramètres**, **Variables et secrets**, ajouter chaque réglage avec le type **Secret**, puis déployer. Ou, dans `server` : `pnpm exec wrangler secret put <NOM>`.
 
 | Canal    | Réglages                                                                                         |
 | -------- | ------------------------------------------------------------------------------------------------ |
@@ -17,6 +17,12 @@ Dans `server`, avec `pnpm exec wrangler secret put <NOM>` :
 | Telegram | `TELEGRAM_BOT_TOKEN` (donné par `@BotFather`) et `TELEGRAM_CHAT_ID` (la conversation qui reçoit) |
 
 Les deux peuvent servir en même temps. Puis, dans Vigie, **Réglages, Envoyer un essai**.
+
+Pour Telegram :
+
+1. Écrire `/newbot` à `@BotFather` : il donne le jeton du robot.
+2. Ouvrir la conversation avec ce robot et lui écrire un mot, sinon il n'a pas le droit de répondre.
+3. Ouvrir `https://api.telegram.org/bot<JETON>/getUpdates` : le numéro après `"chat":{"id":` est `TELEGRAM_CHAT_ID`.
 
 Les messages contiennent le nom de l'appli et du problème, parfois celui d'un client. Sur le serveur public `ntfy.sh`, un sujet sans jeton est lisible par qui en devine le nom : préférer un serveur à soi ou un sujet protégé.
 

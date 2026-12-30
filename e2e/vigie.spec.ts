@@ -159,3 +159,28 @@ test('un formulaire incomplet ramène au champ à corriger', async ({ page }) =>
   await expect(page.getByLabel('Nom')).toBeFocused();
   await expect(page.getByRole('button', { name: 'À corriger' })).toBeVisible();
 });
+
+test('des clics rapides pendant les passages ne laissent rien en suspens', async ({ page }) => {
+  const crashes: string[] = [];
+  page.on('pageerror', (e) => crashes.push(e.message));
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
+  await page.getByRole('link', { name: /AS Montclair : formule dépassée/ }).click();
+  await nav.getByRole('link', { name: 'Journal' }).click();
+  await nav.getByRole('link', { name: 'Réglages' }).click();
+  await nav.getByRole('link', { name: 'Journal' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Journal');
+  const leftovers = () =>
+    page.evaluate(() => document.querySelectorAll('[style*="view-transition-name"], html[data-move], html[data-way]').length);
+  await expect.poll(leftovers).toBe(0);
+  await page.goBack();
+  await page.goBack();
+  await expect.poll(leftovers).toBe(0);
+  expect(crashes).toEqual([]);
+});
+
+test('avec les mouvements réduits, les écrans changent sans passage', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('link', { name: /AS Montclair : formule dépassée/ }).click();
+  await expect(page.getByRole('heading', { name: 'AS Montclair' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset['move'])).toBeUndefined();
+});

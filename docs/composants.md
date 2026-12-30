@@ -16,8 +16,14 @@ Un mouvement répond à un geste ou montre un changement réel. Rien ne bouge po
 
 - Styles dans `web/src/styles/motion.css`. Durées : `--fast` pour un geste, `--calm` pour un changement.
 - Toute action qui prend du temps passe par `app-action-button`. L'écran garde aussi son message en cas d'échec : le bouton, lui, redevient prêt.
-- Une seule pastille `live` par appli et par écran : c'est elle qui fait le trajet d'un écran à l'autre.
 - Si l'appareil demande moins de mouvement, tout s'arrête et rien ne manque.
+
+## D'un écran à l'autre
+
+Un élément se transforme en un autre : la carte devient la page de l'appli, la ligne devient sa fiche. `core/transitions.ts` dit qui devient quoi, `styles/transitions.css` dit comment.
+
+- Pour un nouveau trajet : un cas dans `moveOf`, puis les éléments de départ et d'arrivée dans `onNavigation`.
+- Pour remplacer des données : `morph(document, 'swap', …)`, en gardant les anciennes affichées jusqu'à l'arrivée des nouvelles. Jamais d'écran vide entre les deux.
 
 ## Couleurs sombres
 
