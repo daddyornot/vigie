@@ -83,7 +83,10 @@ export class Search {
     const pages = [
       ...this.store
         .apps()
-        .flatMap((app) => [page(`Modifier ${labelOf(app)}`, 'Nom, environnement, couleur, icône, adresse', '/applis', app.id, 'modifier')]),
+        .flatMap((app) => [
+          page(`Modifier ${labelOf(app)}`, 'Nom, environnement, couleur, icône, adresse', '/applis', app.id, 'modifier'),
+          page(`Bilan du mois de ${labelOf(app)}`, 'À imprimer ou à envoyer', '/applis', app.id, 'bilan'),
+        ]),
       page('Points à régler', 'Vigie', '/points'),
       page('Journal', 'Vigie', '/journal'),
       page('Réglages', 'Applis surveillées, clés, thème clair ou sombre', '/reglages'),

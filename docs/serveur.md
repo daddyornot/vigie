@@ -33,7 +33,7 @@ Le script apparaît dans les **Tâches** de l'appli. Tu es prévenu s'il échoue
 
 Le serveur est une appli comme une autre :
 
-1. Dans Vigie, **Ajouter une appli**, « Mon serveur » par exemple, sans adresse de contrôle.
+1. Dans Vigie, **Ajouter une appli**, puis **Tout choisir moi-même** : « Mon serveur » par exemple, sans adresse de contrôle.
 2. Mettre les deux lignes données dans `/etc/vigie.env`, puis `sudo chmod 600 /etc/vigie.env`.
 3. Avec `sudo crontab -e`, ajouter :
 

@@ -25,7 +25,7 @@ describe('script vigie', () => {
     key = newKey();
     id = await store.addApp({ name: 'Phare', color: 'ciel', icon: 'route', healthUrl: null }, await hashKey(key), now);
     const notifications = new NotificationCenter({ store, now: () => now, fetch });
-    const app = createApp({ store, isOwner: async () => false, now: () => now, notifications });
+    const app = createApp({ store, isOwner: async () => false, now: () => now, notifications, fetch, certificate: async () => null });
     server = await new Promise((done) => {
       const s = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, () => done(s));
     });

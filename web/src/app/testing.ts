@@ -12,6 +12,8 @@ export const appView = (over: Partial<AppView> = {}): AppView => ({
   env: 'production',
   places: [],
   reminders: [],
+  proofs: [],
+  certificate: null,
   status: 'ok',
   points: [],
   report: { v: 1, version: '1.0.0' },

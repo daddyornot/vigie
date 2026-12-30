@@ -15,6 +15,7 @@ import { COLORS, ENVS, ICONS, type AppInput, type AppView, type Color, type Env,
 import { Action, seen } from '../core/action';
 import { DashboardStore } from '../core/dashboard-store';
 import { ENV_NAME } from '../core/env';
+import { lookFor } from '../core/new-app';
 import { ActionButton } from './action-button';
 import { AppDisc } from './app-disc';
 import { EnvTag } from './env-tag';
@@ -93,7 +94,7 @@ export class AppForm {
           env: app.env,
           places: app.places.map(({ name, url, watched, ops }) => ({ name, url, watched, ops })),
         }
-      : { name: '', color: COLORS.find((c) => !this.taken(c)) ?? COLORS[0], icon: 'tasse', healthUrl: '', env: 'production', places: [] };
+      : { name: '', ...lookFor(this.store.apps()), healthUrl: '', env: 'production', places: [] };
   }
 
   protected readonly canAdd = computed(() => this.model().places.length < MAX_PLACES);

@@ -6,6 +6,7 @@ import { Action } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
 import { IDEAS, RHYTHMS, rhythmName } from '../../core/reminders';
 import { ActionButton } from '../../shared/action-button';
+import { ProofList } from './proof-list';
 import { ReminderRow } from './reminder-row';
 
 /** Le rythme en texte : c'est ce que rend un bouton radio. */
@@ -18,7 +19,7 @@ interface Draft {
 /** Les rappels d'une appli, et de quoi en ajouter ou en changer un. */
 @Component({
   selector: 'app-reminder-panel',
-  imports: [ActionButton, FormField, ReminderRow],
+  imports: [ActionButton, FormField, ProofList, ReminderRow],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './reminder-panel.html',
 })

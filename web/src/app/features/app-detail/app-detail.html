@@ -17,6 +17,7 @@
             ><app-icon [name]="t.env" />Voir en {{ t.name.toLowerCase() }}</a
           >
         }
+        <a class="button" [routerLink]="['/applis', a.id, 'bilan']"><app-icon name="facture" />Bilan du mois</a>
         <a class="button" routerLink="/journal" [queryParams]="{ appli: a.id }"><app-icon name="journal" />Journal</a>
         <a class="button" [routerLink]="['/applis', a.id, 'modifier']"><app-icon name="edit" />Modifier</a>
       </div>

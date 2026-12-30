@@ -17,6 +17,9 @@ test('aucun écran ne déborde en largeur', async ({ page }) => {
     '/journal',
     '/reglages',
     '/ajouter',
+    '/ajouter/details',
+    '/applis/smash/bilan',
+    '/applis/smash/bilan?mois=2020-01',
     '/applis/smash/metrics',
     '/applis/smash/modifier',
     '/applis/smash/clients?voir=montclair',
@@ -62,6 +65,7 @@ test('ajoute une appli, la renomme, puis la retire après confirmation', async (
   let name = `Essai ${info.project.name}`;
   await page.getByRole('link', { name: 'Réglages' }).click();
   await page.getByRole('link', { name: 'Ajouter une appli' }).click();
+  await page.getByRole('link', { name: 'Tout choisir moi-même' }).click();
   await page.getByLabel('Nom').fill(name);
   await page.getByRole('radio', { name: /ciel/ }).check();
   await page.getByRole('button', { name: 'Ajouter l’appli' }).click();
@@ -84,9 +88,41 @@ test('ajoute une appli, la renomme, puis la retire après confirmation', async (
   await expect(page.getByRole('heading', { name })).toHaveCount(0);
 });
 
+test('coller une adresse suffit pour surveiller une appli', async ({ page }, info) => {
+  const site = `site${info.project.name.replace(/\W/g, '').toLowerCase()}`;
+  const name = site.charAt(0).toUpperCase() + site.slice(1);
+  await page.goto('/ajouter');
+  const address = page.getByLabel('Son adresse');
+  await address.fill('panne.example');
+  await address.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('(404)');
+  await address.fill(`${site}.example`);
+  await address.press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(`${name} est surveillée`);
+  await expect(page.getByText(/Certificat valable jusqu’au/)).toBeVisible();
+  await page.getByRole('link', { name: `Voir ${name}` }).click();
+  await expect(page.getByText('Le site répond').first()).toBeVisible();
+  await expect(page.getByText(/^Contrôlée/)).toBeVisible();
+  await page.getByLabel('Rubriques').getByRole('link', { name: 'Rapports' }).click();
+  await page.getByRole('button', { name: 'Retirer de Vigie' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer de Vigie' }).click();
+  await expect(page).toHaveURL('/');
+});
+
+test('le bilan du mois s’ouvre depuis l’appli, et s’imprime seul', async ({ page }) => {
+  await page.goto('/applis/smash');
+  await page.getByRole('link', { name: 'Bilan du mois' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Smash, bilan d/);
+  await expect(page.getByRole('heading', { name: 'Disponibilité' })).toBeVisible();
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByRole('navigation', { name: 'Navigation' })).toBeHidden();
+  await expect(page.getByRole('button', { name: /Imprimer/ })).toBeHidden();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+});
+
 test('une autre adresse s’ajoute, se contrôle et devient un lien', async ({ page }, info) => {
   const name = `Liens ${info.project.name}`;
-  await page.goto('/ajouter');
+  await page.goto('/ajouter/details');
   await page.getByLabel('Nom', { exact: true }).fill(name);
   await page.getByRole('button', { name: 'Ajouter une adresse' }).click();
   await expect(page.getByLabel('Nom de l’adresse')).toHaveValue('Espace d’exploitation');
@@ -124,6 +160,8 @@ test('un rappel s’ajoute, se modifie, se coche et se retire', async ({ page },
   await page.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(row).toContainText('Tous les 3 mois');
   await row.getByRole('button', { name: 'C’est fait' }).click();
+  await page.getByRole('dialog').getByLabel('Une précision').fill('Rien à signaler');
+  await page.getByRole('dialog').getByRole('button', { name: 'C’est fait' }).click();
   await expect(row).toContainText('Fait le');
   // Retiré pendant qu'on le modifie : le formulaire ne reste pas sur un rappel disparu.
   await row.getByRole('button', { name: 'Modifier' }).click();
@@ -235,7 +273,7 @@ test('un essai de notification montre l’envoi, puis la réussite ou l’échec
 });
 
 test('un formulaire incomplet ramène au champ à corriger', async ({ page }) => {
-  await page.goto('/ajouter');
+  await page.goto('/ajouter/details');
   await page.getByRole('button', { name: 'Ajouter l’appli' }).click();
   await expect(page.getByLabel('Nom')).toBeFocused();
   await expect(page.getByRole('button', { name: 'À corriger' })).toBeVisible();

@@ -160,6 +160,33 @@ export interface ReminderView extends ReminderInput {
   doneAt: string | null;
 }
 
+/** Un rappel fait, gardé comme preuve. */
+export interface ProofView {
+  id: number;
+  title: string;
+  at: string;
+  /** Ce qui a été constaté, par exemple « 4 minutes, rien de perdu ». */
+  note: string | null;
+}
+
+/** Ce que Vigie voit d'une adresse avant de la surveiller. */
+export type Look = { ok: true; url: string; name: string; ms: number; certificateTo: string | null } | { ok: false; why: string };
+
+/** Les faits d'un mois (UTC) pour une appli. */
+export interface MonthView {
+  /** Par exemple « 2026-12 ». */
+  month: string;
+  /** Contrôles externes, `null` s'il n'y en a pas eu. `days` : nombre de jours contrôlés, `since` : le premier. */
+  probes: { total: number; good: number; days: number; since: string } | null;
+  /** Coupures de l'adresse principale (`name` à null) et des autres. */
+  outages: { name: string | null; from: string; to: string | null }[];
+  /** Suivi des sauvegardes, `null` si l'appli n'en parle pas ce mois-là. `since` : depuis quand, si c'est en cours de mois. */
+  backup: { since: string | null; troubles: { from: string; to: string | null }[] } | null;
+  proofs: ProofView[];
+  versions: { version: string; since: string }[];
+  activity: { label: string; count: number } | null;
+}
+
 export interface Point {
   appId: string;
   rubric: Rubric;
@@ -175,6 +202,8 @@ export interface AppView extends AppInput {
   env: Env;
   places: PlaceView[];
   reminders: ReminderView[];
+  /** Ce qui a été fait, du plus récent au plus ancien. */
+  proofs: ProofView[];
   status: AppStatus;
   points: Point[];
   report: Report | null;
@@ -187,6 +216,8 @@ export interface AppView extends AppInput {
   hasKey: boolean;
   keyAt: string | null;
   probe: { at: string; ok: boolean; ms: number } | null;
+  /** Dates du certificat de l'adresse principale, `null` si Vigie n'a pas pu les lire. */
+  certificate: { from: string; to: string } | null;
   /** Part des contrôles réussis sur 30 jours, entre 0 et 1. */
   uptime: number | null;
   outages: { from: string; to: string | null }[];
@@ -198,7 +229,7 @@ export interface AppView extends AppInput {
 }
 
 export interface StateChange {
-  /** « feature: » ou « check: » puis l'identifiant du rapport, ou « place: » puis celui de l'adresse. */
+  /** « feature: » ou « check: » puis l'identifiant du rapport, « place: » puis celui de l'adresse, ou « backup ». */
   item: string;
   state: Feature['state'] | Level;
   at: string;

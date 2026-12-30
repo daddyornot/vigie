@@ -364,6 +364,12 @@
   overflow: auto;
 }
 
+.proofs {
+  display: contents;
+}
+.log .stack {
+  flex: 1;
+}
 .reminder {
   flex: 1;
   display: flex;

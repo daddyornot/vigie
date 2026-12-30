@@ -1,7 +1,8 @@
 import { dueAt } from './reminder.ts';
-import type { AppStatus, AppView, Point } from '../../../shared/contract.ts';
+import type { AppStatus, AppView, Backup, Point } from '../../../shared/contract.ts';
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 /** Trois rapports manqués de suite. */
 export const SILENT_AFTER = 15 * MIN;
 /** Une tâche peut durer et le rapport ne passe que toutes les 5 minutes. */
@@ -11,7 +12,7 @@ export const PROBE_STALE_AFTER = 20 * MIN;
 
 type Facts = Pick<
   AppView,
-  'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe' | 'scripts' | 'places' | 'reminders'
+  'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe' | 'scripts' | 'places' | 'reminders' | 'certificate'
 >;
 
 const age = (now: number, iso: string) => now - Date.parse(iso);
@@ -28,6 +29,12 @@ const days = (ms: number) => {
   const n = Math.floor(ms / (24 * 60 * MIN));
   return n > 1 ? `${n} jours` : 'hier';
 };
+
+export const backupIsLate = (b: Backup, now: number): boolean => !b.lastAt || age(now, b.lastAt) > b.maxAgeHours * 60 * MIN;
+
+/** Un certificat se renouvelle seul bien avant. À ce stade, le renouvellement est en panne. Les plus courts durent 6 jours. */
+const expiresSoon = (c: { from: string; to: string }, now: number) =>
+  Date.parse(c.to) - now < Math.min(10 * DAY, (Date.parse(c.to) - Date.parse(c.from)) / 5);
 
 /** Tout ce qui demande une action, du plus grave au moins grave. */
 export function pointsOf(a: Facts, now: number): Point[] {
@@ -65,6 +72,19 @@ export function pointsOf(a: Facts, now: number): Point[] {
       add(2, 'health', `place:${id}`, `${name} ne répond plus`, 'Cette adresse n’a pas répondu au dernier contrôle externe.');
   }
 
+  if (a.healthUrl && a.certificate && expiresSoon(a.certificate, now)) {
+    const left = Date.parse(a.certificate.to) - now;
+    add(
+      2,
+      'health',
+      'certificate',
+      left > 0 ? 'Le certificat expire bientôt' : 'Le certificat a expiré',
+      left > 0
+        ? `Il reste ${since(left)}. Ensuite, les navigateurs bloqueront le site. Son renouvellement automatique ne passe plus.`
+        : 'Les navigateurs bloquent le site. Il faut renouveler le certificat.',
+    );
+  }
+
   const refused = a.refusal && (!a.reportAt || a.refusal.at > a.reportAt) ? a.refusal : null;
   if (refused) add(2, 'link', 'report', 'Rapport refusé', refused.why);
   else if (a.reportAt && age(now, a.reportAt) > SILENT_AFTER)
@@ -90,7 +110,7 @@ export function pointsOf(a: Facts, now: number): Point[] {
     const b = r.backup;
     if (b) {
       if (!b.lastAt) add(2, 'health', 'backup', 'Aucune sauvegarde', 'L’appli n’a signalé aucune sauvegarde réussie.');
-      else if (age(now, b.lastAt) > b.maxAgeHours * 60 * MIN)
+      else if (backupIsLate(b, now))
         add(
           2,
           'health',
@@ -136,10 +156,13 @@ export function pointsOf(a: Facts, now: number): Point[] {
   return out.sort((x, y) => y.weight - x.weight);
 }
 
-/** « ok » exige des nouvelles récentes : sans elles, on ne sait pas, et on le dit. */
+/**
+ * « ok » exige des nouvelles récentes : sans elles, on ne sait pas, et on le dit. Une appli sans rapport n'est suivie que
+ * de l'extérieur : l'écran dit alors « Le site répond », pas plus.
+ */
 export function statusOf(a: Facts, points: Point[], now: number): AppStatus {
   if (points.some((p) => p.key === 'probe' && p.weight === 3)) return 'down';
-  if (!a.reportAt) return points.length ? 'attention' : 'waiting';
+  if (!a.reportAt) return points.length ? 'attention' : a.healthUrl && a.probe?.ok ? 'ok' : 'waiting';
   if (age(now, a.reportAt) > SILENT_AFTER) return 'silent';
   return points.length ? 'attention' : 'ok';
 }

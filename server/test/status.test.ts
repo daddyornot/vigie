@@ -17,6 +17,7 @@ function look(over: Partial<AppView> = {}, report: Partial<Report> = {}) {
     scripts: [],
     places: [],
     reminders: [],
+    certificate: null,
     probe: { at: ago(1), ok: true, ms: 80 },
     report: { v: 1 as const, version: '1', ...report },
     ...over,
@@ -33,6 +34,26 @@ describe('état d’une appli', () => {
   it('ne dit jamais « tout va bien » sans rapport récent', () => {
     expect(look({ reportAt: ago(15) }).status).toBe('ok');
     expect(look({ reportAt: ago(16) })).toEqual({ status: 'silent', titles: ['Plus de nouvelles'] });
+  });
+
+  it('suit une appli sans rapport tant que son site répond', () => {
+    const outside = { reportAt: null, report: null };
+    expect(look(outside)).toEqual({ status: 'ok', titles: [] });
+    expect(look({ ...outside, probe: { at: ago(21), ok: true, ms: 80 } })).toEqual({
+      status: 'attention',
+      titles: ['Le contrôle externe ne passe plus'],
+    });
+  });
+
+  it('signale un certificat que rien ne renouvelle', () => {
+    const DAY = 24 * HOUR;
+    const lasting = (total: number, left: number) =>
+      look({ certificate: { from: ago((total - left) * DAY), to: ago(-left * DAY) } }).titles;
+    expect(lasting(90, 11)).toEqual([]);
+    expect(lasting(90, 9)).toEqual(['Le certificat expire bientôt']);
+    expect(lasting(6, 2)).toEqual([]);
+    expect(lasting(6, 1)).toEqual(['Le certificat expire bientôt']);
+    expect(lasting(90, -1)).toEqual(['Le certificat a expiré']);
   });
 
   it('attend le premier rapport', () => {

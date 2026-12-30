@@ -4,7 +4,7 @@ import type { AppView } from '@contract';
 import { DashboardStore } from '../../core/dashboard-store';
 import { mainLinkOf } from '../../core/links';
 import { formatHour, formatNumber } from '../../core/format';
-import { rubricsOf, statusLine, statusTone } from '../../core/rubrics';
+import { newsLine, rubricsOf, statusLine, statusTone } from '../../core/rubrics';
 import { AppDisc } from '../../shared/app-disc';
 import { AppLinks } from '../../shared/app-links';
 import { EnvTag } from '../../shared/env-tag';
@@ -35,8 +35,7 @@ export class AppCard {
   protected readonly status = computed(() => statusLine(this.app()));
   protected readonly tone = computed(() => statusTone(this.app()));
   protected readonly summary = computed(() => {
-    const { reportAt } = this.app();
-    return reportAt ? `Rapport ${this.store.since(reportAt)}` : 'Aucun rapport reçu';
+    return newsLine(this.app(), (at) => this.store.since(at));
   });
   /** Heure survolée ou touchée : la légende donne alors sa valeur. */
   protected readonly hour = signal<number | null>(null);

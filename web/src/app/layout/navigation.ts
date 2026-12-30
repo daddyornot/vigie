@@ -21,7 +21,7 @@ export class Navigation {
   protected readonly onHome = this.on('/', 'exact');
   protected readonly onApps = this.on('/applis', 'subset');
   protected readonly onJournal = this.on('/journal', 'exact');
-  private readonly adding = this.on('/ajouter', 'exact');
+  private readonly adding = this.on('/ajouter', 'subset');
   private readonly settings = this.on('/reglages', 'exact');
   protected readonly onSettings = computed(() => this.adding() || this.settings());
   protected readonly apps = computed(() => this.store.apps().toSorted((a, b) => Number(a.env === 'staging') - Number(b.env === 'staging')));

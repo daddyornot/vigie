@@ -221,5 +221,10 @@ describe('rubriques', () => {
     expect(headline([down, down])).toBe('2 applis ne répondent plus');
     expect(headline([appView({ status: 'waiting' })])).toBe('En attente du premier rapport');
     expect(statusLine(todo)).toBe('2 points à régler');
+    // Un site qui répond ne dit rien de l'intérieur de l'appli.
+    const outside = appView({ reportAt: null, report: null });
+    expect(statusLine(outside)).toBe('Le site répond');
+    expect(headline([outside])).toBe('Ton site répond');
+    expect(headline([outside, ok])).toBe('Rien à régler');
   });
 });

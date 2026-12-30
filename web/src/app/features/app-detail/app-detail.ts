@@ -5,7 +5,7 @@ import { DashboardStore } from '../../core/dashboard-store';
 import { ENV_NAME, labelOf, twinOf } from '../../core/env';
 import { fold } from '../../core/format';
 import { Kept } from '../../core/kept';
-import { itemsOf, rubricsOf, sectionsOf, statusLine, statusTone, summaryOf } from '../../core/rubrics';
+import { itemsOf, newsLine, rubricsOf, sectionsOf, statusLine, statusTone, summaryOf } from '../../core/rubrics';
 import { fixLinkOf } from '../../core/links';
 import { AppDisc } from '../../shared/app-disc';
 import { AppLinks } from '../../shared/app-links';
@@ -48,8 +48,8 @@ export class AppDetail {
     return app ? statusTone(app) : 'none';
   });
   protected readonly age = computed(() => {
-    const at = this.app()?.reportAt;
-    return at ? `Rapport ${this.store.since(at)}` : 'Aucun rapport reçu';
+    const app = this.app();
+    return app ? newsLine(app, (at) => this.store.since(at)) : '';
   });
   protected readonly rubrics = computed(() => {
     const app = this.app();

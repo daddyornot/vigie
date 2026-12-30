@@ -263,6 +263,9 @@ app-links .button {
 .dialog p {
   padding: 12px 0 22px;
 }
+.dialog .form {
+  padding-top: 18px;
+}
 .dialog::backdrop {
   background: rgb(53 25 43 / 0.45);
 }

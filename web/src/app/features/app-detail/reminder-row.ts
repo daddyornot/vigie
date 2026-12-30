@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import type { AppView, ReminderView } from '@contract';
+import { ProofDialog } from './proof-dialog';
 import { Action } from '../../core/action';
 import { DashboardStore } from '../../core/dashboard-store';
 import { formatDay } from '../../core/format';
@@ -11,7 +12,7 @@ import { StatusLine } from '../../shared/status-line';
 /** Un rappel : quand il revient, et de quoi dire que c'est fait. */
 @Component({
   selector: 'app-reminder-row',
-  imports: [ActionButton, ConfirmDialog, StatusLine],
+  imports: [ActionButton, ConfirmDialog, ProofDialog, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'reminder' },
   template: `
@@ -24,7 +25,14 @@ import { StatusLine } from '../../shared/status-line';
       <small>{{ last() }}</small>
     </span>
     <span class="actions">
-      <app-action-button icon="check" label="C’est fait" done="Noté" [primary]="!!due()" [state]="finishing.step()" (click)="finish()" />
+      <app-action-button
+        icon="check"
+        label="C’est fait"
+        done="Noté"
+        [primary]="!!due()"
+        [state]="finishing.step()"
+        (click)="proof.open()"
+      />
       @if (due()) {
         <app-action-button icon="jobs" label="Dans une semaine" done="Repoussé" [state]="delaying.step()" (click)="delay()" />
       }
@@ -38,6 +46,7 @@ import { StatusLine } from '../../shared/status-line';
     @if (failure()) {
       <p role="alert">{{ failure() }}</p>
     }
+    <app-proof-dialog #proof [title]="reminder().title" (done)="finish($event, proof)" />
     <app-confirm-dialog
       #ask
       [question]="'Retirer le rappel « ' + reminder().title + ' » ?'"
@@ -71,8 +80,10 @@ export class ReminderRow {
     return formatDay(iso, this.store.now());
   }
 
-  protected finish(): Promise<void> {
-    return this.run(() => this.finishing.run(() => this.store.reminderDone(this.app().id, this.reminder().id)));
+  protected async finish(note: string | null, dialog: ProofDialog): Promise<void> {
+    await this.run(() => this.finishing.run(() => this.store.reminderDone(this.app().id, this.reminder().id, note)));
+    if (!this.failure()) dialog.clear();
+    else if (note) this.failure.set('Rien n’est enregistré. La note ne doit contenir aucune donnée personnelle.');
   }
 
   protected delay(): Promise<void> {

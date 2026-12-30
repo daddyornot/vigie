@@ -7,16 +7,19 @@ import type {
   Job,
   JobRun,
   LogEntry,
+  MonthView,
   PlaceInput,
   PlaceView,
+  ProofView,
   ReminderInput,
   Report,
   State,
   StateChange,
 } from '../../../shared/contract.ts';
+import type { Validity } from '../domain/certificate.ts';
 import { dayOf, dueAt, nextDue, nextWeek } from '../domain/reminder.ts';
 import type { ScriptRun } from '../domain/script.ts';
-import { pointsOf, statusOf } from '../domain/status.ts';
+import { backupIsLate, pointsOf, statusOf } from '../domain/status.ts';
 import type { Db, Statement } from './db.ts';
 
 const HOUR = 3_600_000;
@@ -30,6 +33,7 @@ const MAX_SCRIPTS = 20;
 const MAX_REMINDERS = 30;
 /** Changements d'état montrés pour chaque fonction ou contrôle. */
 const SHOWN_CHANGES = 6;
+const SHOWN_PROOFS = 10;
 const SWITCHED: Record<Feature['state'], string> = { on: 'Fonction activée', pilot: 'Fonction en pilote', off: 'Fonction coupée' };
 
 interface AppRow {
@@ -49,6 +53,8 @@ interface AppRow {
   probe_at: number | null;
   probe_ok: number | null;
   probe_ms: number | null;
+  cert_from: number | null;
+  cert_to: number | null;
 }
 
 interface ScriptRow {
@@ -80,6 +86,14 @@ interface ReminderRow {
   every_months: number;
   due_at: number;
   done_at: number | null;
+}
+
+interface ProofRow {
+  app_id: string;
+  id: number;
+  title: string;
+  at: number;
+  note: string | null;
 }
 
 /** `gated` : une page de connexion ou un renvoi, pas la page demandée. */
@@ -132,6 +146,8 @@ const placeView = (p: PlaceRow): PlaceView => ({
   probe: p.watched === 1 && p.at !== null ? { at: iso(p.at), ok: p.ok === 1, gated: p.gated === 1, ms: p.ms ?? 0 } : null,
 });
 
+const proofView = ({ id, title, at, note }: ProofRow): ProofView => ({ id, title, at: iso(at), note });
+
 /** Un script suivi se montre comme une tâche de l'appli. */
 function scriptJob(row: ScriptRow): Job {
   const runs = JSON.parse(row.runs) as JobRun[];
@@ -163,10 +179,11 @@ export class Store {
   }
 
   async state(now: number): Promise<State> {
-    const [apps, days, outages, activity, versions, scripts, changes, places, reminders] = await Promise.all([
+    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs] = await Promise.all([
       this.db.all<AppRow>(
-        `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms
-         FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id ORDER BY a.created_at, a.id`,
+        `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms, c.from_at AS cert_from, c.to_at AS cert_to
+         FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id
+         LEFT JOIN certificate c ON c.app_id = a.id ORDER BY a.created_at, a.id`,
       ),
       this.db.all<{ app_id: string; total: number; good: number }>(
         'SELECT app_id, SUM(total) AS total, SUM(good) AS good FROM probe_day WHERE day > ? GROUP BY app_id',
@@ -190,6 +207,11 @@ export class Store {
       ),
       this.db.all<PlaceRow>('SELECT * FROM place ORDER BY position'),
       this.db.all<ReminderRow>('SELECT * FROM reminder ORDER BY due_at, id'),
+      this.db.all<ProofRow>(
+        `SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY at DESC, id DESC) AS n FROM proof)
+         WHERE n <= ? ORDER BY at DESC, id DESC`,
+        SHOWN_PROOFS,
+      ),
     ]);
     const daysOf = group(days),
       outagesOf = group(outages),
@@ -198,7 +220,8 @@ export class Store {
       scriptsOf = group(scripts),
       changesOf = group(changes),
       placesOf = group(places),
-      remindersOf = group(reminders);
+      remindersOf = group(reminders),
+      proofsOf = group(proofs);
 
     return {
       now: iso(now),
@@ -225,6 +248,8 @@ export class Store {
             dueOn: dayOf(r.due_at),
             doneAt: isoOr(r.done_at),
           })),
+          proofs: proofsOf(a.id).map(proofView),
+          certificate: a.cert_from !== null && a.cert_to !== null ? { from: iso(a.cert_from), to: iso(a.cert_to) } : null,
           report,
           scripts: scriptsOf(a.id).map(scriptJob),
           reportAt: isoOr(a.received_at),
@@ -333,6 +358,7 @@ export class Store {
     if (input.healthUrl !== app.healthUrl)
       writes.push(
         ['DELETE FROM probe WHERE app_id = ?', app.id],
+        ['DELETE FROM certificate WHERE app_id = ?', app.id],
         ['UPDATE outage SET to_at = ? WHERE app_id = ? AND to_at IS NULL', now, app.id],
       );
     if (input.places) {
@@ -406,6 +432,8 @@ export class Store {
       'item_state',
       'place',
       'reminder',
+      'proof',
+      'certificate',
     ];
     await this.db.write(
       ...children.map((t): Statement => [`DELETE FROM ${t} WHERE app_id = ?`, app.id]),
@@ -474,6 +502,8 @@ export class Store {
     const items = [
       ...(report.features ?? []).map((f) => ({ item: `feature:${f.id}`, state: f.state, text: `${SWITCHED[f.state]} : ${f.label}` })),
       ...(report.checks ?? []).map((c) => ({ item: `check:${c.id}`, state: c.level, text: '' })),
+      // Pour le bilan du mois : la sauvegarde n'est sinon connue qu'à l'instant.
+      ...(report.backup ? [{ item: 'backup', state: backupIsLate(report.backup, now) ? 'bad' : 'ok', text: '' }] : []),
     ];
     if (!items.length) return [];
     const rows = await this.db.all<{ item: string; state: string }>(
@@ -628,6 +658,31 @@ export class Store {
     await this.db.write(...writes);
   }
 
+  /** Les certificats à relire, les plus en retard d'abord. */
+  certificateTargets(now: number, max: number, only?: string): Promise<{ id: string; url: string }[]> {
+    return this.db.all<{ id: string; url: string }>(
+      `SELECT a.id, a.health_url AS url FROM app a LEFT JOIN certificate c ON c.app_id = a.id
+       WHERE a.health_url IS NOT NULL AND COALESCE(c.next_at, 0) <= ? AND a.id = COALESCE(?, a.id) ORDER BY COALESCE(c.next_at, 0) LIMIT ?`,
+      now,
+      only ?? null,
+      max,
+    );
+  }
+
+  /** Une lecture ratée garde les dates connues. L'adresse a pu changer pendant la lecture : on ne note alors rien. */
+  async certified(t: { id: string; url: string }, dates: Validity | null, next: number): Promise<void> {
+    await this.db.write([
+      `INSERT INTO certificate (app_id, from_at, to_at, next_at) SELECT id, ?, ?, ? FROM app WHERE id = ? AND health_url = ?
+       ON CONFLICT (app_id) DO UPDATE SET from_at = COALESCE(excluded.from_at, from_at), to_at = COALESCE(excluded.to_at, to_at),
+         next_at = excluded.next_at`,
+      dates?.from ?? null,
+      dates?.to ?? null,
+      next,
+      t.id,
+      t.url,
+    ]);
+  }
+
   // ---------- Rappels ----------
 
   /** Rend `false` si l'appli en a déjà trop. */
@@ -660,9 +715,18 @@ export class Store {
     );
   }
 
-  /** La prochaine échéance part d'aujourd'hui, pas de l'ancienne : fait en retard, il ne revient pas trop tôt. */
-  async remindedDone(app: { id: string; name: string }, r: { id: number; title: string; everyMonths: number }, now: number): Promise<void> {
+  /**
+   * La prochaine échéance part d'aujourd'hui, pas de l'ancienne : fait en retard, il ne revient pas trop tôt.
+   * La preuve reste, avec la note.
+   */
+  async remindedDone(
+    app: { id: string; name: string },
+    r: { id: number; title: string; everyMonths: number },
+    note: string | null,
+    now: number,
+  ): Promise<void> {
     await this.db.write(
+      ['INSERT INTO proof (app_id, title, at, note) VALUES (?, ?, ?, ?)', app.id, r.title, now, note],
       ['UPDATE reminder SET done_at = ?, due_at = ? WHERE id = ?', now, nextDue(now, r.everyMonths), r.id],
       this.log(now, app, `Fait : ${r.title}`),
     );
@@ -690,6 +754,78 @@ export class Store {
       this.unalarm(app.id, r.id),
       this.log(now, app, `Rappel retiré : ${r.title}`),
     );
+  }
+
+  /** Coché par erreur : une fausse preuve ne doit pas finir dans un bilan. */
+  async removeProof(app: { id: string; name: string }, id: number, now: number): Promise<boolean> {
+    const [proof] = await this.db.all<{ title: string }>('SELECT title FROM proof WHERE app_id = ? AND id = ?', app.id, id);
+    if (!proof) return false;
+    await this.db.write(['DELETE FROM proof WHERE id = ?', id], this.log(now, app, `Preuve retirée : ${proof.title}`));
+    return true;
+  }
+
+  // ---------- Bilan ----------
+
+  /** Les faits du mois qui commence à `start` et finit avant `end`. */
+  async month(appId: string, start: number, end: number): Promise<MonthView> {
+    const [probes, outages, states, places, proofs, versions, activity, report] = await Promise.all([
+      this.db.all<{ total: number | null; good: number; days: number; first: number }>(
+        'SELECT SUM(total) AS total, SUM(good) AS good, COUNT(*) AS days, MIN(day) AS first FROM probe_day WHERE app_id = ? AND day >= ? AND day < ?',
+        appId,
+        start / DAY,
+        end / DAY,
+      ),
+      this.db.all<{ from_at: number; to_at: number | null }>(
+        'SELECT from_at, to_at FROM outage WHERE app_id = ? AND from_at < ? AND (to_at IS NULL OR to_at >= ?) ORDER BY from_at',
+        appId,
+        end,
+        start,
+      ),
+      this.db.all<{ item: string; at: number; state: string }>(
+        "SELECT item, at, state FROM item_state WHERE app_id = ? AND at < ? AND (item = 'backup' OR substr(item, 1, 6) = 'place:') ORDER BY at",
+        appId,
+        end,
+      ),
+      this.db.all<{ id: string; name: string }>('SELECT id, name FROM place WHERE app_id = ?', appId),
+      this.db.all<ProofRow>('SELECT * FROM proof WHERE app_id = ? AND at >= ? AND at < ? ORDER BY at, id', appId, start, end),
+      this.db.all<{ version: string; since: number }>(
+        'SELECT version, since FROM version WHERE app_id = ? AND since >= ? AND since < ? ORDER BY since',
+        appId,
+        start,
+        end,
+      ),
+      this.db.all<{ count: number | null }>(
+        'SELECT SUM(activity) AS count FROM history WHERE app_id = ? AND day >= ? AND day < ?',
+        appId,
+        start / DAY,
+        end / DAY,
+      ),
+      this.db.all<{ body: string | null }>('SELECT body FROM report WHERE app_id = ?', appId),
+    ]);
+    /** Les moments en panne qui touchent ce mois, même commencés avant. */
+    const troubles = (item: string) => {
+      const list = states.filter((s) => s.item === item);
+      return list.flatMap((s, i) => {
+        const to = list[i + 1]?.at ?? null;
+        return s.state !== 'bad' || (to !== null && to < start) ? [] : [{ from: iso(s.at), to: isoOr(to) }];
+      });
+    };
+    const [p] = probes;
+    const backup = states.find((s) => s.item === 'backup');
+    const body = report[0]?.body ? (JSON.parse(report[0].body) as Report) : null;
+    const count = activity[0]?.count ?? null;
+    return {
+      month: iso(start).slice(0, 7),
+      probes: p?.total ? { total: p.total, good: p.good, days: p.days, since: iso(p.first * DAY).slice(0, 10) } : null,
+      outages: [
+        ...outages.map((o) => ({ name: null, from: iso(o.from_at), to: isoOr(o.to_at) })),
+        ...places.flatMap(({ id, name }) => troubles(`place:${id}`).map((t) => ({ name, ...t }))),
+      ],
+      backup: backup ? { since: backup.at >= start ? iso(backup.at) : null, troubles: troubles('backup') } : null,
+      proofs: proofs.map(proofView),
+      versions: versions.map((v) => ({ version: v.version, since: iso(v.since) })),
+      activity: count === null ? null : { label: body?.activity?.label ?? 'visites', count },
+    };
   }
 
   // ---------- Notifications ----------
@@ -758,7 +894,7 @@ export class Store {
       ['DELETE FROM probe_day WHERE day <= ?', Math.floor(now / DAY) - KEEP_HISTORY_DAYS],
       ['DELETE FROM history WHERE day <= ?', Math.floor(now / DAY) - KEEP_HISTORY_DAYS],
       ['DELETE FROM activity WHERE hour <= ?', Math.floor(now / HOUR) - 48],
-      ['DELETE FROM outage WHERE to_at IS NOT NULL AND to_at < ?', now - 90 * DAY],
+      ['DELETE FROM outage WHERE to_at IS NOT NULL AND to_at < ?', now - KEEP_HISTORY_DAYS * DAY],
       ['DELETE FROM log WHERE at < ?', now - KEEP_LOG_DAYS * DAY],
       // Le dernier changement reste, même ancien : c'est lui qui dit depuis quand.
       [

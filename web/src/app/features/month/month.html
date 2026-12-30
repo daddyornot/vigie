@@ -1,0 +1,57 @@
+<div class="page">
+  @if (app(); as a) {
+    <div class="actions no-print">
+      <a class="button" [routerLink]="['/applis', a.id]"><app-icon class="back" name="chevron" />{{ a.name }}</a>
+      <a class="button" [routerLink]="[]" [queryParams]="{ mois: before().month }">{{ before().name }}</a>
+      @if (after(); as next) {
+        <a class="button" [routerLink]="[]" [queryParams]="{ mois: next.month }">{{ next.name }}</a>
+      }
+    </div>
+    @if (bill(); as b) {
+      <article [class]="'bill tint-' + a.color">
+        <header>
+          <app-disc [app]="a" />
+          <div class="stack">
+            <h1>{{ b.title }}</h1>
+            @if (b.until) {
+              <p class="muted">{{ b.until }}</p>
+            }
+          </div>
+        </header>
+        <p class="bill-lead">{{ b.lead }}</p>
+        @for (p of b.parts; track p.title) {
+          <section>
+            <h2><app-icon [name]="p.icon" />{{ p.title }}</h2>
+            <p>{{ p.text }}</p>
+            @if (p.rows.length) {
+              <ul>
+                @for (r of p.rows; track $index) {
+                  <li>
+                    <span class="muted">{{ r.when }}</span>
+                    <strong>{{ r.what }}</strong>
+                    <span>{{ r.note }}</span>
+                  </li>
+                }
+              </ul>
+            }
+          </section>
+        }
+        <footer class="muted">Relevé automatiquement par Vigie.</footer>
+      </article>
+      <div class="actions no-print">
+        <button type="button" class="button primary" (click)="print()"><app-icon name="facture" />Imprimer ou enregistrer en PDF</button>
+        <app-action-button label="Copier le texte" busy="Copie…" done="Copié" icon="copy" [state]="copying.step()" (click)="copy()" />
+      </div>
+      <p class="no-print" role="status">{{ message() }}</p>
+    } @else if (data.error()) {
+      <p role="alert">Le bilan n’a pas pu être chargé.</p>
+      <button type="button" class="button start" (click)="data.reload()"><app-icon name="refresh" />Réessayer</button>
+    } @else {
+      <p role="status">Chargement du bilan…</p>
+    }
+  } @else {
+    <h1>Appli introuvable</h1>
+    <p>Elle a peut-être été retirée.</p>
+    <a class="button start" routerLink="/">Revenir à l’accueil</a>
+  }
+</div>

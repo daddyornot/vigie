@@ -33,6 +33,25 @@
 .form p {
   padding-top: 8px;
 }
+.quick,
+.found {
+  max-width: 720px;
+}
+.found.sheet {
+  position: static;
+  background: var(--quiet);
+}
+.more {
+  max-width: 720px;
+}
+.more summary {
+  padding: 10px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.more > * + * {
+  margin-top: 14px;
+}
 .places {
   display: flex;
   flex-direction: column;

@@ -9,6 +9,8 @@
     <p>Ce qui revient de temps en temps et qu’aucune appli ne peut faire à ta place. Vigie te prévient le jour venu.</p>
   }
 
+  <app-proof-list [app]="app()" />
+
   <section class="panel sheet" aria-labelledby="reminder-title">
     <h2 id="reminder-title">{{ editing() ? 'Modifier le rappel' : 'Ajouter un rappel' }}</h2>
     @if (!editing() && ideas().length) {

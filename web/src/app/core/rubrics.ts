@@ -547,6 +547,25 @@ function healthItems(app: AppView, now: number): Item[] {
       trend: true,
     });
   }
+  const c = app.certificate;
+  if (app.healthUrl && c) {
+    const bad = isBad(app, 'health', 'certificate');
+    const until = formatDay(c.to, now);
+    out.push({
+      key: 'certificate',
+      title: 'Certificat',
+      sub: Date.parse(c.to) > now ? `Valable jusqu’au ${until}` : `Expiré le ${until}`,
+      value: '',
+      bad,
+      state: bad ? { text: 'À renouveler', tone: 'bad' } : LEVEL.ok,
+      about: 'Il prouve aux navigateurs que le site est bien le tien. Sans lui, ils bloquent la page. Vigie relit sa date chaque jour.',
+      ...(bad ? { message: whyOf(app, 'health', 'certificate') } : {}),
+      facts: [
+        { label: 'Valable depuis', value: formatDay(c.from, now) },
+        { label: 'Valable jusqu’au', value: until },
+      ],
+    });
+  }
   out.push(...app.places.filter((p) => p.watched).map((p) => placeItem(app, p, now)));
   if (b) {
     const bad = isBad(app, 'health', 'backup');
@@ -621,7 +640,7 @@ function duration(ms: number): string {
 export function statusLine(app: AppView): string {
   switch (app.status) {
     case 'ok':
-      return 'Tout va bien';
+      return app.reportAt ? 'Tout va bien' : 'Le site répond';
     case 'waiting':
       return 'En attente du premier rapport';
     case 'down':
@@ -631,6 +650,12 @@ export function statusLine(app: AppView): string {
     case 'attention':
       return plural(app.points.length, 'point à régler', 'points à régler');
   }
+}
+
+/** De quand datent les nouvelles : du rapport, ou du contrôle externe pour une appli sans rapport. */
+export function newsLine(app: AppView, since: (iso: string) => string): string {
+  if (app.reportAt) return `Rapport ${since(app.reportAt)}`;
+  return app.probe ? `Contrôlée ${since(app.probe.at)}` : 'Aucun rapport reçu';
 }
 
 export const statusTone = (app: AppView): 'good' | 'none' | 'bad' =>
@@ -649,5 +674,9 @@ export function headline(apps: AppView[]): string {
     const staging = apps.every((a) => !a.points.length || a.env === 'staging');
     return `${plural(points, 'point à régler', 'points à régler')}${staging ? ' en staging' : ''}`;
   }
-  return apps.every((a) => a.status === 'waiting') ? 'En attente du premier rapport' : 'Tout va bien';
+  const ok = apps.filter((a) => a.status === 'ok');
+  if (!ok.length) return 'En attente du premier rapport';
+  // « Tout va bien » engage : il faut le rapport de chaque appli, pas seulement un site qui répond.
+  if (ok.every((a) => a.reportAt)) return 'Tout va bien';
+  return ok.some((a) => a.reportAt) ? 'Rien à régler' : ok.length > 1 ? 'Tes sites répondent' : 'Ton site répond';
 }

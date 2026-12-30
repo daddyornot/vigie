@@ -7,10 +7,15 @@ import {
   type AppInput,
   type Connection,
   type Delivery,
+  type Look,
+  type MonthView,
   type Notifications,
   type ReminderInput,
 } from '../../../shared/contract.ts';
 import { hashKey, keyFrom, newKey } from '../domain/keys.ts';
+import type { ReadCertificate } from '../domain/certificate.ts';
+import { lookAt } from '../domain/look.ts';
+import { probeAll, readCertificates, type Fetch } from '../domain/probe.ts';
 import { parseReport, text } from '../domain/report.ts';
 import { parseScript } from '../domain/script.ts';
 import { deliver } from '../notify/channels.ts';
@@ -25,6 +30,9 @@ export interface Deps {
   isOwner: IsOwner;
   now: () => number;
   notifications: NotificationCenter;
+  /** Pour regarder une adresse au moment de l'ajout, sans attendre le prochain passage. */
+  fetch: Fetch;
+  certificate: ReadCertificate;
 }
 
 const MAX_BYTES = 128 * 1024;
@@ -38,6 +46,7 @@ const MAX_PLACES = 10;
 
 const BAD_INPUT = 'Vérifie les noms et les adresses : une adresse commence par https:// et ne sert qu’une fois.';
 const BAD_REMINDER = 'Vérifie le rappel : un titre sans donnée personnelle, un rythme et une date.';
+const BAD_NOTE = 'La note ne doit contenir aucune donnée personnelle, et tenir en 200 caractères.';
 const address = z.url({ protocol: /^https$/ }).max(300);
 const appInput: z.ZodType<AppInput> = z.strictObject({
   name: z.string().trim().min(1).max(40),
@@ -57,6 +66,23 @@ const reminderInput: z.ZodType<ReminderInput> = z.strictObject({
   everyMonths: z.number().int().min(1).max(60),
   dueOn: z.iso.date(),
 });
+
+const lookInput = z.strictObject({ url: address });
+const doneInput = z.strictObject({ note: text(200).nullable() });
+
+function parsed(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
+  }
+}
+
+/** « 2026-12 » : le début du mois et celui du suivant, en UTC. */
+function monthOf(value: string): [number, number] | null {
+  const [, year, month] = /^(20\d\d)-(0[1-9]|1[0-2])$/.exec(value) ?? [];
+  return year && month ? [Date.UTC(Number(year), Number(month) - 1), Date.UTC(Number(year), Number(month))] : null;
+}
 
 export function createApp(deps: Deps): Hono {
   const { store, now, notifications } = deps;
@@ -158,12 +184,34 @@ export function createApp(deps: Deps): Hono {
     (await notifications.disconnect(c.req.param('id'))) ? c.body(null, 204) : c.notFound(),
   );
 
+  app.post('/api/look', async (c) => {
+    const input = lookInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_INPUT }, 400);
+    return c.json<Look>(await lookAt(input.data.url, deps.fetch, deps.certificate, now));
+  });
+
+  app.get('/api/apps/:id/month/:month', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    const month = monthOf(c.req.param('month'));
+    if (!month) return c.json({ error: 'Mois invalide.' }, 400);
+    return c.json<MonthView>(await store.month(found.id, ...month));
+  });
+
   app.post('/api/apps', async (c) => {
     const input = appInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ error: BAD_INPUT }, 400);
     const key = newKey();
     const id = await store.addApp(input.data, await hashKey(key), now());
     return c.json({ id, key }, 201);
+  });
+
+  /** Le premier contrôle, tout de suite après l'ajout. Ensuite, c'est le passage régulier. */
+  app.post('/api/apps/:id/check', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    await Promise.all([probeAll(store, deps.fetch, now, found.id), readCertificates(store, deps.certificate, now, found.id)]);
+    return c.body(null, 204);
   });
 
   app.put('/api/apps/:id', async (c) => {
@@ -203,8 +251,18 @@ export function createApp(deps: Deps): Hono {
   app.post('/api/apps/:id/reminders/:reminder/done', async (c) => {
     const found = await reminderOf(c);
     if (!found) return c.notFound();
-    await store.remindedDone(found.app, found.reminder, now());
+    // Sans corps, comme avant : fait, sans note.
+    const body = await c.req.text();
+    const input = doneInput.safeParse(body ? parsed(body) : { note: null });
+    if (!input.success) return c.json({ error: BAD_NOTE }, 400);
+    await store.remindedDone(found.app, found.reminder, input.data.note, now());
     return c.body(null, 204);
+  });
+
+  app.delete('/api/apps/:id/proofs/:proof', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    const id = Number(c.req.param('proof'));
+    return found && Number.isSafeInteger(id) && (await store.removeProof(found, id, now())) ? c.body(null, 204) : c.notFound();
   });
 
   app.post('/api/apps/:id/reminders/:reminder/later', async (c) => {

@@ -311,7 +311,17 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
         now - d * DAY,
       );
     }
-    for (let d = 29; d >= 1; d--) await store.probed({ id, name: a.input.name, down: false }, true, a.ms, now - d * DAY);
+    const app = { id, name: a.input.name };
+    for (let h = 39 * 24; h >= 24; h--) await store.probed({ ...app, down: false }, true, a.ms, now - h * HOUR);
+    if (a.report === smash) {
+      // De quoi remplir un bilan : une coupure courte, et des rappels déjà faits.
+      const at = now - 15 * DAY - 2 * HOUR;
+      await store.probed({ ...app, down: false }, false, 8000, at);
+      await store.probed({ ...app, down: true }, true, a.ms, at + 10 * MIN);
+      const done = { id: 0, everyMonths: 12 };
+      await store.remindedDone(app, { ...done, title: 'Changer les mots de passe et les clés' }, null, now - 33 * DAY);
+      await store.remindedDone(app, { ...done, title: 'Tester une restauration' }, '4 minutes, rien de perdu', now - 2 * DAY);
+    }
     for (let h = 23; h >= 1; h--) {
       const at = now - h * HOUR;
       const report = a.report(now);
@@ -329,6 +339,8 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
       await deliver(store, a.hash, a.report(at), at);
       await store.probed({ id: a.id, name: a.name, down: false }, true, a.ms, at);
     }
+    for (const t of await store.certificateTargets(at, APPS.length))
+      await store.certified(t, { from: at - 32 * DAY, to: at + 58 * DAY }, at + DAY);
     for (const t of await store.targets())
       if (t.place) await store.placeProbed({ ...t, place: t.place }, t.place.name === OPS.name ? 'gated' : 'ok', 70, at);
   };

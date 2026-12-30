@@ -1,6 +1,6 @@
 import { HttpClient, httpResource } from '@angular/common/http';
 import { computed, inject, linkedSignal, Service, signal } from '@angular/core';
-import type { AppInput, AppView, Point, ReminderInput, State } from '@contract';
+import type { AppInput, AppView, Look, Point, ReminderInput, State } from '@contract';
 import { firstValueFrom, tap } from 'rxjs';
 import { formatAgo, formatWhen } from './format';
 
@@ -58,6 +58,16 @@ export class DashboardStore {
     return this.send(this.http.post<NewKey>('/api/apps', input));
   }
 
+  /** Ce que Vigie voit d'une adresse, sans rien enregistrer. */
+  look(url: string): Promise<Look> {
+    return firstValueFrom(this.http.post<Look>('/api/look', { url }));
+  }
+
+  /** Contrôle une appli tout de suite, sans attendre le prochain passage. */
+  async check(id: string): Promise<void> {
+    await this.send(this.http.post(`/api/apps/${id}/check`, null));
+  }
+
   async update(id: string, input: AppInput): Promise<void> {
     await this.send(this.http.put(`/api/apps/${id}`, input));
   }
@@ -82,8 +92,12 @@ export class DashboardStore {
     await this.send(this.http.put(`/api/apps/${id}/reminders/${reminder}`, input));
   }
 
-  async reminderDone(id: string, reminder: number): Promise<void> {
-    await this.send(this.http.post(`/api/apps/${id}/reminders/${reminder}/done`, null));
+  async reminderDone(id: string, reminder: number, note: string | null): Promise<void> {
+    await this.send(this.http.post(`/api/apps/${id}/reminders/${reminder}/done`, { note }));
+  }
+
+  async removeProof(id: string, proof: number): Promise<void> {
+    await this.send(this.http.delete(`/api/apps/${id}/proofs/${proof}`));
   }
 
   async reminderLater(id: string, reminder: number): Promise<void> {
