@@ -9,6 +9,7 @@ import { hashKey, newKey } from '../src/domain/keys.ts';
 import { parseScript } from '../src/domain/script.ts';
 import { createApp } from '../src/http/app.ts';
 import { sqlite } from '../src/node/sqlite.ts';
+import { NotificationCenter } from '../src/notify/center.ts';
 import { Store } from '../src/store/store.ts';
 import { MIN, NOW } from './helpers.ts';
 
@@ -23,7 +24,8 @@ describe('script vigie', () => {
     store = new Store(sqlite());
     key = newKey();
     id = await store.addApp({ name: 'Phare', color: 'ciel', icon: 'route', healthUrl: null }, await hashKey(key), now);
-    const app = createApp({ store, isOwner: async () => false, now: () => now });
+    const notifications = new NotificationCenter({ store, now: () => now, fetch });
+    const app = createApp({ store, isOwner: async () => false, now: () => now, notifications });
     server = await new Promise((done) => {
       const s = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, () => done(s));
     });

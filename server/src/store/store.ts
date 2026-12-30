@@ -445,6 +445,26 @@ export class Store {
   }
 
   /** Garde la base petite. Les versions restent : il y en a peu et leur date sert longtemps. */
+  /** Réglages chiffrés, par identifiant. */
+  async settings(): Promise<Map<string, string>> {
+    const rows = await this.db.all<{ id: string; sealed: string }>('SELECT id, sealed FROM setting');
+    return new Map(rows.map((r) => [r.id, r.sealed]));
+  }
+
+  async saveSetting(id: string, sealed: string, text: string, now: number): Promise<void> {
+    await this.db.write(
+      ['INSERT INTO setting (id, sealed) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET sealed = excluded.sealed', id, sealed],
+      ['INSERT INTO log (at, text) VALUES (?, ?)', now, text],
+    );
+  }
+
+  async dropSetting(id: string, text: string, now: number): Promise<void> {
+    await this.db.write(
+      ['INSERT INTO log (at, text) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM setting WHERE id = ?)', now, text, id],
+      ['DELETE FROM setting WHERE id = ?', id],
+    );
+  }
+
   async tidy(now: number): Promise<void> {
     await this.db.write(
       ['DELETE FROM probe_day WHERE day <= ?', Math.floor(now / DAY) - KEEP_HISTORY_DAYS],

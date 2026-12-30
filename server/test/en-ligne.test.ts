@@ -49,7 +49,7 @@ function setup(over: {
   return { tools, calls, said, hidden, sent: () => sent, config: () => parse(files['wrangler.local.json']!) };
 }
 
-const ALL = ['ACCESS_TEAM', 'ACCESS_AUD', 'OWNER_EMAILS'];
+const ALL = ['SETTINGS_KEY', 'ACCESS_TEAM', 'ACCESS_AUD', 'OWNER_EMAILS'];
 
 describe('mise en ligne', () => {
   it('ne contient aucun réglage personnel dans le fichier partagé', () => {
@@ -85,7 +85,12 @@ describe('mise en ligne', () => {
       routes: [{ pattern: 'vigie.exemple.fr', custom_domain: true }],
       d1_databases: [{ binding: 'DB', database_id: 'id-vigie' }],
     });
-    expect(s.sent()).toEqual({ ACCESS_TEAM: 'equipe.cloudflareaccess.com', ACCESS_AUD: AUD, OWNER_EMAILS: 'moi@exemple.fr' });
+    expect(s.sent()).toEqual({
+      ACCESS_TEAM: 'equipe.cloudflareaccess.com',
+      ACCESS_AUD: AUD,
+      OWNER_EMAILS: 'moi@exemple.fr',
+      SETTINGS_KEY: expect.stringMatching(/^[0-9a-f]{64}$/) as string,
+    });
   });
 
   it('met à jour sans rien redemander', async () => {
@@ -101,7 +106,9 @@ describe('mise en ligne', () => {
     const s = setup({ answers: null, domain: 'vigie.exemple.fr', databases: ['vigie'], secrets: ['ACCESS_TEAM'] });
     await goOnline(s.tools);
     expect(s.said.join('\n')).toContain('Il manque : ACCESS_AUD, OWNER_EMAILS');
-    expect(s.calls).not.toContain('secret bulk');
-    expect(s.hidden).toEqual(['vigie.exemple.fr', 'id-vigie']);
+    // La clé des réglages se crée toute seule, sans apparaître dans le journal.
+    const { SETTINGS_KEY, ...others } = s.sent() as Record<string, string>;
+    expect(others).toEqual({});
+    expect(s.hidden).toEqual(['vigie.exemple.fr', 'id-vigie', SETTINGS_KEY]);
   });
 });

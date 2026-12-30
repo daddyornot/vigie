@@ -1,12 +1,14 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPlatformProxy } from 'wrangler';
-import type { AppInput, DayView, LogEntry, State } from '../../shared/contract.ts';
+import type { AppInput, DayView, LogEntry, Notifications, State } from '../../shared/contract.ts';
 import { d1 } from '../src/cloudflare/d1.ts';
 import { announce } from '../src/domain/alerts.ts';
-import { probeAll } from '../src/domain/probe.ts';
+import { probeAll, type Fetch } from '../src/domain/probe.ts';
 import { createApp } from '../src/http/app.ts';
 import { migrations, sqlite } from '../src/node/sqlite.ts';
-import type { Message, Notifier } from '../src/notify/notifier.ts';
+import { NotificationCenter } from '../src/notify/center.ts';
+import { startCode } from '../src/notify/telegram.ts';
+import type { Message, Notifier, Settings } from '../src/notify/notifier.ts';
 import type { Db } from '../src/store/db.ts';
 import { Store } from '../src/store/store.ts';
 import { MIN, NOW } from './helpers.ts';
@@ -16,7 +18,7 @@ afterAll(() => proxy.dispose());
 
 /** Une vraie base D1 locale, vidée puis recréée par les mêmes migrations qu'en ligne. */
 async function freshD1(): Promise<Db> {
-  const tables = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'script', 'log', 'app'];
+  const tables = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'script', 'setting', 'log', 'app'];
   await proxy.env.DB.batch(tables.map((t) => proxy.env.DB.prepare(`DROP TABLE IF EXISTS ${t}`)));
   for (const sql of migrations()) {
     const statements = sql
@@ -43,8 +45,16 @@ describe.each([
     owner = true;
     db = await open();
     store = new Store(db);
-    app = createApp({ store, isOwner: async () => owner, now: () => now });
+    reply.mockReset();
+    app = build();
   });
+
+  const reply = vi.fn<Fetch>();
+  const env = { SETTINGS_KEY: 'ab'.repeat(32) };
+  const center = (over: { env?: Settings; extra?: Notifier[] } = {}) =>
+    new NotificationCenter({ store, now: () => now, fetch: reply, env, ...over });
+  const build = (over: Parameters<typeof center>[0] = {}) =>
+    createApp({ store, isOwner: async () => owner, now: () => now, notifications: center(over) });
 
   const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = { 'Sec-Fetch-Site': 'same-origin' }) =>
     app.request(path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -106,6 +116,8 @@ describe.each([
       ['GET', '/api/journal'],
       ['GET', '/api/notifications'],
       ['POST', '/api/notifications/test'],
+      ['PUT', '/api/notifications/telegram'],
+      ['DELETE', '/api/notifications/telegram'],
       ['GET', '/api/apps/x/history'],
       ['POST', '/api/apps'],
       ['DELETE', '/api/apps/x'],
@@ -114,7 +126,7 @@ describe.each([
       ['GET', '/api/inconnu'],
     ] as const)
       expect((await call(m, p)).status, `${m} ${p}`).toBe(401);
-    const broken = createApp({ store, isOwner: () => Promise.reject(new Error('x')), now: () => now });
+    const broken = createApp({ store, isOwner: () => Promise.reject(new Error('x')), now: () => now, notifications: center() });
     expect((await broken.request('/api/state')).status).toBe(401);
   });
 
@@ -362,12 +374,110 @@ describe.each([
 
     it('essaie chaque canal à la demande et dit lequel échoue', async () => {
       const bad: Notifier = { name: 'cassé', send: () => Promise.reject(new Error('réponse 401')) };
-      app = createApp({ store, isOwner: async () => owner, now: () => now, channels: [channel, bad] });
-      expect(await (await call('GET', '/api/notifications')).json()).toEqual({ channels: ['essai', 'cassé'] });
+      app = build({ extra: [channel, bad] });
+      expect(await (await call('GET', '/api/notifications')).json()).toMatchObject({ channels: ['essai', 'cassé'] });
       expect(await (await call('POST', '/api/notifications/test')).json()).toEqual([
         { channel: 'essai', error: null },
         { channel: 'cassé', error: 'réponse 401' },
       ]);
+    });
+  });
+
+  describe('réglage des canaux dans Vigie', () => {
+    const TOKEN = `123456:${'A'.repeat(35)}`;
+    const connect = (id: string, values: unknown) => call('PUT', `/api/notifications/${id}`, values);
+    const seen = async () => (await call('GET', '/api/notifications')).json<Notifications>();
+    const setOf = async (id: string) => (await seen()).setups.find((s) => s.id === id)?.set;
+    /** Un faux Telegram, avec les messages reçus par le robot. */
+    const telegram = (updates: unknown[]) =>
+      reply.mockImplementation(async (url) =>
+        url.endsWith('/getMe') ? Response.json({ result: { username: 'mon_bot' } }) : Response.json({ result: updates }),
+      );
+    const start = (code: string, id: number) => ({ message: { text: `/start ${code}`, chat: { id, type: 'private' } } });
+
+    it('branche Telegram avec le seul jeton, et jamais sur la conversation d’un inconnu', async () => {
+      const code = await startCode(TOKEN);
+      telegram([start('au-hasard', 666), { message: { text: 'coucou', chat: { id: 666, type: 'private' } } }]);
+      expect(await (await connect('telegram', { TELEGRAM_BOT_TOKEN: ` ${TOKEN} ` })).json()).toEqual({
+        done: false,
+        open: `https://t.me/mon_bot?start=${code}`,
+      });
+      expect(await setOf('telegram')).toBeNull();
+
+      telegram([start(code, 42), start('au-hasard', 666)]);
+      expect(await (await connect('telegram', { TELEGRAM_BOT_TOKEN: TOKEN })).json()).toEqual({ done: true });
+      const [url, init] = reply.mock.calls.at(-1)!;
+      expect(url).toBe(`https://api.telegram.org/bot${TOKEN}/sendMessage`);
+      expect(JSON.parse(init.body as string)).toMatchObject({ chat_id: '42' });
+      expect(await seen()).toMatchObject({ channels: ['Telegram'] });
+      expect(await journal()).toContain('Telegram : réglé');
+    });
+
+    it('ne montre ni ne range jamais un jeton en clair', async () => {
+      reply.mockImplementation(async () => new Response('ok'));
+      await connect('ntfy', { NTFY_URL: 'https://ntfy.example/sujet-secret', NTFY_TOKEN: 'tk_secret' });
+      const kept = JSON.stringify([await seen(), await journal(), await db.all('SELECT * FROM setting')]);
+      expect(await setOf('ntfy')).toBe('here');
+      expect(kept).not.toMatch(/sujet-secret|tk_secret/);
+    });
+
+    it('n’enregistre rien si la saisie est fausse ou si l’essai échoue', async () => {
+      const why = async (id: string, values: unknown) => {
+        const r = await connect(id, values);
+        return [r.status, (await r.json<{ error: string }>()).error];
+      };
+      expect(await why('telegram', { TELEGRAM_BOT_TOKEN: '123' })).toEqual([422, expect.stringContaining('incomplet')]);
+      expect(await why('ntfy', {})).toEqual([422, expect.stringContaining('https://serveur/sujet')]);
+      expect(reply).not.toHaveBeenCalled();
+      for (const [status, text] of [
+        [401, 'ne reconnaît pas ce jeton'],
+        [409, 'sert déjà ailleurs'],
+      ] as const) {
+        reply.mockImplementation(async () => new Response(null, { status }));
+        expect(await why('telegram', { TELEGRAM_BOT_TOKEN: TOKEN })).toEqual([422, expect.stringContaining(text)]);
+      }
+      reply.mockImplementation(async () => new Response(null, { status: 403 }));
+      expect(await why('ntfy', { NTFY_URL: 'https://ntfy.example/x' })).toEqual([422, expect.stringContaining('réponse 403')]);
+      expect((await connect('pigeon', {})).status).toBe(404);
+      expect((await connect('ntfy', { NTFY_URL: 3 })).status).toBe(400);
+      expect(await db.all('SELECT * FROM setting')).toEqual([]);
+    });
+
+    it('fait passer ses réglages avant ceux de l’hébergeur, et y revient une fois retirés', async () => {
+      reply.mockImplementation(async () => new Response('ok'));
+      app = build({ env: { ...env, NTFY_URL: 'https://ntfy.example/serveur' } });
+      const topic = async () => {
+        await call('POST', '/api/notifications/test');
+        return (JSON.parse(reply.mock.calls.at(-1)![1].body as string) as { topic: string }).topic;
+      };
+      expect(await setOf('ntfy')).toBe('server');
+      expect(await topic()).toBe('serveur');
+      await connect('ntfy', { NTFY_URL: 'https://ntfy.example/ici' });
+      expect(await topic()).toBe('ici');
+      expect((await call('DELETE', '/api/notifications/ntfy')).status).toBe(204);
+      expect(await topic()).toBe('serveur');
+    });
+
+    it('le dit quand un réglage n’est plus lisible, au lieu de se taire', async () => {
+      reply.mockImplementation(async () => new Response('ok'));
+      await connect('ntfy', { NTFY_URL: 'https://ntfy.example/x' });
+      app = build({ env: { SETTINGS_KEY: 'cd'.repeat(32) } });
+      expect(await setOf('ntfy')).toBe('broken');
+      expect(await (await call('POST', '/api/notifications/test')).json()).toEqual([
+        { channel: 'ntfy', error: expect.stringContaining('illisible') as string },
+      ]);
+      app = build({ env: {} });
+      expect(await seen()).toMatchObject({ canSave: false });
+      expect((await connect('ntfy', { NTFY_URL: 'https://ntfy.example/x' })).status).toBe(422);
+    });
+
+    it('envoie le signal de vie sans le compter comme un canal', async () => {
+      reply.mockImplementation(async () => new Response('ok'));
+      await connect('heartbeat', { HEARTBEAT_URL: 'https://hc.example/abc' });
+      reply.mockClear();
+      await center().beat();
+      expect(reply.mock.calls.map(([url]) => url)).toEqual(['https://hc.example/abc']);
+      expect((await seen()).channels).toEqual([]);
     });
   });
 
