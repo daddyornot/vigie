@@ -46,6 +46,7 @@ final class ScheduledSource implements Part {
 
     @Override
     public void report(VigieReport report) {
+        batches.get().forEach(batch -> report.job(VigieReport.toId(batch)).fromJournal());
         Map<List<String>, String> batchByWords = batches.get().collect(Collectors.toMap(Names::words, n -> n, (a, b) -> a));
         Map<String, List<ScheduledTask>> byName = holders.get()
                 .flatMap(h -> h.getScheduledTasks().stream())

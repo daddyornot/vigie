@@ -141,6 +141,7 @@ public final class VigieReport {
         private final Map<String, Object> fields = new LinkedHashMap<>();
         /** Rend le passage qui doit suivre un instant donné. */
         private UnaryOperator<Instant> expected;
+        private boolean fromJournal;
 
         private Job() {}
 
@@ -196,6 +197,12 @@ public final class VigieReport {
             return this;
         }
 
+        /** Son dernier passage vient d'un journal : sans état, c'est que ce journal n'a pas pu être lu. */
+        Job fromJournal() {
+            fromJournal = true;
+            return this;
+        }
+
         public Job duration(Duration duration) {
             return set("durationMs", Math.max(0, duration.toMillis()));
         }
@@ -216,16 +223,18 @@ public final class VigieReport {
         private void complete(Job other) {
             fields.putAll(other.fields);
             if (other.expected != null) expected = other.expected;
+            fromJournal |= other.fromJournal;
         }
 
         /**
          * Le passage attendu se compte depuis le dernier, pas depuis maintenant : sinon un passage manqué serait aussitôt
-         * remplacé par le suivant, et personne ne le verrait.
+         * remplacé par le suivant, et personne ne le verrait. Si le dernier n'a pas pu être lu, rien n'est attendu : compter
+         * depuis le démarrage annoncerait un retard qui n'existe pas.
          */
         private Map<String, Object> write(String id, Instant startedAt) {
             var out = fields("id", id, "label", text(id, 80), "state", name(JobState.UNKNOWN));
             out.putAll(fields);
-            if (expected != null) {
+            if (expected != null && (!fromJournal || fields.containsKey("state"))) {
                 var next = date(expected.apply(fields.get("lastAt") instanceof String at ? Instant.parse(at) : startedAt));
                 if (next == null) out.remove("nextAt");
                 else out.put("nextAt", next);
