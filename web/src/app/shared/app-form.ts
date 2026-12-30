@@ -10,8 +10,8 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { form, FormField, maxLength, pattern, required, submit } from '@angular/forms/signals';
-import { COLORS, ENVS, ICONS, type AppInput, type AppView, type Color, type Env } from '@contract';
+import { applyEach, form, FormField, maxLength, pattern, required, submit, validate } from '@angular/forms/signals';
+import { COLORS, ENVS, ICONS, type AppInput, type AppView, type Color, type Env, type PlaceInput } from '@contract';
 import { Action, seen } from '../core/action';
 import { DashboardStore } from '../core/dashboard-store';
 import { ENV_NAME } from '../core/env';
@@ -22,7 +22,12 @@ import { Icon } from './icon';
 import { StatusLine } from './status-line';
 
 /** Tout ce que l'écran sait d'une appli, sauf sa clé. */
-type Draft = AppInput & { healthUrl: string; env: Env };
+type Draft = AppInput & { healthUrl: string; env: Env; places: PlaceInput[] };
+
+/** Comme le serveur. */
+const MAX_PLACES = 10;
+const HTTPS = /^https:\/\/[^\s/]+\.[^\s]+$/;
+const NOT_HTTPS = { message: 'L’adresse doit commencer par https://' };
 
 /** Nom, environnement, couleur, icône et adresse d'une appli, avec leur aperçu. Sert à l'ajout comme à la modification. */
 @Component({
@@ -56,7 +61,19 @@ export class AppForm {
     required(app.name, { message: 'Donne un nom à l’appli.' });
     pattern(app.name, /\S/, { message: 'Donne un nom à l’appli.' });
     maxLength(app.name, 40, { message: '40 caractères au plus.' });
-    pattern(app.healthUrl, /^https:\/\/[^\s/]+\.[^\s]+$/, { message: 'L’adresse doit commencer par https://' });
+    pattern(app.healthUrl, HTTPS, NOT_HTTPS);
+    applyEach(app.places, (place) => {
+      required(place.name, { message: 'Donne un nom à cette adresse.' });
+      pattern(place.name, /\S/, { message: 'Donne un nom à cette adresse.' });
+      maxLength(place.name, 40, { message: '40 caractères au plus.' });
+      required(place.url, { message: 'Indique l’adresse, ou retire-la.' });
+      pattern(place.url, HTTPS, NOT_HTTPS);
+      validate(place.url, ({ value, valueOf }) =>
+        value() && valueOf(app.places).filter((p) => p.url.trim() === value().trim()).length > 1
+          ? { kind: 'double', message: 'Cette adresse est déjà dans la liste.' }
+          : undefined,
+      );
+    });
   });
   protected readonly name = computed(() => this.model().name.trim() || 'Sans nom');
   protected readonly sending = new Action();
@@ -68,8 +85,34 @@ export class AppForm {
   private initial(): Draft {
     const app = this.app();
     return app
-      ? { name: app.name, color: app.color, icon: app.icon, healthUrl: app.healthUrl ?? '', env: app.env }
-      : { name: '', color: COLORS.find((c) => !this.taken(c)) ?? COLORS[0], icon: 'tasse', healthUrl: '', env: 'production' };
+      ? {
+          name: app.name,
+          color: app.color,
+          icon: app.icon,
+          healthUrl: app.healthUrl ?? '',
+          env: app.env,
+          places: app.places.map(({ name, url, watched, ops }) => ({ name, url, watched, ops })),
+        }
+      : { name: '', color: COLORS.find((c) => !this.taken(c)) ?? COLORS[0], icon: 'tasse', healthUrl: '', env: 'production', places: [] };
+  }
+
+  protected readonly canAdd = computed(() => this.model().places.length < MAX_PLACES);
+
+  /** La première est le plus souvent l'espace d'exploitation : elle est déjà remplie comme telle. */
+  protected addPlace(): void {
+    this.model.update((m) => {
+      const ops = !m.places.some((p) => p.ops);
+      return { ...m, places: [...m.places, { name: ops ? 'Espace d’exploitation' : '', url: '', watched: true, ops }] };
+    });
+  }
+
+  protected removePlace(index: number): void {
+    this.model.update((m) => ({ ...m, places: m.places.filter((_, i) => i !== index) }));
+  }
+
+  /** Un seul espace d'exploitation par appli : en choisir un libère l'autre. */
+  protected chooseOps(index: number, on: boolean): void {
+    this.model.update((m) => ({ ...m, places: m.places.map((p, i) => ({ ...p, ops: on && i === index })) }));
   }
 
   protected taken(color: Color): boolean {
@@ -85,7 +128,12 @@ export class AppForm {
       await submit(this.fields, async () => {
         const m = this.model();
         try {
-          await this.save()({ ...m, name: m.name.trim(), healthUrl: m.healthUrl.trim() || null });
+          await this.save()({
+            ...m,
+            name: m.name.trim(),
+            healthUrl: m.healthUrl.trim() || null,
+            places: m.places.map((p) => ({ ...p, name: p.name.trim(), url: p.url.trim() })),
+          });
           this.refusal.set('');
         } catch {
           this.refusal.set('Échec');

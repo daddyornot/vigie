@@ -8,7 +8,8 @@
   height: 52px;
 }
 .tinted .tab.on,
-.app-title .button {
+.app-title .button,
+.tinted app-links .button {
   background: var(--surface);
 }
 .tabs {
@@ -361,6 +362,22 @@
 .trend details .facts {
   max-height: 260px;
   overflow: auto;
+}
+
+.reminder {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-width: 0;
+}
+.reminder > .stack {
+  flex: 1 1 260px;
+}
+.reminder .button:not(.primary) {
+  background: var(--raised);
 }
 
 .notifications {

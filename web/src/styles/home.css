@@ -92,6 +92,12 @@
 .card .fold-in > :first-child {
   padding-top: 22px;
 }
+.card app-links .button {
+  background: var(--surface);
+}
+.card app-links:not(:empty) {
+  padding: 14px 0 6px;
+}
 .card .rubrics {
   padding-top: 18px;
 }

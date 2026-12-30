@@ -3,7 +3,7 @@
 Vigie prévient quand un problème apparaît, puis quand il est réglé. Jamais de répétition entre les deux.
 
 - Un problème doit être vu à **deux passages de suite** : le message arrive 5 à 10 minutes après le début. Un redémarrage ne réveille personne.
-- Appli qui ne répond plus : urgent. Tâche en échec ou en retard, sauvegarde en retard, plus de nouvelles : normal. Problème réglé : discret.
+- Appli qui ne répond plus : urgent. Autre adresse qui ne répond plus, tâche en échec ou en retard, sauvegarde en retard, rappel à faire, plus de nouvelles : normal. Problème réglé : discret.
 - Un point mineur (à surveiller) reste dans Vigie, sans message.
 - Un seul message par appli et par passage, même avec plusieurs problèmes.
 

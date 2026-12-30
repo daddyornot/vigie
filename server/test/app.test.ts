@@ -30,6 +30,8 @@ async function freshD1(): Promise<Db> {
     'script',
     'setting',
     'item_state',
+    'place',
+    'reminder',
     'log',
     'app',
   ];
@@ -137,6 +139,10 @@ describe.each([
       ['DELETE', '/api/apps/x'],
       ['PUT', '/api/apps/x'],
       ['POST', '/api/apps/x/key'],
+      ['POST', '/api/apps/x/reminders'],
+      ['PUT', '/api/apps/x/reminders/1'],
+      ['POST', '/api/apps/x/reminders/1/done'],
+      ['DELETE', '/api/apps/x/reminders/1'],
       ['GET', '/api/inconnu'],
     ] as const)
       expect((await call(m, p)).status, `${m} ${p}`).toBe(401);
@@ -575,6 +581,116 @@ describe.each([
       () => now,
     );
     expect((await view())[0]!.status).toBe('down');
+  });
+
+  describe('autres adresses', () => {
+    const OPS = { name: 'Espace d’exploitation', url: 'https://ops.example/', watched: true, ops: true };
+    const HELP = { name: 'Aide', url: 'https://aide.example/', watched: false, ops: false };
+    /** Ce que répond chaque adresse ; 200 par défaut. */
+    const pass = async (codes: Record<string, number> = {}) => {
+      const asked: string[] = [];
+      await probeAll(
+        store,
+        async (url) => {
+          asked.push(url);
+          return new Response(null, { status: codes[url] ?? 200 });
+        },
+        () => now,
+      );
+      now += 5 * MIN;
+      return asked;
+    };
+
+    it('contrôle chacune à part, sans dire l’appli en panne', async () => {
+      const { key } = await add({ places: [OPS, HELP] });
+      await send(key);
+      expect((await view())[0]!.places).toEqual([
+        { ...OPS, id: 'espace-d-exploitation', probe: null },
+        { ...HELP, id: 'aide', probe: null },
+      ]);
+      expect(await pass()).toEqual([INPUT.healthUrl, OPS.url]);
+      await pass({ [OPS.url]: 500 });
+      await send(key);
+      const [a] = await view();
+      expect(a).toMatchObject({ status: 'attention', uptime: 1, probe: { ok: true }, outages: [] });
+      expect(a!.points.map((p) => [p.key, p.weight])).toEqual([['place:espace-d-exploitation', 2]]);
+      await pass();
+      expect((await view())[0]!.changes.map((c) => c.state)).toEqual(['ok', 'bad', 'ok']);
+      expect((await journal()).filter((t) => t.startsWith('Espace'))).toEqual([
+        'Espace d’exploitation : répond de nouveau',
+        'Espace d’exploitation : ne répond plus',
+      ]);
+    });
+
+    it('accepte une page de connexion, en disant que Vigie ne voit pas derrière', async () => {
+      await add({ places: [OPS] });
+      for (const status of [302, 401, 403]) {
+        await pass({ [OPS.url]: status });
+        expect((await view())[0]!.places[0]!.probe).toMatchObject({ ok: true, gated: true });
+      }
+      await pass({ [OPS.url]: 404 });
+      expect((await view())[0]!.places[0]!.probe).toMatchObject({ ok: false, gated: false });
+    });
+
+    it('renommée, une adresse garde son contrôle ; changée, elle repart de zéro', async () => {
+      const { id } = await add({ places: [OPS] });
+      await pass();
+      const put = (places?: AppInput['places']) => call('PUT', `/api/apps/${id}`, { ...INPUT, ...(places ? { places } : {}) });
+      const place = async () => (await view())[0]!.places[0];
+      await put([{ ...OPS, name: 'Admin' }]);
+      expect(await place()).toMatchObject({ id: 'espace-d-exploitation', name: 'Admin', probe: { ok: true } });
+      await put();
+      expect(await place()).toMatchObject({ name: 'Admin' });
+      await put([{ ...OPS, url: 'https://ailleurs.example/' }]);
+      expect(await place()).toMatchObject({ probe: null });
+      expect((await view())[0]!.changes).toEqual([]);
+      await put([]);
+      expect((await view())[0]!.places).toEqual([]);
+    });
+
+    it('oublie la réponse d’une adresse retirée pendant le contrôle', async () => {
+      const { id } = await add({ healthUrl: null, places: [OPS] });
+      const [target] = await store.targets();
+      await call('PUT', `/api/apps/${id}`, { ...INPUT, places: [] });
+      await store.placeProbed({ ...target!, place: target!.place! }, 'none', 1, now);
+      expect(await db.all('SELECT * FROM item_state')).toEqual([]);
+      expect(await journal()).not.toContain('Espace d’exploitation : ne répond plus');
+    });
+
+    it.each([
+      [[OPS, { ...HELP, url: OPS.url }]],
+      [[OPS, { ...HELP, ops: true }]],
+      [[{ ...OPS, url: 'http://ops.example' }]],
+      [[{ ...OPS, name: '' }]],
+    ])('refuse des adresses mal remplies', async (places) => {
+      expect((await call('POST', '/api/apps', { ...INPUT, places })).status).toBe(400);
+    });
+  });
+
+  it('rappelle une échéance, puis la reporte une fois faite', async () => {
+    const { id, key } = await add();
+    const path = `/api/apps/${id}/reminders`;
+    const input = { title: 'Tester une restauration', everyMonths: 3, dueOn: '2026-12-24' };
+    expect((await call('POST', path, input)).status).toBe(201);
+    await send(key);
+    const [a] = await view();
+    expect(a).toMatchObject({ status: 'attention', reminders: [{ ...input, doneAt: null }] });
+    expect(a!.points[0]).toMatchObject({ rubric: 'reminders', title: input.title, why: 'À faire aujourd’hui.' });
+    const one = `${path}/${a!.reminders[0]!.id}`;
+    const other = await add({ name: 'Zénith' });
+    expect((await call('POST', one.replace(id, other.id) + '/done')).status).toBe(404);
+    expect((await call('POST', `${one}/done`)).status).toBe(204);
+    expect((await view())[0]).toMatchObject({
+      status: 'ok',
+      reminders: [{ dueOn: '2027-03-24', doneAt: new Date(now).toISOString() }],
+    });
+    expect((await call('PUT', one, { ...input, dueOn: '2027-01-02' })).status).toBe(204);
+    expect((await view())[0]!.reminders[0]!.dueOn).toBe('2027-01-02');
+    for (const bad of [{ title: 'Voir lea@exemple.fr' }, { everyMonths: 0 }, { dueOn: '2026-02-30' }])
+      expect((await call('POST', path, { ...input, ...bad })).status).toBe(400);
+    expect((await call('DELETE', one)).status).toBe(204);
+    expect((await view())[0]!.reminders).toEqual([]);
+    expect((await journal()).slice(0, 2)).toEqual(['Rappel retiré : Tester une restauration', 'Rappel modifié : Tester une restauration']);
   });
 
   it('retire une appli et toutes ses données, en gardant sa trace au journal', async () => {

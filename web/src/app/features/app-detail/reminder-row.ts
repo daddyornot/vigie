@@ -1,0 +1,88 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import type { AppView, ReminderView } from '@contract';
+import { Action } from '../../core/action';
+import { DashboardStore } from '../../core/dashboard-store';
+import { formatDay } from '../../core/format';
+import { rhythmName } from '../../core/reminders';
+import { ActionButton } from '../../shared/action-button';
+import { ConfirmDialog } from '../../shared/confirm-dialog';
+import { StatusLine } from '../../shared/status-line';
+
+/** Un rappel : quand il revient, et de quoi dire que c'est fait. */
+@Component({
+  selector: 'app-reminder-row',
+  imports: [ActionButton, ConfirmDialog, StatusLine],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'reminder' },
+  template: `
+    <span class="stack">
+      <strong>{{ reminder().title }}</strong>
+      @if (due(); as why) {
+        <app-status-line tone="bad" [text]="why" />
+      }
+      <small>{{ when() }}</small>
+      <small>{{ last() }}</small>
+    </span>
+    <span class="actions">
+      <app-action-button icon="check" label="C’est fait" done="Noté" [primary]="!!due()" [state]="finishing.step()" (click)="finish()" />
+      <button type="button" class="button" (click)="edit.emit()">
+        Modifier<span class="sr-only"> {{ reminder().title }}</span>
+      </button>
+      <button type="button" class="button" (click)="ask.open()">
+        Retirer<span class="sr-only"> {{ reminder().title }}</span>
+      </button>
+    </span>
+    @if (failure()) {
+      <p role="alert">{{ failure() }}</p>
+    }
+    <app-confirm-dialog
+      #ask
+      [question]="'Retirer le rappel « ' + reminder().title + ' » ?'"
+      effect="Vigie ne te le rappellera plus."
+      action="Retirer le rappel"
+      (confirmed)="remove()"
+    />
+  `,
+})
+export class ReminderRow {
+  private readonly store = inject(DashboardStore);
+  readonly app = input.required<AppView>();
+  readonly reminder = input.required<ReminderView>();
+  readonly edit = output();
+
+  protected readonly finishing = new Action();
+  protected readonly failure = signal('');
+  /** C'est le serveur qui juge l'échéance passée. */
+  protected readonly due = computed(() => this.app().points.find((p) => p.key === `reminder:${this.reminder().id}`)?.why ?? '');
+  protected readonly when = computed(() => {
+    const { everyMonths, dueOn } = this.reminder();
+    return `${rhythmName(everyMonths)}, ${this.due() ? 'prévu' : 'prochaine fois'} le ${this.day(`${dueOn}T12:00:00Z`)}`;
+  });
+  protected readonly last = computed(() => {
+    const { doneAt } = this.reminder();
+    return doneAt ? `Fait le ${this.day(doneAt)}` : 'Jamais fait depuis son ajout';
+  });
+
+  private day(iso: string): string {
+    return formatDay(iso, this.store.now());
+  }
+
+  protected finish(): Promise<void> {
+    return this.run(() => this.finishing.run(() => this.store.reminderDone(this.app().id, this.reminder().id)));
+  }
+
+  protected remove(): Promise<void> {
+    return this.run(() =>
+      this.store.removeReminder(this.app().id, this.reminder().id).then(
+        () => true,
+        () => false,
+      ),
+    );
+  }
+
+  private async run(work: () => Promise<boolean>): Promise<void> {
+    if (this.finishing.step() === 'busy') return;
+    this.failure.set('');
+    if (!(await work())) this.failure.set('L’action n’a pas abouti. Réessaie dans un instant.');
+  }
+}

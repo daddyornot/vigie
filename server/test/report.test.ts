@@ -82,6 +82,20 @@ describe('parseReport', () => {
     expect(!r.ok && r.why).not.toContain('lea');
   });
 
+  it('n’accepte qu’un chemin comme page, jamais un site', () => {
+    const send = (jobs: string) => parseReport(JSON.stringify({ v: 1, version: '1', pages: { jobs } }));
+    expect(send('/exploitation/taches?tri=date#echecs').ok).toBe(true);
+    for (const bad of [
+      'https://ailleurs.example',
+      '//ailleurs.example',
+      '/\\ailleurs.example',
+      'javascript:alert(1)',
+      '',
+      '/lea@exemple.fr',
+    ])
+      expect(send(bad), bad).toEqual({ ok: false, why: 'pages.jobs : chemin invalide' });
+  });
+
   it('refuse ce qui n’est pas du JSON', () => {
     expect(parseReport('{')).toMatchObject({ ok: false });
   });

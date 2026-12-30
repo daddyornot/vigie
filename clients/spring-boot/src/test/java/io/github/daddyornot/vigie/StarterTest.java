@@ -159,10 +159,10 @@ class StarterTest {
     @Test
     void sansCleNiHttpsRienNePart() {
         for (var properties : List.of(
-                new VigieProperties("https://vigie.example", " ", null, null, null, null),
-                new VigieProperties("http://vigie.example", "cle", null, null, null, null),
-                new VigieProperties(null, "cle", null, null, null, null),
-                new VigieProperties("pas une adresse", "cle", null, null, null, null))) {
+                new VigieProperties("https://vigie.example", " ", null, null, null, null, null),
+                new VigieProperties("http://vigie.example", "cle", null, null, null, null, null),
+                new VigieProperties(null, "cle", null, null, null, null, null),
+                new VigieProperties("pas une adresse", "cle", null, null, null, null, null))) {
             var sender = new VigieSender(properties, null);
             sender.start();
             assertThat(sender.isRunning()).isFalse();
@@ -179,7 +179,7 @@ class StarterTest {
             e.close();
         });
         other.start();
-        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null);
+        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null);
         var writer = new ReportWriter("1", java.time.Instant.now(), List::of, java.util.Set.of());
         var sender = new VigieSender(properties, writer, Duration.ZERO, Duration.ofMillis(50));
         sender.start();

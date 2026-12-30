@@ -6,6 +6,7 @@
 
 - **Voir** : pannes, sauvegardes, tâches planifiées, versions, chiffres clés.
 - **Être prévenu** : ntfy ou Telegram, un message quand ça casse, un quand c'est réglé.
+- **Aller au bon endroit** : un lien vers chaque site et son espace d'exploitation, et des rappels pour ce qui revient de temps en temps.
 - **Rester tranquille** : Vigie n'entre jamais dans tes serveurs. Tes applis lui envoient un petit rapport, sans donnée personnelle.
 
 Chacun installe la sienne, gratuitement, sur son compte Cloudflare.

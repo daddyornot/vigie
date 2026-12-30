@@ -171,7 +171,7 @@ describe('Vigie', () => {
     // La page n'est « stable » qu'une fois la réponse reçue : on laisse seulement partir la requête.
     await sent();
     const request = http.expectOne('/api/apps');
-    expect(request.request.body).toEqual({ name: 'Phare', color: 'terre', icon: 'tasse', healthUrl: null, env: 'production' });
+    expect(request.request.body).toEqual({ name: 'Phare', color: 'terre', icon: 'tasse', healthUrl: null, env: 'production', places: [] });
     request.flush({ id: 'phare', key: 'vigie_abc' });
     await sent();
     http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
@@ -207,6 +207,7 @@ describe('Vigie', () => {
       icon: 'route',
       healthUrl: 'https://phare.example/health',
       env: 'production',
+      places: [],
     });
     request.flush(null);
     await sent();
@@ -215,6 +216,54 @@ describe('Vigie', () => {
     await vi.waitFor(() => {
       expect(TestBed.inject(Router).url).toBe('/applis/phare/link');
     }, 2000);
+  });
+
+  it('mène du détail d’un point à la bonne page de l’espace d’exploitation', async () => {
+    const app = appView({
+      status: 'attention',
+      places: [{ id: 'ops', name: 'Exploitation', url: 'https://ops.example', watched: false, ops: true, probe: null }],
+      report: { v: 1, version: '1', pages: { jobs: '/taches' }, jobs: [{ id: 'relance', label: 'Relances', state: 'failed' }] },
+      points: [{ appId: 'phare', rubric: 'jobs', key: 'relance', title: 'Relances', why: 'Échec', weight: 2 }],
+    });
+    await show([app], '/applis/phare/jobs?voir=relance');
+    expect(element('.sheet a[target=_blank]').getAttribute('href')).toBe('https://ops.example/taches');
+    expect([...(page.nativeElement as HTMLElement).querySelectorAll('.page > app-links a')].map((a) => a.getAttribute('href'))).toEqual([
+      'https://phare.example',
+      'https://ops.example',
+    ]);
+  });
+
+  it('coche un rappel, et en ajoute un depuis une idée', async () => {
+    const sent = () => new Promise((done) => setTimeout(done));
+    const reminder = { id: 7, title: 'Relire les accès', everyMonths: 6, dueOn: '2026-12-20', doneAt: null };
+    const app = appView({
+      status: 'attention',
+      reminders: [reminder],
+      points: [
+        { appId: 'phare', rubric: 'reminders', key: 'reminder:7', title: 'Relire les accès', why: 'À faire depuis 4 jours.', weight: 2 },
+      ],
+    });
+    await show([app], '/applis/phare/reminders');
+    expect(element('.reminder').textContent).toContain('À faire depuis 4 jours.');
+    element('.reminder app-action-button button').click();
+    await sent();
+    http.expectOne({ method: 'POST', url: '/api/apps/phare/reminders/7/done' }).flush(null);
+    await sent();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView({ reminders: [{ ...reminder, dueOn: '2027-06-24', doneAt: NOW }] })] });
+    await page.whenStable();
+    expect(element('.reminder').textContent).not.toContain('À faire');
+
+    element('[aria-label="Idées"] button').click();
+    await page.whenStable();
+    element('form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await sent();
+    const request = http.expectOne('/api/apps/phare/reminders');
+    expect(request.request.body).toEqual({ title: 'Relire le registre des traitements', everyMonths: 12, dueOn: '2027-01-23' });
+    request.flush(null);
+    await sent();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
+    await page.whenStable();
+    expect((element('#reminder-what') as HTMLInputElement).value).toBe('');
   });
 
   it('garde la nouvelle clé à l’écran quand l’état se rafraîchit', async () => {

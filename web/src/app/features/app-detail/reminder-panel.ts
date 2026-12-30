@@ -1,0 +1,88 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, untracked } from '@angular/core';
+import { form, FormField, maxLength, pattern, required, submit } from '@angular/forms/signals';
+import type { AppView, ReminderView } from '@contract';
+import { Action } from '../../core/action';
+import { DashboardStore } from '../../core/dashboard-store';
+import { IDEAS, RHYTHMS, rhythmName } from '../../core/reminders';
+import { ActionButton } from '../../shared/action-button';
+import { ReminderRow } from './reminder-row';
+
+/** Le rythme en texte : c'est ce que rend un bouton radio. */
+interface Draft {
+  title: string;
+  everyMonths: string;
+  dueOn: string;
+}
+
+/** Les rappels d'une appli, et de quoi en ajouter ou en changer un. */
+@Component({
+  selector: 'app-reminder-panel',
+  imports: [ActionButton, FormField, ReminderRow],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './reminder-panel.html',
+})
+export class ReminderPanel {
+  private readonly store = inject(DashboardStore);
+  readonly app = input.required<AppView>();
+
+  protected readonly rhythms = RHYTHMS.map((m) => ({ value: String(m), name: rhythmName(m) }));
+  private readonly appId = computed(() => this.app().id);
+  /** Le rappel en cours de modification. Sans lui, le formulaire en ajoute un. */
+  protected readonly editing = linkedSignal<string, ReminderView | null>({ source: this.appId, computation: () => null });
+  protected readonly model = linkedSignal<string, Draft>({
+    // Une actualisation ne doit pas effacer la saisie en cours.
+    source: () => `${this.appId()} ${this.editing()?.id ?? ''}`,
+    computation: () => untracked(() => this.initial()),
+  });
+  protected readonly fields = form(this.model, (r) => {
+    required(r.title, { message: 'Dis ce qu’il faut faire.' });
+    pattern(r.title, /\S/, { message: 'Dis ce qu’il faut faire.' });
+    maxLength(r.title, 80, { message: '80 caractères au plus.' });
+    required(r.dueOn, { message: 'Choisis une date.' });
+  });
+  protected readonly ideas = computed(() => IDEAS.filter((i) => !this.app().reminders.some((r) => r.title === i.title)));
+  protected readonly sending = new Action();
+  protected readonly failure = signal('');
+
+  private initial(): Draft {
+    const r = this.editing();
+    if (r) return { title: r.title, everyMonths: String(r.everyMonths), dueOn: r.dueOn };
+    return { title: '', everyMonths: '12', dueOn: new Date(this.store.now() + 30 * 86_400_000).toISOString().slice(0, 10) };
+  }
+
+  /** Le formulaire est sous la liste : on y va. */
+  protected edit(reminder: ReminderView): void {
+    this.editing.set(reminder);
+    this.fields.title().focusBoundControl();
+  }
+
+  protected use(idea: (typeof IDEAS)[number]): void {
+    this.model.update((m) => ({ ...m, title: idea.title, everyMonths: String(idea.everyMonths) }));
+  }
+
+  protected async send(event: Event): Promise<void> {
+    event.preventDefault();
+    this.failure.set('');
+    const result = { kept: false };
+    const kept = await this.sending.run(async () => {
+      await submit(this.fields, async () => {
+        const { title, everyMonths, dueOn } = this.model();
+        const input = { title: title.trim(), everyMonths: Number(everyMonths), dueOn };
+        const known = this.editing();
+        try {
+          await (known ? this.store.updateReminder(this.appId(), known.id, input) : this.store.addReminder(this.appId(), input));
+          result.kept = true;
+        } catch {
+          this.failure.set('Rien n’est enregistré. Le titre ne doit contenir aucune donnée personnelle.');
+        }
+      });
+      if (!result.kept) throw new Error('Rien n’est enregistré');
+    });
+    if (!kept) {
+      this.fields().errorSummary()[0]?.fieldTree().focusBoundControl();
+      return;
+    }
+    this.editing.set(null);
+    this.fields().reset(this.initial());
+  }
+}

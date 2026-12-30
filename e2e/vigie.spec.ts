@@ -21,6 +21,8 @@ test('aucun écran ne déborde en largeur', async ({ page }) => {
     '/applis/smash/modifier',
     '/applis/smash/clients?voir=montclair',
     '/applis/smash/link',
+    '/applis/smash/reminders',
+    '/applis/smash/health?voir=place:espace-d-exploitation',
     '/applis/la-boutique/jobs?voir=reminders',
     '/applis/la-boutique-2/jobs',
     '/applis/la-boutique-2/health?voir=check:disk',
@@ -80,6 +82,52 @@ test('ajoute une appli, la renomme, puis la retire après confirmation', async (
   await page.getByRole('dialog').getByRole('button', { name: 'Retirer de Vigie' }).click();
   await expect(page).toHaveURL('/');
   await expect(page.getByRole('heading', { name })).toHaveCount(0);
+});
+
+test('une autre adresse s’ajoute, se contrôle et devient un lien', async ({ page }, info) => {
+  const name = `Liens ${info.project.name}`;
+  await page.goto('/ajouter');
+  await page.getByLabel('Nom', { exact: true }).fill(name);
+  await page.getByRole('button', { name: 'Ajouter une adresse' }).click();
+  await expect(page.getByLabel('Nom de l’adresse')).toHaveValue('Espace d’exploitation');
+  await expect(page.getByLabel('Les points à régler y mènent')).toBeChecked();
+  await page.getByRole('button', { name: 'Ajouter l’appli' }).click();
+  await expect(page.getByLabel('Adresse', { exact: true })).toBeFocused();
+  await page.getByLabel('Adresse', { exact: true }).fill('https://essai.example/admin');
+  await page.getByRole('button', { name: 'Ajouter une adresse' }).click();
+  await page.getByLabel('Nom de l’adresse').nth(1).fill('Aide');
+  await page.getByLabel('Adresse', { exact: true }).nth(1).fill('https://essai.example/aide');
+  await page.getByLabel('Les points à régler y mènent').nth(1).check();
+  await expect(page.getByLabel('Les points à régler y mènent').first()).not.toBeChecked();
+  await page.getByRole('button', { name: /Retirer l’adresse Aide/ }).click();
+  await page.getByRole('button', { name: /À corriger|Ajouter l’appli/ }).click();
+  await page.getByRole('link', { name: `Voir ${name}` }).click();
+  await expect(page.getByRole('link', { name: `Espace d’exploitation de ${name}` })).toHaveAttribute('href', 'https://essai.example/admin');
+  await page.getByLabel('Rubriques').getByRole('link', { name: 'Rapports' }).click();
+  await page.getByRole('button', { name: 'Retirer de Vigie' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer de Vigie' }).click();
+  await expect(page).toHaveURL('/');
+});
+
+test('un rappel s’ajoute, se modifie, se coche et se retire', async ({ page }, info) => {
+  const title = `Vérifier les accès ${info.project.name}`;
+  await page.goto('/applis/la-boutique-2/reminders');
+  await page.getByLabel('À faire').fill(title);
+  await page.getByRole('radio', { name: 'Tous les 6 mois' }).check();
+  await page.getByRole('button', { name: 'Ajouter le rappel' }).click();
+  const row = page.locator('.reminder', { hasText: title });
+  await expect(row).toContainText('Tous les 6 mois');
+  await expect(page.getByLabel('À faire')).toHaveValue('');
+  await row.getByRole('button', { name: 'Modifier' }).click();
+  await expect(page.getByLabel('À faire')).toHaveValue(title);
+  await page.getByRole('radio', { name: 'Tous les 3 mois' }).check();
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(row).toContainText('Tous les 3 mois');
+  await row.getByRole('button', { name: 'C’est fait' }).click();
+  await expect(row).toContainText('Fait le');
+  await row.getByRole('button', { name: 'Retirer' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer le rappel' }).click();
+  await expect(row).toHaveCount(0);
 });
 
 test('les mesures gardées se voient, sur la période choisie', async ({ page }) => {

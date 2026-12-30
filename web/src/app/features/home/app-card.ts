@@ -5,6 +5,7 @@ import { DashboardStore } from '../../core/dashboard-store';
 import { formatHour, formatNumber } from '../../core/format';
 import { rubricsOf, statusLine, statusTone } from '../../core/rubrics';
 import { AppDisc } from '../../shared/app-disc';
+import { AppLinks } from '../../shared/app-links';
 import { EnvTag } from '../../shared/env-tag';
 import { Fold } from '../../shared/fold';
 import { Icon } from '../../shared/icon';
@@ -12,7 +13,7 @@ import { StatusLine } from '../../shared/status-line';
 
 @Component({
   selector: 'app-card',
-  imports: [AppDisc, EnvTag, Fold, Icon, RouterLink, StatusLine],
+  imports: [AppDisc, AppLinks, EnvTag, Fold, Icon, RouterLink, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[class]': '"card tint-" + app().color',

@@ -51,6 +51,7 @@
       </li>
     }
   </ul>
+  <app-links [app]="app()" />
 </app-fold>
 @if (app().status === 'waiting') {
   <a class="text-link" [routerLink]="['/applis', app().id, 'link']">Brancher cette appli</a>

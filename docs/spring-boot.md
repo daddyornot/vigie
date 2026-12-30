@@ -98,7 +98,11 @@ vigie:
     stripe: Paiements # renomme un contrôle Actuator
   jobs:
     orderCleanupJob: Nettoyage des commandes # renomme une tâche sans toucher au code
+  pages: # où régler chaque rubrique : clients, jobs, features, health
+    jobs: /exploitation/taches
 ```
+
+`pages` : le chemin seul. L'adresse de l'espace d'exploitation se règle dans Vigie, à **Modifier**, « Autres adresses ». Disponible à partir de la version 0.3.0.
 
 ## Ce qu'il faut savoir
 

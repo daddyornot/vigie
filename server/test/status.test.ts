@@ -15,6 +15,8 @@ function look(over: Partial<AppView> = {}, report: Partial<Report> = {}) {
     refusal: null,
     ignored: [],
     scripts: [],
+    places: [],
+    reminders: [],
     probe: { at: ago(1), ok: true, ms: 80 },
     report: { v: 1 as const, version: '1', ...report },
     ...over,
@@ -45,6 +47,30 @@ describe('état d’une appli', () => {
     });
     expect(look({ probe: down, reportAt: null, report: null }).status).toBe('down');
     expect(look({ probe: down, reportAt: ago(60) }).status).toBe('down');
+  });
+
+  it('signale une adresse secondaire en panne sans dire l’appli en panne', () => {
+    const place = (ok: boolean, min = 1) => ({
+      id: 'admin',
+      name: 'Admin',
+      url: 'https://b.example',
+      watched: true,
+      ops: true,
+      probe: { at: ago(min), ok, gated: false, ms: 1 },
+    });
+    expect(look({ places: [place(true)] }).status).toBe('ok');
+    expect(look({ places: [place(false)] })).toEqual({ status: 'attention', titles: ['Admin ne répond plus'] });
+    expect(look({ places: [{ ...place(false), watched: false }] }).titles).toEqual([]);
+    // Un seul point quand le contrôle s'arrête pour toutes les adresses.
+    expect(look({ probe: { at: ago(21), ok: true, ms: 1 }, places: [place(false, 21), place(true, 21)] }).titles).toEqual([
+      'Le contrôle externe ne passe plus',
+    ]);
+  });
+
+  it('signale un rappel le jour venu, pas avant', () => {
+    const due = (dueOn: string) => look({ reminders: [{ id: 1, title: 'Tester une restauration', everyMonths: 3, dueOn, doneAt: null }] });
+    expect(due('2026-12-25')).toEqual({ status: 'ok', titles: [] });
+    expect(due('2026-12-24')).toEqual({ status: 'attention', titles: ['Tester une restauration'] });
   });
 
   it('signale un contrôle externe arrêté au lieu de croire son dernier résultat', () => {

@@ -1,6 +1,6 @@
 import { HttpClient, httpResource } from '@angular/common/http';
 import { computed, inject, linkedSignal, Service, signal } from '@angular/core';
-import type { AppInput, AppView, Point, State } from '@contract';
+import type { AppInput, AppView, Point, ReminderInput, State } from '@contract';
 import { firstValueFrom, tap } from 'rxjs';
 import { formatAgo, formatWhen } from './format';
 
@@ -72,6 +72,22 @@ export class DashboardStore {
 
   async remove(id: string): Promise<void> {
     await this.send(this.http.delete(`/api/apps/${id}`));
+  }
+
+  async addReminder(id: string, input: ReminderInput): Promise<void> {
+    await this.send(this.http.post(`/api/apps/${id}/reminders`, input));
+  }
+
+  async updateReminder(id: string, reminder: number, input: ReminderInput): Promise<void> {
+    await this.send(this.http.put(`/api/apps/${id}/reminders/${reminder}`, input));
+  }
+
+  async reminderDone(id: string, reminder: number): Promise<void> {
+    await this.send(this.http.post(`/api/apps/${id}/reminders/${reminder}/done`, null));
+  }
+
+  async removeReminder(id: string, reminder: number): Promise<void> {
+    await this.send(this.http.delete(`/api/apps/${id}/reminders/${reminder}`));
   }
 
   private send<T>(request: ReturnType<typeof this.http.get<T>>): Promise<T> {

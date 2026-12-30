@@ -1,3 +1,4 @@
+import { dueAt } from './reminder.ts';
 import type { AppStatus, AppView, Point } from '../../../shared/contract.ts';
 
 const MIN = 60_000;
@@ -8,7 +9,10 @@ export const LATE_AFTER = 15 * MIN;
 /** Au-delà, c'est le contrôle externe lui-même qui ne passe plus. */
 export const PROBE_STALE_AFTER = 20 * MIN;
 
-type Facts = Pick<AppView, 'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe' | 'scripts'>;
+type Facts = Pick<
+  AppView,
+  'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe' | 'scripts' | 'places' | 'reminders'
+>;
 
 const age = (now: number, iso: string) => now - Date.parse(iso);
 
@@ -19,6 +23,11 @@ export function since(ms: number): string {
   if (h < 48) return `${h} h`;
   return `${Math.floor(h / 24)} jours`;
 }
+
+const days = (ms: number) => {
+  const n = Math.floor(ms / (24 * 60 * MIN));
+  return n > 1 ? `${n} jours` : 'hier';
+};
 
 /** Tout ce qui demande une action, du plus grave au moins grave. */
 export function pointsOf(a: Facts, now: number): Point[] {
@@ -36,6 +45,24 @@ export function pointsOf(a: Facts, now: number): Point[] {
         `Dernier contrôle il y a ${since(age(now, a.probe.at))}. L’état affiché n’est plus sûr.`,
       );
     else if (!a.probe.ok) add(3, 'health', 'probe', `${a.name} ne répond plus`, 'Le site n’a pas répondu au dernier contrôle externe.');
+  }
+
+  // Une adresse secondaire en panne n'arrête pas l'appli : à régler vite, sans la dire en panne.
+  for (const { id, name, watched, probe } of a.places) {
+    if (!watched || !probe) continue;
+    const late = age(now, probe.at);
+    if (late > PROBE_STALE_AFTER) {
+      // Le contrôle s'arrête pour toutes les adresses à la fois : un seul point le dit.
+      if (!out.some((p) => p.key === 'probe'))
+        add(
+          2,
+          'health',
+          'probe',
+          'Le contrôle externe ne passe plus',
+          `Dernier contrôle il y a ${since(late)}. L’état affiché n’est plus sûr.`,
+        );
+    } else if (!probe.ok)
+      add(2, 'health', `place:${id}`, `${name} ne répond plus`, 'Cette adresse n’a pas répondu au dernier contrôle externe.');
   }
 
   const refused = a.refusal && (!a.reportAt || a.refusal.at > a.reportAt) ? a.refusal : null;
@@ -100,6 +127,11 @@ export function pointsOf(a: Facts, now: number): Point[] {
       if (late > LATE_AFTER + (s.durationMs ?? 0) + every / 20)
         add(2, 'jobs', s.id, s.label, `Ce script ne passe plus. Son passage est attendu depuis ${since(late)}.`);
     }
+  }
+  for (const r of a.reminders) {
+    const late = now - dueAt(r.dueOn);
+    if (late >= 0)
+      add(2, 'reminders', `reminder:${r.id}`, r.title, late < 24 * 60 * MIN ? 'À faire aujourd’hui.' : `À faire depuis ${days(late)}.`);
   }
   return out.sort((x, y) => y.weight - x.weight);
 }

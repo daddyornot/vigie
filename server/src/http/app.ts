@@ -1,8 +1,17 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { COLORS, ENVS, ICONS, type AppInput, type Connection, type Delivery, type Notifications } from '../../../shared/contract.ts';
+import {
+  COLORS,
+  ENVS,
+  ICONS,
+  type AppInput,
+  type Connection,
+  type Delivery,
+  type Notifications,
+  type ReminderInput,
+} from '../../../shared/contract.ts';
 import { hashKey, keyFrom, newKey } from '../domain/keys.ts';
-import { parseReport } from '../domain/report.ts';
+import { parseReport, text } from '../domain/report.ts';
 import { parseScript } from '../domain/script.ts';
 import { deliver } from '../notify/channels.ts';
 import { Rejected, type NotificationCenter } from '../notify/center.ts';
@@ -25,16 +34,28 @@ const MIN_GAP = 30_000;
 /** Un an suffit à l'écran et borne la lecture. */
 const MAX_DAYS = 366;
 
-const BAD_INPUT = 'Vérifie le nom et l’adresse de contrôle : elle doit commencer par https://';
+const MAX_PLACES = 10;
+
+const BAD_INPUT = 'Vérifie les noms et les adresses : une adresse commence par https:// et ne sert qu’une fois.';
+const BAD_REMINDER = 'Vérifie le rappel : un titre sans donnée personnelle, un rythme et une date.';
+const address = z.url({ protocol: /^https$/ }).max(300);
 const appInput: z.ZodType<AppInput> = z.strictObject({
   name: z.string().trim().min(1).max(40),
   color: z.enum(COLORS),
   icon: z.enum(ICONS),
-  healthUrl: z
-    .url({ protocol: /^https$/ })
-    .max(300)
-    .nullable(),
+  healthUrl: address.nullable(),
   env: z.enum(ENVS).optional(),
+  places: z
+    .array(z.strictObject({ name: text(40), url: address, watched: z.boolean(), ops: z.boolean() }))
+    .max(MAX_PLACES)
+    .refine((l) => new Set(l.map((p) => p.url)).size === l.length)
+    .refine((l) => l.filter((p) => p.ops).length <= 1)
+    .optional(),
+});
+const reminderInput: z.ZodType<ReminderInput> = z.strictObject({
+  title: text(80),
+  everyMonths: z.number().int().min(1).max(60),
+  dueOn: z.iso.date(),
 });
 
 export function createApp(deps: Deps): Hono {
@@ -151,6 +172,45 @@ export function createApp(deps: Deps): Hono {
     const input = appInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ error: BAD_INPUT }, 400);
     await store.updateApp(found, input.data, now());
+    return c.body(null, 204);
+  });
+
+  app.post('/api/apps/:id/reminders', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    const input = reminderInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_REMINDER }, 400);
+    if (!(await store.addReminder(found, input.data, now()))) return c.json({ error: 'Trop de rappels pour cette appli.' }, 422);
+    return c.body(null, 201);
+  });
+
+  const reminderOf = async (c: Context) => {
+    const app = await store.find(c.req.param('id') ?? '');
+    const id = Number(c.req.param('reminder'));
+    const reminder = app && Number.isSafeInteger(id) ? await store.reminder(app.id, id) : null;
+    return app && reminder ? { app, reminder } : null;
+  };
+
+  app.put('/api/apps/:id/reminders/:reminder', async (c) => {
+    const found = await reminderOf(c);
+    if (!found) return c.notFound();
+    const input = reminderInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_REMINDER }, 400);
+    await store.updateReminder(found.app, found.reminder.id, input.data, now());
+    return c.body(null, 204);
+  });
+
+  app.post('/api/apps/:id/reminders/:reminder/done', async (c) => {
+    const found = await reminderOf(c);
+    if (!found) return c.notFound();
+    await store.remindedDone(found.app, found.reminder, now());
+    return c.body(null, 204);
+  });
+
+  app.delete('/api/apps/:id/reminders/:reminder', async (c) => {
+    const found = await reminderOf(c);
+    if (!found) return c.notFound();
+    await store.removeReminder(found.app, found.reminder, now());
     return c.body(null, 204);
   });
 

@@ -10,6 +10,8 @@ export const appView = (over: Partial<AppView> = {}): AppView => ({
   icon: 'route',
   healthUrl: 'https://phare.example/health',
   env: 'production',
+  places: [],
+  reminders: [],
   status: 'ok',
   points: [],
   report: { v: 1, version: '1.0.0' },

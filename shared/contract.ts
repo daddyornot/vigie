@@ -95,12 +95,20 @@ export interface Report {
   metrics?: Metric[];
   /** Usage depuis le rapport précédent, par exemple 12 « pages vues ». */
   activity?: { label: string; count: number };
+  /**
+   * Où régler chaque rubrique dans l'espace d'exploitation. Seulement un chemin, comme « /exploitation/taches » : le site,
+   * lui, se règle dans Vigie. Une clé volée ne peut donc mener nulle part ailleurs.
+   */
+  pages?: Partial<Record<PageRubric, string>>;
 }
+
+export const PAGE_RUBRICS = ['clients', 'jobs', 'features', 'health'] as const;
+export type PageRubric = (typeof PAGE_RUBRICS)[number];
 
 // ---------- Ce que l'écran reçoit ----------
 
 export type AppStatus = 'ok' | 'attention' | 'down' | 'silent' | 'waiting';
-export type Rubric = 'clients' | 'jobs' | 'features' | 'health' | 'metrics' | 'versions' | 'link';
+export type Rubric = 'clients' | 'jobs' | 'features' | 'health' | 'metrics' | 'versions' | 'reminders' | 'link';
 
 export const COLORS = ['terre', 'miel', 'rose', 'sauge', 'ciel', 'lilas', 'menthe', 'corail', 'ardoise'] as const;
 export type Color = (typeof COLORS)[number];
@@ -115,9 +123,41 @@ export interface AppInput {
   name: string;
   color: Color;
   icon: IconName;
+  /** L'adresse principale. Si elle ne répond plus, l'appli est en panne. */
   healthUrl: string | null;
   /** Absent : production à l'ajout, inchangé à la modification. */
   env?: Env;
+  /** Les autres adresses, dans l'ordre. Absent : inchangées. */
+  places?: PlaceInput[];
+}
+
+/** Une autre adresse de l'appli : espace d'exploitation, administration… */
+export interface PlaceInput {
+  name: string;
+  url: string;
+  /** Vigie l'ouvre toutes les 5 minutes. Sinon, ce n'est qu'un lien. */
+  watched: boolean;
+  /** L'espace d'exploitation, où mènent les points à régler. Un seul par appli. */
+  ops: boolean;
+}
+
+export interface PlaceView extends PlaceInput {
+  id: string;
+  /** `gated` : une page de connexion ou un renvoi a répondu. Vigie ne voit pas ce qu'il y a derrière. */
+  probe: { at: string; ok: boolean; gated: boolean; ms: number } | null;
+}
+
+/** Ce qui est à refaire de temps en temps, par exemple tester une restauration. */
+export interface ReminderInput {
+  title: string;
+  everyMonths: number;
+  /** Prochaine échéance, par exemple « 2026-12-24 ». */
+  dueOn: string;
+}
+
+export interface ReminderView extends ReminderInput {
+  id: number;
+  doneAt: string | null;
 }
 
 export interface Point {
@@ -133,6 +173,8 @@ export interface Point {
 export interface AppView extends AppInput {
   id: string;
   env: Env;
+  places: PlaceView[];
+  reminders: ReminderView[];
   status: AppStatus;
   points: Point[];
   report: Report | null;
@@ -156,7 +198,7 @@ export interface AppView extends AppInput {
 }
 
 export interface StateChange {
-  /** « feature: » ou « check: », puis l'identifiant du rapport. */
+  /** « feature: » ou « check: » puis l'identifiant du rapport, ou « place: » puis celui de l'adresse. */
   item: string;
   state: Feature['state'] | Level;
   at: string;
