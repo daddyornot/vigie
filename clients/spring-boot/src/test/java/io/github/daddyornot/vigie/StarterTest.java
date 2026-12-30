@@ -9,11 +9,15 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import java.net.InetSocketAddress;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -38,6 +42,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /** Une vraie petite appli Spring Boot, avec ses batchs, ses tâches et sa santé, face à un faux Vigie. */
@@ -133,6 +138,22 @@ class StarterTest {
         assertThat(one(json, "checks", "Metier.paiements", "level")).as("une exception vaut non").isEqualTo("bad");
         assertThat(one(json, "checks", "vigie:report", "value")).isEqualTo("Partie illisible : Metier.impossible");
         assertThat(json).as("aucun message d'erreur brut").doesNotContain("Léa", "Exception");
+    }
+
+    @Test
+    void baseInjoignableAucunBatchEnRetard() {
+        var startedAt = Instant.now().minus(Duration.ofDays(3));
+        var report = new ReportWriter("1", startedAt, () -> List.of(
+                new BatchSource(() -> { throw new IllegalStateException("base injoignable"); },
+                        () -> Map.of(app.getBean("factures", Job.class), "Factures"), startedAt),
+                new ScheduledSource(() -> app.getBeanProvider(ScheduledTaskHolder.class).stream(), () -> Stream.of("factures", "rappels")),
+                r -> r.job("rappels").cron("0 0 * * * *")), Set.of()).write();
+
+        for (var batch : List.of("factures", "rappels")) {
+            assertThat(one(report, "jobs", batch, "state")).isEqualTo("unknown");
+            assertThat(JsonPath.<List<?>>read(report, "$.jobs[?(@.id=='" + batch + "')].nextAt")).as(batch).isEmpty();
+        }
+        assertThat(report).contains("Partie illisible : batchs");
     }
 
     @Test

@@ -2,6 +2,12 @@
 
 La section d'une version devient sa note sur GitHub : Dependabot la montre dans sa proposition de mise à jour. Dire ce que l'appli y gagne, et ce qu'il faut y changer s'il y a lieu.
 
+## 0.1.1
+
+- Base de données injoignable : les batchs ne sont plus annoncés en retard à tort. Leur état est « inconnu » et Vigie dit que le rapport est incomplet.
+
+Rien à changer dans l'appli.
+
 ## 0.1.0
 
 Première version.
