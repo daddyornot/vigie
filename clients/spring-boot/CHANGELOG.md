@@ -5,8 +5,9 @@ La section d'une version devient sa note sur GitHub : Dependabot la montre dans 
 ## 0.3.0
 
 - Pages : `vigie.pages.jobs: /exploitation/taches` (et `clients`, `features`, `health`) dit où régler chaque rubrique. Depuis un point à régler, Vigie mène alors directement à la bonne page. Ou `r.page(Page.JOBS, "…")` dans une classe `VigieReporter`.
+- Descriptions : jusqu'à 600 caractères, au lieu d'être coupées à 200.
 
-Mettre Vigie à jour avant l'appli, sinon elle signale un champ qu'elle ne connaît pas. Rien d'autre à changer.
+**Mettre Vigie à jour avant l'appli** : une Vigie plus ancienne refuse un rapport dont une description dépasse 200 caractères. Rien d'autre à changer.
 
 ## 0.2.0
 

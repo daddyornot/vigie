@@ -16,6 +16,12 @@ describe('parseReport', () => {
     for (const r of seedReports()) expect(parseReport(JSON.stringify(r))).toMatchObject({ ok: true });
   });
 
+  it('accepte une description de 600 caractères, pas plus', () => {
+    const check = (n: number) => parse({ checks: [{ id: 'a', label: 'A', level: 'ok', value: 'Bien', description: 'a'.repeat(n) }] });
+    expect(check(600)).toMatchObject({ ok: true });
+    expect(check(601)).toMatchObject({ ok: false });
+  });
+
   it('accepte sans rien ignorer le rapport de référence du starter Spring Boot', () => {
     const raw = readFileSync(join(import.meta.dirname, 'rapport-spring-boot.json'), 'utf8');
     expect(parseReport(raw)).toEqual({ ok: true, report: JSON.parse(raw) as unknown, ignored: [] });

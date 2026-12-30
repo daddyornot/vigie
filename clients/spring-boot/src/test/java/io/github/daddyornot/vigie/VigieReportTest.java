@@ -79,6 +79,15 @@ class VigieReportTest {
     }
 
     @Test
+    void uneDescriptionLongueNestCoupeeQuA600() {
+        var long600 = "a".repeat(600);
+        assertThat(written(r -> r.check("a", "A", Level.OK, "Bien").check("a").description(long600)).get("checks").toString()).contains(long600);
+        assertThat(written(r -> r.check("a", "A", Level.OK, "Bien").check("a").description(long600 + "a")).get("checks").toString())
+                .contains("a".repeat(599) + "…")
+                .doesNotContain(long600);
+    }
+
+    @Test
     void uneSauvegardeAbsenteResteVisible() {
         assertThat(written(r -> r.backup(null, Duration.ofHours(26), false)).get("backup"))
                 .isEqualTo(new java.util.HashMap<>() {{ put("lastAt", null); put("maxAgeHours", 26d); put("remoteOk", false); }});
