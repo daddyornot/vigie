@@ -3,6 +3,7 @@ package io.github.daddyornot.vigie;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -74,8 +75,18 @@ final class AnnotatedSource {
         public void report(VigieReport report) {
             switch (annotation) {
                 case VigieMetric m -> report.metric(id(m.id()), m.value(), read(Number.class).doubleValue(), m.unit());
-                case VigieFeature f -> report.feature(id(f.id()), f.value(), read(Boolean.class));
-                case VigieCheck c -> report.check(id(c.id()), c.value(), passes());
+                case VigieFeature f -> {
+                    var feature = report.feature(id(f.id()), f.value(), read(Boolean.class)).feature(id(f.id()));
+                    if (!f.description().isEmpty()) feature.description(f.description());
+                    if (!f.group().isEmpty()) feature.group(f.group());
+                }
+                case VigieCheck c -> {
+                    var start = System.nanoTime();
+                    var ok = passes();
+                    var took = Duration.ofNanos(System.nanoTime() - start);
+                    var check = report.check(id(c.id()), c.value(), ok).check(id(c.id())).duration(took);
+                    if (!c.description().isEmpty()) check.description(c.description());
+                }
                 default -> throw new IllegalStateException();
             }
         }

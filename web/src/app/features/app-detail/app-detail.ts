@@ -1,19 +1,25 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
 import { DashboardStore } from '../../core/dashboard-store';
+import { ENV_NAME, labelOf, twinOf } from '../../core/env';
+import { fold } from '../../core/format';
 import { Kept } from '../../core/kept';
-import { itemsOf, rubricsOf, statusLine, statusTone } from '../../core/rubrics';
+import { itemsOf, rubricsOf, sectionsOf, statusLine, statusTone, summaryOf } from '../../core/rubrics';
 import { AppDisc } from '../../shared/app-disc';
+import { EnvTag } from '../../shared/env-tag';
 import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';
 import { ItemSheet } from './item-sheet';
 import { LinkPanel } from './link-panel';
 import { TrendsPanel } from './trends-panel';
 
+/** À partir de là, chercher va plus vite que parcourir. */
+const FILTER_FROM = 10;
+
 @Component({
   selector: 'app-detail',
-  imports: [AppDisc, Icon, ItemSheet, LinkPanel, RouterLink, StatusLine, TrendsPanel],
+  imports: [AppDisc, EnvTag, Icon, ItemSheet, LinkPanel, RouterLink, StatusLine, TrendsPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class]': 'tint()' },
   templateUrl: './app-detail.html',
@@ -28,7 +34,7 @@ export class AppDetail {
   protected readonly app = computed(() => this.store.app(this.id()));
   protected readonly tint = computed(() => {
     const app = this.app();
-    return app ? `tinted tint-${app.color}` : '';
+    return app ? `tinted tint-${app.color} ${app.env}` : '';
   });
   protected readonly status = computed(() => {
     const app = this.app();
@@ -55,7 +61,30 @@ export class AppDetail {
   protected readonly items = computed(() => {
     const app = this.app();
     const current = this.current();
-    return app && current ? itemsOf(app, current.id, this.store.now()).sort((x, y) => Number(y.bad) - Number(x.bad)) : [];
+    return app && current ? itemsOf(app, current.id, this.store.now()) : [];
+  });
+  protected readonly summary = computed(() => {
+    const app = this.app();
+    const current = this.current();
+    return app && current ? summaryOf(app, current.id, this.store.now()) : '';
+  });
+  /** Un filtre ne suit pas d'une rubrique à l'autre. */
+  protected readonly filter = linkedSignal({ source: () => `${this.id()} ${this.current()?.id ?? ''}`, computation: () => '' });
+  protected readonly long = computed(() => this.items().length > FILTER_FROM);
+  protected readonly sections = computed(() => {
+    const words = fold(this.filter()).split(/\s+/).filter(Boolean);
+    return sectionsOf(
+      this.items().filter((i) => {
+        const text = fold(`${i.title} ${i.sub} ${i.group ?? ''}`);
+        return words.every((w) => text.includes(w));
+      }),
+    );
+  });
+  /** La même appli dans l'autre environnement, pour passer de l'une à l'autre sur la même rubrique. */
+  protected readonly twin = computed(() => {
+    const app = this.app();
+    const twin = app && twinOf(app, this.store.apps());
+    return twin && { id: twin.id, env: twin.env, name: ENV_NAME[twin.env] };
   });
   protected readonly item = computed(() => this.items().find((i) => i.key === this.voir()));
 
@@ -73,7 +102,8 @@ export class AppDetail {
     });
     const title = inject(Title);
     effect(() => {
-      title.setTitle(`${this.app()?.name ?? 'Appli introuvable'}, Vigie`);
+      const app = this.app();
+      title.setTitle(`${app ? labelOf(app) : 'Appli introuvable'}, Vigie`);
     });
   }
 }

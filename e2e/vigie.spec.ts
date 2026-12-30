@@ -21,6 +21,9 @@ test('aucun écran ne déborde en largeur', async ({ page }) => {
     '/applis/smash/modifier',
     '/applis/smash/clients?voir=montclair',
     '/applis/smash/link',
+    '/applis/la-boutique/jobs?voir=reminders',
+    '/applis/la-boutique-2/jobs',
+    '/applis/la-boutique-2/health?voir=check:disk',
   ]) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
@@ -47,6 +50,7 @@ test('le menu des applis s’ouvre et se ferme au clavier', async ({ page }) => 
   await page
     .locator('#apps-menu')
     .getByRole('link', { name: /Boutique/ })
+    .first()
     .click();
   await expect(page.locator('#apps-menu')).toBeHidden();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('La Boutique');
@@ -225,4 +229,27 @@ test('le retour arrière retrouve la page où elle était, sans la recharger', a
   await expect(page.locator('.day h2').first()).toBeVisible();
   await expect(page.locator('.ghost')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(top);
+});
+
+test('le staging se range à part et mène à la même page en production', async ({ page }) => {
+  const card = page.getByRole('region', { name: 'Staging' }).locator('.card');
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText('Staging');
+  await page.goto('/applis/la-boutique-2/features');
+  await page.getByRole('link', { name: 'Voir en production' }).click();
+  await expect(page).toHaveURL('/applis/la-boutique/features');
+  await expect(page.getByRole('link', { name: 'Voir en staging' })).toBeVisible();
+});
+
+test('une longue liste de tâches se range par rythme et se filtre', async ({ page }) => {
+  await page.goto('/applis/la-boutique/jobs');
+  await expect(page.locator('.group').first()).toContainText('À régler');
+  await expect(page.getByRole('heading', { name: 'Plusieurs fois par heure' })).toBeVisible();
+  const filter = page.getByRole('searchbox', { name: 'Filtrer la liste' });
+  await filter.fill('comptable');
+  await expect(page.locator('.row')).toHaveCount(2);
+  await filter.fill('zzz');
+  await expect(page.getByText('Rien ne correspond.')).toBeVisible();
+  await page.getByLabel('Rubriques').getByRole('link', { name: 'Santé' }).click();
+  await expect(page.locator('.row').first()).toBeVisible();
 });

@@ -1,4 +1,4 @@
-import type { AppInput, Report } from '../../../shared/contract.ts';
+import type { AppInput, Job, Report } from '../../../shared/contract.ts';
 import { hashKey, newKey } from '../domain/keys.ts';
 import type { Store } from '../store/store.ts';
 
@@ -7,6 +7,24 @@ import type { Store } from '../store/store.ts';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+
+/** Une tâche d'une longue liste : son rythme, ses 5 derniers passages et une durée qui varie un peu. */
+const routine = (now: number, id: string, label: string, every: number, ago: number, durationMs: number): Job => {
+  const runs = [0, 1, 2, 3, 4].map((n) => ({
+    at: new Date(now - ago - n * every).toISOString(),
+    state: 'ok' as const,
+    durationMs: Math.round(durationMs * (1 + 0.35 * Math.sin(n * 2 + label.length))),
+  }));
+  return {
+    id,
+    label,
+    state: 'ok',
+    lastAt: runs[0]?.at ?? '',
+    nextAt: new Date(now - ago + every).toISOString(),
+    durationMs: runs[0]?.durationMs ?? durationMs,
+    runs,
+  };
+};
 
 const boutique = (now: number): Report => {
   const at = (ms: number) => new Date(now - ms).toISOString();
@@ -23,8 +41,23 @@ const boutique = (now: number): Report => {
       restoreOk: true,
     },
     checks: [
-      { id: 'db', label: 'Base de données', level: 'ok', value: '41 % du disque' },
-      { id: 'accounts', label: 'Connexion des comptes', level: 'ok', value: 'Répond' },
+      {
+        id: 'db',
+        label: 'Base de données',
+        level: 'ok',
+        value: 'Répond',
+        ms: 4,
+        description: 'Commandes, comptes et stocks. Sans elle, la boutique est à l’arrêt.',
+      },
+      {
+        id: 'disk',
+        label: 'Disque',
+        level: 'ok',
+        value: '41 % utilisé',
+        description: 'Place prise sur le disque du serveur.',
+        facts: [{ label: 'Libre', value: '47 Go sur 80' }],
+      },
+      { id: 'accounts', label: 'Connexion des comptes', level: 'ok', value: 'Répond', ms: 38 },
       { id: 'stripe', label: 'Paiements Stripe', level: 'ok', value: 'Dernier message il y a 12 min' },
       { id: 'sendcloud', label: 'Livraison Sendcloud', level: 'ok', value: 'Répond' },
       { id: 'calendar', label: 'Agenda Google', level: 'ok', value: 'Synchronisé' },
@@ -58,7 +91,18 @@ const boutique = (now: number): Report => {
         durationMs: 73_000,
         counts: { read: 3, written: 3, skipped: 0 },
       },
-      { id: 'accounting', label: 'Export comptable', state: 'ok', lastAt: at(12 * HOUR), nextAt: at(-12 * HOUR) },
+      routine(now, 'stock', 'Libération des paniers abandonnés', 5 * MIN, 2 * MIN, 2_900),
+      routine(now, 'mails', 'Envoi des mails groupés', 2 * MIN, MIN, 1_200),
+      routine(now, 'orders', 'Nettoyage des commandes', 30 * MIN, 12 * MIN, 16_800),
+      routine(now, 'shipping', 'Suivi des colis', HOUR, 25 * MIN, 5_900),
+      routine(now, 'loyalty', 'Expiration des points de fidélité', DAY, 9 * HOUR, 11_200),
+      routine(now, 'reviews', 'Invitations à laisser un avis', DAY, 3 * HOUR, 1_500),
+      routine(now, 'tokens', 'Purge des accès expirés', 7 * DAY, 4 * DAY, 46_500),
+      routine(now, 'monthly', 'Clôture comptable du mois', 30 * DAY, 18 * DAY, 8_000),
+      {
+        ...routine(now, 'accounting', 'Export comptable', DAY, 12 * HOUR, 1_900),
+        description: 'Envoie les ventes de la veille au comptable.',
+      },
       {
         id: 'stripe',
         label: 'Rapprochement avec Stripe',
@@ -71,16 +115,27 @@ const boutique = (now: number): Report => {
       { id: 'events', label: 'Rappels d’événements', state: 'suspended', detail: 'Suspendue à la main' },
     ],
     features: [
-      { id: 'payments', label: 'Paiements par carte', state: 'on' },
-      { id: 'promo', label: 'Codes promo', state: 'on' },
-      { id: 'loyalty', label: 'Échange de points de fidélité', state: 'on' },
+      {
+        id: 'payments',
+        label: 'Paiements par carte',
+        group: 'Paiements',
+        state: 'on',
+        description: 'Coupée, la boutique ne propose plus que le virement.',
+      },
+      { id: 'invoice', label: 'Virement et chèque', group: 'Paiements', state: 'on', description: 'La commande attend le règlement.' },
+      { id: 'promo', label: 'Codes promo', group: 'Paiements', state: 'on', description: 'Le champ « code » dans le panier.' },
+      { id: 'loyalty', label: 'Échange de points de fidélité', state: 'on', since: at(12 * DAY) },
+      { id: 'reviews-ask', label: 'Avis : invitations', state: 'on', description: 'Un e-mail 10 jours après la livraison.' },
+      { id: 'reviews-show', label: 'Avis : affichage', state: 'on' },
+      { id: 'signup', label: 'Création de comptes', state: 'on' },
+      { id: 'downloads', label: 'Téléchargements', state: 'on' },
       {
         id: 'events',
         label: 'Événements et inscriptions',
         state: 'off',
         detail: 'Les inscriptions sont fermées. Celles déjà faites restent.',
+        since: at(2 * DAY),
       },
-      { id: 'signup', label: 'Création de comptes', state: 'on' },
     ],
   };
 };
@@ -126,7 +181,8 @@ const smash = (now: number): Report => {
       restoreOk: true,
     },
     checks: [
-      { id: 'db', label: 'Base de données', level: 'ok', value: '12 % du disque' },
+      { id: 'db', label: 'Base de données', level: 'ok', value: 'Répond', ms: 3 },
+      { id: 'disk', label: 'Disque', level: 'ok', value: '12 % utilisé' },
       { id: 'live', label: 'Scores en direct', level: 'ok', value: '0 spectateur en ce moment' },
       { id: 'mail', label: 'E-mails', level: 'ok', value: 'Tous partis' },
     ],
@@ -175,6 +231,23 @@ const APPS: { input: AppInput; report?: (now: number) => Report; ms: number }[] 
     input: { name: 'La Boutique', color: 'terre', icon: 'lune', healthUrl: 'https://boutique.example/health' },
     report: boutique,
     ms: 180,
+  },
+  {
+    input: { name: 'La Boutique', color: 'terre', icon: 'lune', env: 'staging', healthUrl: 'https://essai.boutique.example/health' },
+    report: (now) => {
+      const { checks = [], jobs = [], features = [], ...rest } = boutique(now);
+      return {
+        ...rest,
+        version: '1.14.0-rc.2',
+        activity: { label: 'pages vues', count: 1 },
+        checks: checks.filter((c) => c.level === 'ok'),
+        jobs: jobs.filter((j) => j.state === 'ok'),
+        features: features.map((f) =>
+          f.id === 'events' ? { id: f.id, label: f.label, state: 'pilot', detail: 'Ouverte aux comptes d’essai' } : f,
+        ),
+      };
+    },
+    ms: 240,
   },
   { input: { name: 'Mon blog', color: 'rose', icon: 'flacon', healthUrl: null }, ms: 0 },
 ];

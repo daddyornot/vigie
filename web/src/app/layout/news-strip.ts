@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal,
 import { RouterLink } from '@angular/router';
 import type { AppView } from '@contract';
 import { DashboardStore } from '../core/dashboard-store';
+import { labelOf } from '../core/env';
 import { newsBetween, type News } from '../core/news';
 import { AppDisc } from '../shared/app-disc';
 import { Icon } from '../shared/icon';
@@ -32,7 +33,7 @@ const STAYS = 12_000;
       >
         <app-disc [app]="n.app" />
         <span class="stack">
-          <small>{{ n.kind === 'new' ? 'Nouveau point' : 'N’est plus signalé' }}, {{ n.app.name }}</small>
+          <small>{{ n.kind === 'new' ? 'Nouveau point' : 'N’est plus signalé' }}, {{ label(n.app) }}</small>
           <strong>{{ n.point.title }}</strong>
         </span>
         <app-icon [class.bad]="n.kind === 'new'" [class.good]="n.kind === 'gone'" [name]="n.kind === 'new' ? 'alert' : 'check'" />
@@ -46,6 +47,7 @@ const STAYS = 12_000;
 export class NewsStrip {
   protected readonly news = signal<News[]>([]);
   protected readonly more = signal(0);
+  protected readonly label = labelOf;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {

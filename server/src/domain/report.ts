@@ -23,6 +23,7 @@ const date = z.iso.datetime({ offset: true, error: 'date attendue avec son fusea
 const level = z.enum(['ok', 'warn', 'bad']);
 const count = z.number().int().min(0).max(1_000_000_000);
 export const duration = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const facts = z.array(z.strictObject({ label: text(40), value: text(80) })).max(12);
 
 /** Deux éléments d'une même liste ne peuvent pas porter le même identifiant : l'écran les confondrait. */
 const listOf = <T extends z.ZodType<{ id: string }>>(item: T, max: number) =>
@@ -34,7 +35,18 @@ const listOf = <T extends z.ZodType<{ id: string }>>(item: T, max: number) =>
 const reportSchema = z.strictObject({
   v: z.literal(1),
   version: text(40),
-  checks: listOf(z.strictObject({ id, label: text(60), level, value: text(120) }), 40).optional(),
+  checks: listOf(
+    z.strictObject({
+      id,
+      label: text(60),
+      level,
+      value: text(120),
+      description: text(200).optional(),
+      ms: duration.optional(),
+      facts: facts.optional(),
+    }),
+    40,
+  ).optional(),
   backup: z
     .strictObject({
       lastAt: date.nullable(),
@@ -54,6 +66,7 @@ const reportSchema = z.strictObject({
       label: text(80),
       state: z.enum(['ok', 'failed', 'running', 'never', 'suspended', 'unknown']),
       detail: text(200).optional(),
+      description: text(200).optional(),
       lastAt: date.optional(),
       nextAt: date.optional(),
       durationMs: duration.optional(),
@@ -67,7 +80,15 @@ const reportSchema = z.strictObject({
     100,
   ).optional(),
   features: listOf(
-    z.strictObject({ id, label: text(80), state: z.enum(['on', 'pilot', 'off']), detail: text(200).optional() }),
+    z.strictObject({
+      id,
+      label: text(80),
+      state: z.enum(['on', 'pilot', 'off']),
+      detail: text(200).optional(),
+      description: text(200).optional(),
+      group: text(40).optional(),
+      since: date.optional(),
+    }),
     100,
   ).optional(),
   clients: z
@@ -83,10 +104,7 @@ const reportSchema = z.strictObject({
             .array(z.strictObject({ label: text(40), used: count, max: count }))
             .max(6)
             .optional(),
-          facts: z
-            .array(z.strictObject({ label: text(40), value: text(80) }))
-            .max(12)
-            .optional(),
+          facts: facts.optional(),
         }),
         300,
       ),

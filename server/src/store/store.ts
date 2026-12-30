@@ -1,4 +1,16 @@
-import type { AppInput, AppView, DayView, Job, JobRun, LogEntry, Report, State } from '../../../shared/contract.ts';
+import type {
+  AppInput,
+  AppView,
+  DayView,
+  Env,
+  Feature,
+  Job,
+  JobRun,
+  LogEntry,
+  Report,
+  State,
+  StateChange,
+} from '../../../shared/contract.ts';
 import type { ScriptRun } from '../domain/script.ts';
 import { pointsOf, statusOf } from '../domain/status.ts';
 import type { Db, Statement } from './db.ts';
@@ -11,6 +23,9 @@ const KEEP_HISTORY_DAYS = 3 * 365;
 const KEEP_LOG_DAYS = 365;
 const KEEP_RUNS = 10;
 const MAX_SCRIPTS = 20;
+/** Changements d'état montrés pour chaque fonction ou contrôle. */
+const SHOWN_CHANGES = 6;
+const SWITCHED: Record<Feature['state'], string> = { on: 'Fonction activée', pilot: 'Fonction en pilote', off: 'Fonction coupée' };
 
 interface AppRow {
   id: string;
@@ -18,6 +33,7 @@ interface AppRow {
   color: AppInput['color'];
   icon: AppInput['icon'];
   health_url: string | null;
+  env: Env;
   key_hash: string | null;
   key_at: number | null;
   body: string | null;
@@ -99,7 +115,7 @@ export class Store {
   }
 
   async state(now: number): Promise<State> {
-    const [apps, days, outages, activity, versions, scripts] = await Promise.all([
+    const [apps, days, outages, activity, versions, scripts, changes] = await Promise.all([
       this.db.all<AppRow>(
         `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms
          FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id ORDER BY a.created_at, a.id`,
@@ -119,12 +135,18 @@ export class Store {
          WHERE n <= 10 ORDER BY since DESC`,
       ),
       this.db.all<ScriptRow>('SELECT app_id, id, label, every, detail, runs FROM script ORDER BY label'),
+      this.db.all<{ app_id: string; item: string; at: number; state: StateChange['state'] }>(
+        `SELECT app_id, item, at, state FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id, item ORDER BY at DESC) AS n FROM item_state)
+         WHERE n <= ? ORDER BY at DESC, item`,
+        SHOWN_CHANGES,
+      ),
     ]);
     const daysOf = group(days),
       outagesOf = group(outages),
       activityOf = group(activity),
       versionsOf = group(versions),
-      scriptsOf = group(scripts);
+      scriptsOf = group(scripts),
+      changesOf = group(changes);
 
     return {
       now: iso(now),
@@ -142,6 +164,7 @@ export class Store {
           color: a.color,
           icon: a.icon,
           healthUrl: a.health_url,
+          env: a.env,
           report,
           scripts: scriptsOf(a.id).map(scriptJob),
           reportAt: isoOr(a.received_at),
@@ -160,6 +183,7 @@ export class Store {
           outages: outagesOf(a.id).map((o) => ({ from: iso(o.from_at), to: isoOr(o.to_at) })),
           activity: report?.activity ? { label: report.activity.label, hours } : null,
           versions: versionsOf(a.id).map((v) => ({ version: v.version, since: iso(v.since) })),
+          changes: changesOf(a.id).map(({ item, state, at }) => ({ item, state, at: iso(at) })),
         };
       }),
     };
@@ -214,12 +238,13 @@ export class Store {
     for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
     await this.db.write(
       [
-        'INSERT INTO app (id, name, color, icon, health_url, created_at, key_hash, key_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO app (id, name, color, icon, health_url, env, created_at, key_hash, key_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         id,
         input.name,
         input.color,
         input.icon,
         input.healthUrl,
+        input.env ?? 'production',
         now,
         keyHash,
         now,
@@ -233,11 +258,12 @@ export class Store {
   async updateApp(app: { id: string; name: string; healthUrl: string | null }, input: AppInput, now: number): Promise<void> {
     const writes: Statement[] = [
       [
-        'UPDATE app SET name = ?, color = ?, icon = ?, health_url = ? WHERE id = ?',
+        'UPDATE app SET name = ?, color = ?, icon = ?, health_url = ?, env = COALESCE(?, env) WHERE id = ?',
         input.name,
         input.color,
         input.icon,
         input.healthUrl,
+        input.env ?? null,
         app.id,
       ],
       this.log(now, { id: app.id, name: input.name }, input.name === app.name ? 'Appli modifiée' : `Appli renommée, avant : ${app.name}`),
@@ -260,7 +286,7 @@ export class Store {
 
   async removeApp(app: { id: string; name: string }, now: number): Promise<void> {
     // Écrit table par table : la suppression en cascade dépend d'un réglage de SQLite.
-    const children = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'script'];
+    const children = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'script', 'item_state'];
     await this.db.write(
       ...children.map((t): Statement => [`DELETE FROM ${t} WHERE app_id = ?`, app.id]),
       ['DELETE FROM app WHERE id = ?', app.id],
@@ -318,8 +344,30 @@ export class Store {
         JSON.stringify(Object.fromEntries((report.metrics ?? []).map(({ id, ...m }) => [id, m]))),
         report.activity?.count ?? null,
       ]);
+    writes.push(...(await this.changed(app, report, now)));
     if (app.refused) writes.push(this.log(now, app, 'Rapports de nouveau acceptés'));
     await this.db.write(...writes);
+  }
+
+  /** Retient depuis quand chaque fonction et chaque contrôle est dans son état. Rien à écrire tant que rien ne change. */
+  private async changed(app: Sender, report: Report, now: number): Promise<Statement[]> {
+    const items = [
+      ...(report.features ?? []).map((f) => ({ item: `feature:${f.id}`, state: f.state, text: `${SWITCHED[f.state]} : ${f.label}` })),
+      ...(report.checks ?? []).map((c) => ({ item: `check:${c.id}`, state: c.level, text: '' })),
+    ];
+    if (!items.length) return [];
+    const rows = await this.db.all<{ item: string; state: string }>(
+      `SELECT item, state FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY item ORDER BY at DESC) AS n FROM item_state WHERE app_id = ?)
+       WHERE n = 1`,
+      app.id,
+    );
+    const known = new Map(rows.map((r) => [r.item, r.state]));
+    return items.flatMap(({ item, state, text }): Statement[] => {
+      const before = known.get(item);
+      if (before === state) return [];
+      const change: Statement = ['INSERT INTO item_state (app_id, item, at, state) VALUES (?, ?, ?, ?)', app.id, item, now, state];
+      return before && text ? [change, this.log(now, app, text)] : [change];
+    });
   }
 
   async refuse(app: Sender, why: string, now: number): Promise<void> {
@@ -444,7 +492,6 @@ export class Store {
     if (statements.length) await this.db.write(...statements);
   }
 
-  /** Garde la base petite. Les versions restent : il y en a peu et leur date sert longtemps. */
   /** Réglages chiffrés, par identifiant. */
   async settings(): Promise<Map<string, string>> {
     const rows = await this.db.all<{ id: string; sealed: string }>('SELECT id, sealed FROM setting');
@@ -465,6 +512,7 @@ export class Store {
     );
   }
 
+  /** Garde la base petite. Les versions restent : il y en a peu et leur date sert longtemps. */
   async tidy(now: number): Promise<void> {
     await this.db.write(
       ['DELETE FROM probe_day WHERE day <= ?', Math.floor(now / DAY) - KEEP_HISTORY_DAYS],
@@ -472,6 +520,12 @@ export class Store {
       ['DELETE FROM activity WHERE hour <= ?', Math.floor(now / HOUR) - 48],
       ['DELETE FROM outage WHERE to_at IS NOT NULL AND to_at < ?', now - 90 * DAY],
       ['DELETE FROM log WHERE at < ?', now - KEEP_LOG_DAYS * DAY],
+      // Le dernier changement reste, même ancien : c'est lui qui dit depuis quand.
+      [
+        `DELETE FROM item_state WHERE at < ? AND at <
+           (SELECT MAX(n.at) FROM item_state n WHERE n.app_id = item_state.app_id AND n.item = item_state.item)`,
+        now - KEEP_LOG_DAYS * DAY,
+      ],
     );
   }
 }

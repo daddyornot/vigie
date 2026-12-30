@@ -5,15 +5,21 @@ import { DashboardStore } from '../../core/dashboard-store';
 import { formatHour, formatNumber } from '../../core/format';
 import { rubricsOf, statusLine, statusTone } from '../../core/rubrics';
 import { AppDisc } from '../../shared/app-disc';
+import { EnvTag } from '../../shared/env-tag';
 import { Fold } from '../../shared/fold';
 import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';
 
 @Component({
   selector: 'app-card',
-  imports: [AppDisc, Fold, Icon, RouterLink, StatusLine],
+  imports: [AppDisc, EnvTag, Fold, Icon, RouterLink, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[class]': '"card tint-" + app().color', '[class.open]': 'open()', '[attr.data-app]': 'app().id' },
+  host: {
+    '[class]': '"card tint-" + app().color',
+    '[class.open]': 'open()',
+    '[class.staging]': 'app().env === "staging"',
+    '[attr.data-app]': 'app().id',
+  },
   templateUrl: './app-card.html',
 })
 export class AppCard {

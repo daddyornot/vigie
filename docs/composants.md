@@ -9,6 +9,7 @@ Un mouvement répond à un geste ou montre un changement réel. Rien ne bouge po
 | `app-live-text`     | Un texte ou un nombre qui vient de changer. Rien ne bouge au premier affichage.                                                                                  |
 | `app-fold`          | Un contenu qui se déplie. Fermé, il est hors de portée du clavier.                                                                                               |
 | `app-action-button` | Une action, du clic au résultat : cercle qui tourne, coche verte ou croix rouge, avec les mots. L'état vient d'une `Action` ou d'un `Reload` (`core/action.ts`). |
+| `app-env-tag`       | L'environnement, avec une icône et le mot. Le staging se reconnaît partout pareil : contour en pointillés, fond à peine teinté, pastille en creux.               |
 | `app-news-strip`    | Ce qui a changé depuis la dernière actualisation. Il dit « n'est plus signalé », jamais « réglé ». Une seule fois, dans `app.html`.                              |
 | Classe `glide`      | Sur un groupe d'onglets : le fond glisse vers l'élément `.on`.                                                                                                   |
 

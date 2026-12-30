@@ -9,6 +9,9 @@
       <app-icon class="chevron" name="chevron" />
     </button>
   </h2>
+  @if (app().env === 'staging') {
+    <app-env-tag env="staging" />
+  }
   <app-status-line [tone]="tone()" [text]="status()" />
 </div>
 

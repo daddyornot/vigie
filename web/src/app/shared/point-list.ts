@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { RouterLink } from '@angular/router';
 import type { Point } from '@contract';
 import { DashboardStore } from '../core/dashboard-store';
+import { labelOf } from '../core/env';
 import { AppDisc } from './app-disc';
 import { Icon } from './icon';
 
@@ -27,7 +28,7 @@ const LEVELS = [
                   <app-disc [app]="p.app" />
                   <span class="stack">
                     <strong>{{ p.title }}</strong>
-                    <small>{{ p.app.name }}. {{ p.why }}</small>
+                    <small>{{ p.label }}. {{ p.why }}</small>
                   </span>
                   <app-icon class="chevron" name="chevron" />
                 </a>
@@ -45,7 +46,7 @@ export class PointList {
   protected readonly rows = computed(() =>
     this.points().flatMap((p) => {
       const app = this.store.app(p.appId);
-      return app ? [{ ...p, app }] : [];
+      return app ? [{ ...p, app, label: labelOf(app) }] : [];
     }),
   );
   /** Seulement les niveaux qui ont quelque chose, le plus grave d'abord. */

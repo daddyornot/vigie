@@ -91,6 +91,16 @@ public final class VigieReport {
         return this;
     }
 
+    /** Complète une fonction donnée juste avant, dans la même classe : ce qu'elle fait, sa famille, son dernier changement. */
+    public Feature feature(String id) {
+        return new Feature(known(features, id));
+    }
+
+    /** Complète un contrôle donné juste avant, dans la même classe : ce qu'il vérifie, son temps de réponse, d'autres chiffres. */
+    public Check check(String id) {
+        return new Check(known(checks, id));
+    }
+
     /** Une tâche : celle que le starter a trouvée sous ce nom, à compléter, ou une nouvelle. */
     public Job job(String id) {
         checkId(id);
@@ -136,6 +146,61 @@ public final class VigieReport {
         return this;
     }
 
+    public static final class Feature {
+
+        private final Map<String, Object> fields;
+
+        private Feature(Map<String, Object> fields) {
+            this.fields = fields;
+        }
+
+        /** Ce que la fonction change pour les visiteurs. Un texte fixe. */
+        public Feature description(String description) {
+            fields.put("description", text(description, 200));
+            return this;
+        }
+
+        /** Famille où la ranger, par exemple « Paiements ». */
+        public Feature group(String group) {
+            fields.put("group", text(group, 40));
+            return this;
+        }
+
+        /** Dernier changement connu de l'appli, ou {@code null} : Vigie se fie alors à ses propres relevés. */
+        public Feature since(Instant at) {
+            if (at != null) fields.put("since", date(at));
+            return this;
+        }
+    }
+
+    public static final class Check {
+
+        private final Map<String, Object> fields;
+        private final List<Object> facts = new ArrayList<>();
+
+        private Check(Map<String, Object> fields) {
+            this.fields = fields;
+        }
+
+        /** Ce que le contrôle vérifie. Un texte fixe. */
+        public Check description(String description) {
+            fields.put("description", text(description, 200));
+            return this;
+        }
+
+        public Check duration(Duration duration) {
+            fields.put("ms", Math.max(0, duration.toMillis()));
+            return this;
+        }
+
+        public Check fact(String label, String value) {
+            if (facts.size() == 12) throw new IllegalArgumentException("plus de 12 précisions");
+            facts.add(VigieReport.fields("label", text(label, 40), "value", text(value, 80)));
+            fields.put("facts", facts);
+            return this;
+        }
+    }
+
     public static final class Job {
 
         private final Map<String, Object> fields = new LinkedHashMap<>();
@@ -161,6 +226,11 @@ public final class VigieReport {
         /** Texte fixe ou chiffres, jamais un message d'erreur. */
         public Job detail(String detail) {
             return set("detail", text(detail, 200));
+        }
+
+        /** À quoi sert la tâche. Un texte fixe. */
+        public Job description(String description) {
+            return set("description", text(description, 200));
         }
 
         public Job suspended(String detail) {
@@ -362,6 +432,12 @@ public final class VigieReport {
         var item = fields("id", id);
         item.putAll(fields(pairs));
         into.put(id, item);
+    }
+
+    private static Map<String, Object> known(Map<String, Map<String, Object>> in, String id) {
+        var item = in.get(id);
+        if (item == null) throw new IllegalArgumentException("à déclarer avant de la compléter");
+        return item;
     }
 
     private static void room(Map<String, ?> into, String id, int max) {

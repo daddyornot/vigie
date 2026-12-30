@@ -17,4 +17,10 @@ public @interface VigieFeature {
 
     /** Par défaut « Classe.methode ». À fixer avant de renommer la méthode, pour garder la même ligne dans Vigie. */
     String id() default "";
+
+    /** Ce que la fonction change pour les visiteurs. Un texte fixe. */
+    String description() default "";
+
+    /** Famille où la ranger, par exemple « Paiements ». */
+    String group() default "";
 }

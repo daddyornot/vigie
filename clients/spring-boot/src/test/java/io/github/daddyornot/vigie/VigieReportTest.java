@@ -38,13 +38,15 @@ class VigieReportTest {
 
     private static void full(VigieReport r) {
         r.check("stripe", "Paiements", true).check("mail", "E-mails", Level.WARN, "2 refusés \"ce matin\"");
+        r.check("stripe").description("Stripe répond.").duration(Duration.ofMillis(120)).fact("Mode", "Réel");
         r.backup(NOW, Duration.ofMinutes(90), true).size(90_177_536).restoreTested(NOW, true);
         var run = VigieReport.run(NOW, JobState.FAILED, Duration.ofSeconds(14));
         r.job("factures").label("Factures").state(JobState.FAILED).lastAt(NOW).cron("0 0 3 * * *", ZoneOffset.UTC)
                 .duration(Duration.ofSeconds(14)).counts(12, 10, 2).failedStep("envoi").runs(List.of(run));
         r.job("rappels").label("Rappels").suspended("Suspendue à la main");
-        r.job("purge").detail("Purge des accès");
+        r.job("purge").detail("Purge des accès").description("Retire les accès expirés.");
         r.feature("push", "Notifications", true).feature("tournois", "Tournois", FeatureState.PILOT, "2 clubs pilotes");
+        r.feature("tournois").description("Inscriptions et tableaux.").group("Compétition").since(NOW);
         r.metric("clubs", "Clubs", 7).metric("cpu", "Processeur", 12.5, Unit.PERCENT);
         r.clientsLabel("Clubs").client("lac", "Club du Lac", Level.WARN, "Formule dépassée")
                 .note("7 équipes pour 6 incluses.").gauge("Équipes", 7, 6).fact("Formule", "Moyenne");
@@ -73,6 +75,12 @@ class VigieReportTest {
                 .withMessage("un texte ressemble à une adresse e-mail");
         assertThatIllegalArgumentException().isThrownBy(() -> new VigieReport().job("a").detail("envoyé au 06 12 34 56 78"))
                 .withMessage("un texte ressemble à un numéro de téléphone");
+    }
+
+    @Test
+    void neCompletePasCeQuiNExistePas() {
+        assertThatIllegalArgumentException().isThrownBy(() -> new VigieReport().feature("a"));
+        assertThatIllegalArgumentException().isThrownBy(() -> new VigieReport().check("a"));
     }
 
     @Test

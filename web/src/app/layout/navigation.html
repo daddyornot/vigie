@@ -14,10 +14,13 @@
 </nav>
 
 <div #menu popover id="apps-menu" class="menu" aria-label="Toutes les applis">
-  @for (app of store.apps(); track app.id) {
+  @for (app of apps(); track app.id) {
     <a class="menu-item" [routerLink]="['/applis', app.id]" (click)="close()">
       <app-disc [app]="app" />
       <strong>{{ app.name }}</strong>
+      @if (app.env === 'staging') {
+        <app-env-tag env="staging" />
+      }
       @if (app.points.length) {
         <span class="count">{{ app.points.length }}<span class="sr-only"> à régler</span></span>
       }

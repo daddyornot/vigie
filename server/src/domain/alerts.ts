@@ -11,24 +11,31 @@ const MAX_LINES = 8;
 
 const keyOf = (p: Point) => `${p.rubric}:${p.key}:${p.title}`;
 
-function message(app: string, one: string | undefined, many: string, lines: string[], priority: Message['priority']): Message {
-  const title = lines.length === 1 && one ? (one.includes(app) ? one : `${app} : ${one}`) : `${app} : ${many}`;
+/** Une alerte de staging se reconnaît dès la notification. */
+const tagOf = (app: AppView) => (app.env === 'staging' && !/staging/i.test(app.name) ? '[Staging] ' : '');
+
+function message(app: AppView, one: string | undefined, many: string, lines: string[], priority: Message['priority']): Message {
+  const title = lines.length === 1 && one ? (one.includes(app.name) ? one : `${app.name} : ${one}`) : `${app.name} : ${many}`;
   const rest = lines.length - MAX_LINES;
-  return { title, body: [...lines.slice(0, MAX_LINES), ...(rest > 0 ? [`Et ${rest} de plus dans Vigie.`] : [])].join('\n'), priority };
+  return {
+    title: tagOf(app) + title,
+    body: [...lines.slice(0, MAX_LINES), ...(rest > 0 ? [`Et ${rest} de plus dans Vigie.`] : [])].join('\n'),
+    priority,
+  };
 }
 
 const raised = (app: AppView, points: Point[]): Message =>
   message(
-    app.name,
+    app,
     points[0]?.title,
     `${points.length} points à régler`,
     points.map((p) => (points.length === 1 ? p.why || p.title : `• ${p.title}. ${p.why}`)),
-    points.some((p) => p.weight === 3) ? 'high' : 'normal',
+    app.env === 'production' && points.some((p) => p.weight === 3) ? 'high' : 'normal',
   );
 
 const solved = (app: AppView, alerts: Alert[], now: number): Message =>
   message(
-    app.name,
+    app,
     'réglé',
     `${alerts.length} points réglés`,
     alerts.map((a) => `${a.title}, après ${since(now - a.since)}.`),

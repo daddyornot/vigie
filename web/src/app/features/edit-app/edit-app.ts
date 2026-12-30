@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { Router, RouterLink } from '@angular/router';
 import type { AppInput } from '@contract';
 import { DashboardStore } from '../../core/dashboard-store';
+import { labelOf } from '../../core/env';
 import { AppForm } from '../../shared/app-form';
 
 @Component({
@@ -11,7 +12,7 @@ import { AppForm } from '../../shared/app-form';
   template: `
     <div class="page">
       @if (app(); as a) {
-        <h1>Modifier {{ a.name }}</h1>
+        <h1>Modifier {{ label(a) }}</h1>
         <app-app-form
           action="Enregistrer"
           done="Enregistré"
@@ -35,6 +36,8 @@ export class EditApp {
   private readonly router = inject(Router);
   readonly id = input.required<string>();
   protected readonly app = computed(() => this.store.app(this.id()));
+
+  protected readonly label = labelOf;
 
   protected readonly update = async (value: AppInput): Promise<void> => {
     await this.store.update(this.id(), value);

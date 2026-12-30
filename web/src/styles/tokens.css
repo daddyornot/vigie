@@ -51,6 +51,8 @@ body:has(.tinted) {
   --accent-soft: light-dark(#f1d7e5, oklch(calc(0.41 + var(--lift)) var(--tone) var(--h)));
   --button-hover: light-dark(#e8d5e0, oklch(calc(0.46 + var(--lift)) var(--tone) var(--h)));
   --track: light-dark(#eadfe6, oklch(calc(0.43 + var(--lift)) var(--tone) var(--h)));
+  /* Le fond d'une appli en staging : sa teinte, à peine posée. */
+  --staging: color-mix(in oklab, var(--tint, transparent) 38%, var(--page));
 }
 
 /* Une teinte par appli : fond, pastille, encre de la pastille, texte secondaire sur ce fond, barres.

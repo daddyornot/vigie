@@ -19,4 +19,7 @@ public @interface VigieCheck {
 
     /** Par défaut « Classe.methode ». À fixer avant de renommer la méthode, pour garder la même ligne dans Vigie. */
     String id() default "";
+
+    /** Ce que le contrôle vérifie. Un texte fixe. */
+    String description() default "";
 }

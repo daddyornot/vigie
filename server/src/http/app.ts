@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { COLORS, ICONS, type AppInput, type Connection, type Delivery, type Notifications } from '../../../shared/contract.ts';
+import { COLORS, ENVS, ICONS, type AppInput, type Connection, type Delivery, type Notifications } from '../../../shared/contract.ts';
 import { hashKey, keyFrom, newKey } from '../domain/keys.ts';
 import { parseReport } from '../domain/report.ts';
 import { parseScript } from '../domain/script.ts';
@@ -34,6 +34,7 @@ const appInput: z.ZodType<AppInput> = z.strictObject({
     .url({ protocol: /^https$/ })
     .max(300)
     .nullable(),
+  env: z.enum(ENVS).optional(),
 });
 
 export function createApp(deps: Deps): Hono {

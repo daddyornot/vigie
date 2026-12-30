@@ -9,6 +9,11 @@ export interface Check {
   label: string;
   level: Level;
   value: string;
+  /** Ce que ce contrôle vérifie. Un texte fixe. */
+  description?: string;
+  /** Temps mis par le contrôle. */
+  ms?: number;
+  facts?: { label: string; value: string }[];
 }
 
 export interface Backup {
@@ -27,6 +32,8 @@ export interface Job {
   /** `unknown` : l'appli ne sait pas, par exemple après un redémarrage. À ne pas confondre avec `never`. */
   state: 'ok' | 'failed' | 'running' | 'never' | 'suspended' | 'unknown';
   detail?: string;
+  /** À quoi sert la tâche. Un texte fixe. */
+  description?: string;
   lastAt?: string;
   nextAt?: string;
   /** Durée du dernier passage. */
@@ -49,7 +56,14 @@ export interface Feature {
   id: string;
   label: string;
   state: 'on' | 'pilot' | 'off';
+  /** Ce qui explique l'état du moment, par exemple « Ouverte à 2 clubs ». */
   detail?: string;
+  /** Ce que la fonction change pour les visiteurs. Un texte fixe. */
+  description?: string;
+  /** Nom de la famille où la ranger, par exemple « Paiements ». */
+  group?: string;
+  /** Dernier changement connu de l'appli. Sans lui, Vigie se fie à ses propres relevés. */
+  since?: string;
 }
 
 export interface Client {
@@ -94,11 +108,16 @@ export type Color = (typeof COLORS)[number];
 export const ICONS = ['lune', 'raquette', 'flacon', 'tasse', 'feuille', 'route', 'photo', 'facture'] as const;
 export type IconName = (typeof ICONS)[number];
 
+export const ENVS = ['production', 'staging'] as const;
+export type Env = (typeof ENVS)[number];
+
 export interface AppInput {
   name: string;
   color: Color;
   icon: IconName;
   healthUrl: string | null;
+  /** Absent : production à l'ajout, inchangé à la modification. */
+  env?: Env;
 }
 
 export interface Point {
@@ -113,6 +132,7 @@ export interface Point {
 
 export interface AppView extends AppInput {
   id: string;
+  env: Env;
   status: AppStatus;
   points: Point[];
   report: Report | null;
@@ -131,6 +151,15 @@ export interface AppView extends AppInput {
   /** 24 valeurs, de la plus ancienne heure à l'heure en cours. */
   activity: { label: string; hours: number[] } | null;
   versions: { version: string; since: string }[];
+  /** Derniers changements d'état relevés par Vigie, du plus récent au plus ancien. */
+  changes: StateChange[];
+}
+
+export interface StateChange {
+  /** « feature: » ou « check: », puis l'identifiant du rapport. */
+  item: string;
+  state: Feature['state'] | Level;
+  at: string;
 }
 
 /** Le relevé d'un jour (UTC). Un jour sans aucune donnée est absent de la liste. */

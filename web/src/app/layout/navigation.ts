@@ -2,11 +2,12 @@ import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, viewC
 import { isActive, Router, RouterLink } from '@angular/router';
 import { DashboardStore } from '../core/dashboard-store';
 import { AppDisc } from '../shared/app-disc';
+import { EnvTag } from '../shared/env-tag';
 import { Icon } from '../shared/icon';
 
 @Component({
   selector: 'app-navigation',
-  imports: [AppDisc, Icon, RouterLink],
+  imports: [AppDisc, EnvTag, Icon, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './navigation.html',
 })
@@ -23,6 +24,7 @@ export class Navigation {
   private readonly adding = this.on('/ajouter', 'exact');
   private readonly settings = this.on('/reglages', 'exact');
   protected readonly onSettings = computed(() => this.adding() || this.settings());
+  protected readonly apps = computed(() => this.store.apps().toSorted((a, b) => Number(a.env === 'staging') - Number(b.env === 'staging')));
   protected readonly hasApps = computed(() => this.store.apps().length > 0);
 
   protected close(): void {

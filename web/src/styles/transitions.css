@@ -57,6 +57,9 @@
   inset: 0;
   background: var(--tint);
 }
+.staging .stage {
+  background: var(--staging);
+}
 :root:not([data-move='in'], [data-move='out']) .stage {
   display: none;
 }

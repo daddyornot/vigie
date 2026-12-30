@@ -18,7 +18,21 @@ afterAll(() => proxy.dispose());
 
 /** Une vraie base D1 locale, vidée puis recréée par les mêmes migrations qu'en ligne. */
 async function freshD1(): Promise<Db> {
-  const tables = ['report', 'probe', 'probe_day', 'outage', 'activity', 'history', 'version', 'alert', 'script', 'setting', 'log', 'app'];
+  const tables = [
+    'report',
+    'probe',
+    'probe_day',
+    'outage',
+    'activity',
+    'history',
+    'version',
+    'alert',
+    'script',
+    'setting',
+    'item_state',
+    'log',
+    'app',
+  ];
   await proxy.env.DB.batch(tables.map((t) => proxy.env.DB.prepare(`DROP TABLE IF EXISTS ${t}`)));
   for (const sql of migrations()) {
     const statements = sql
@@ -282,6 +296,44 @@ describe.each([
     expect((await call('PUT', '/api/apps/inconnue', next)).status).toBe(404);
   });
 
+  it('retient l’environnement, et le garde si l’écran ne le dit pas', async () => {
+    const { id } = await add({ env: 'staging' });
+    await add({ name: 'Zénith' });
+    expect((await view()).map((a) => a.env)).toEqual(['staging', 'production']);
+    await call('PUT', `/api/apps/${id}`, INPUT);
+    expect((await view())[0]!.env).toBe('staging');
+    await call('PUT', `/api/apps/${id}`, { ...INPUT, env: 'production' });
+    expect((await view())[0]!.env).toBe('production');
+    expect((await call('PUT', `/api/apps/${id}`, { ...INPUT, env: 'ailleurs' })).status).toBe(400);
+  });
+
+  it('retient depuis quand une fonction ou un contrôle est dans son état', async () => {
+    const { id, key } = await add();
+    const report = (state: string, level: string) => ({
+      ...REPORT,
+      features: [{ id: 'promo', label: 'Codes promo', state }],
+      checks: [{ id: 'mail', label: 'E-mails', level, value: 'x' }],
+    });
+    const at = (n: number) => new Date(NOW + n * 5 * MIN).toISOString();
+    for (const body of [report('on', 'ok'), report('on', 'ok'), report('off', 'warn'), report('off', 'ok')]) {
+      await send(key, body);
+      now += 5 * MIN;
+    }
+    expect((await view())[0]!.changes).toEqual([
+      { item: 'check:mail', state: 'ok', at: at(3) },
+      { item: 'check:mail', state: 'warn', at: at(2) },
+      { item: 'feature:promo', state: 'off', at: at(2) },
+      { item: 'check:mail', state: 'ok', at: at(0) },
+      { item: 'feature:promo', state: 'on', at: at(0) },
+    ]);
+    expect((await journal()).filter((t) => t.startsWith('Fonction'))).toEqual(['Fonction coupée : Codes promo']);
+    // Après un an, seul le dernier état connu reste.
+    await store.tidy(now + 400 * 24 * 60 * MIN);
+    expect((await view())[0]!.changes.map((c) => c.at)).toEqual([at(3), at(2)]);
+    await call('DELETE', `/api/apps/${id}`);
+    expect(await db.all('SELECT * FROM item_state')).toEqual([]);
+  });
+
   it('oublie le dernier contrôle quand l’adresse change, et ferme la coupure en cours', async () => {
     const { id } = await add();
     await probeAll(
@@ -347,6 +399,15 @@ describe.each([
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatchObject({ title: 'L’Étoile : 2 points à régler', priority: 'high' });
       expect(sent[0]!.body).toMatch(/ne répond plus.*\n.*Factures/);
+    });
+
+    it('dit que l’alerte vient du staging, sans jamais la rendre urgente', async () => {
+      await call('PUT', `/api/apps/${id}`, { ...INPUT, env: 'staging' });
+      for (let i = 0; i < 2; i++) {
+        await store.probed({ id, name: INPUT.name, down: i > 0 }, false, 1, now + 5 * MIN);
+        await pass();
+      }
+      expect(sent).toMatchObject([{ title: '[Staging] L’Étoile ne répond plus', priority: 'normal' }]);
     });
 
     it('retente quand aucun canal ne marche, et ne le note qu’une fois', async () => {

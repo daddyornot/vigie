@@ -4,6 +4,7 @@ import { DashboardStore } from '../../core/dashboard-store';
 import { formatDay } from '../../core/format';
 import { ThemeChoice, THEMES, type Theme } from '../../core/theme';
 import { AppDisc } from '../../shared/app-disc';
+import { EnvTag } from '../../shared/env-tag';
 import { Icon } from '../../shared/icon';
 import { NotificationPanel } from './notification-panel';
 
@@ -11,7 +12,7 @@ const NAMES: Record<Theme, string> = { auto: 'Comme l’appareil', light: 'Clair
 
 @Component({
   selector: 'app-settings',
-  imports: [AppDisc, Icon, NotificationPanel, RouterLink],
+  imports: [AppDisc, EnvTag, Icon, NotificationPanel, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './settings.html',
 })

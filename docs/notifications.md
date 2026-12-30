@@ -7,6 +7,8 @@ Vigie prévient quand un problème apparaît, puis quand il est réglé. Jamais 
 - Un point mineur (à surveiller) reste dans Vigie, sans message.
 - Un seul message par appli et par passage, même avec plusieurs problèmes.
 
+Une alerte de staging commence par « [Staging] » et n'est jamais urgente. L'environnement se choisit dans la fiche de l'appli, **Modifier**.
+
 ## Régler un canal
 
 Dans Vigie : **Réglages, Notifications**, puis **Régler** en face du canal. Rien n'est enregistré tant qu'un message d'essai n'est pas arrivé.

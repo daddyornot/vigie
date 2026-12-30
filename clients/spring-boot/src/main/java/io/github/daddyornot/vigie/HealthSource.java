@@ -1,5 +1,7 @@
 package io.github.daddyornot.vigie;
 
+import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -13,7 +15,7 @@ import org.springframework.boot.health.contributor.Status;
 import io.github.daddyornot.vigie.VigieReport.Level;
 import io.github.daddyornot.vigie.VigieReport.Unit;
 
-/** Les contrôles d'Actuator. Leurs détails ne sont jamais envoyés : ils contiennent des messages d'erreur bruts. */
+/** Les contrôles d'Actuator. Leurs détails ne sont jamais envoyés, sauf la place du disque : ils contiennent des messages d'erreur bruts. */
 final class HealthSource implements Part {
 
     /** Ils parlent du démarrage de l'appli elle-même : si elle envoie ce rapport, ils n'apprennent rien. */
@@ -26,6 +28,14 @@ final class HealthSource implements Part {
             "mail", "E-mails",
             "redis", "Redis",
             "ssl", "Certificats");
+
+    private static final Map<String, String> DESCRIPTIONS = Map.of(
+            "db", "L’appli arrive à interroger sa base de données.",
+            "database", "L’appli arrive à interroger sa base de données.",
+            "diskSpace", "Place prise sur le disque du serveur.",
+            "mail", "Le serveur d’envoi des e-mails accepte la connexion.",
+            "redis", "L’appli arrive à joindre Redis.",
+            "ssl", "Les certificats de l’appli sont valables.");
 
     private final Supplier<Stream<HealthContributors.Entry>> contributors;
     private final Map<String, String> labels;
@@ -46,10 +56,15 @@ final class HealthSource implements Part {
             var name = entry.name();
             if (SKIPPED.contains(name)) continue;
             var label = labels.getOrDefault(name, LABELS.getOrDefault(name, name));
+            var start = System.nanoTime();
             var health = read(entry.contributor());
+            var took = Duration.ofNanos(System.nanoTime() - start);
             if (name.equals("diskSpace") && disk(report, label, health)) continue;
             var status = health.getStatus();
-            report.check(VigieReport.toId(name), label, level(status), words(status));
+            var id = VigieReport.toId(name);
+            var check = report.check(id, label, level(status), words(status)).check(id).duration(took);
+            var description = DESCRIPTIONS.get(name);
+            if (description != null) check.description(description);
         }
     }
 
@@ -72,9 +87,15 @@ final class HealthSource implements Part {
         if (total <= 0) return false;
         long used = Math.round(100d * (total - free) / total);
         var level = level(health.getStatus());
-        report.check("disk", label, level, used + " % utilisé" + (level == Level.OK ? "" : ", presque plein"));
+        report.check("disk", label, level, used + " % utilisé" + (level == Level.OK ? "" : ", presque plein"))
+                .check("disk").description(DESCRIPTIONS.get("diskSpace")).fact("Libre", size(free) + " sur " + size(total));
         report.metric("disk", label, used, Unit.PERCENT);
         return true;
+    }
+
+    private static String size(long bytes) {
+        double go = bytes / 1024d / 1024 / 1024;
+        return go < 10 ? String.format(Locale.FRANCE, "%.1f Go", go) : Math.round(go) + " Go";
     }
 
     private static Level level(Status status) {

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { Params, Router, RouterLink } from '@angular/router';
 import { DashboardStore } from '../core/dashboard-store';
+import { labelOf } from '../core/env';
 import { fold } from '../core/format';
 import { itemsOf, rubricsOf } from '../core/rubrics';
 
@@ -69,7 +70,9 @@ export class Search {
       text: fold(`${title} ${where}`),
     });
     const pages = [
-      ...this.store.apps().flatMap((app) => [page(`Modifier ${app.name}`, 'Nom, couleur, icône, adresse', '/applis', app.id, 'modifier')]),
+      ...this.store
+        .apps()
+        .flatMap((app) => [page(`Modifier ${labelOf(app)}`, 'Nom, environnement, couleur, icône, adresse', '/applis', app.id, 'modifier')]),
       page('Points à régler', 'Vigie', '/points'),
       page('Journal', 'Vigie', '/journal'),
       page('Réglages', 'Applis surveillées, clés, thème clair ou sombre', '/reglages'),
@@ -86,8 +89,8 @@ export class Search {
           text: fold(`${title} ${where}`),
         });
         return [
-          hit(r.label, app.name, {}),
-          ...itemsOf(app, r.id, now).map((i) => hit(i.title, `${app.name}, ${r.label}`, { voir: i.key })),
+          hit(r.label, labelOf(app), {}),
+          ...itemsOf(app, r.id, now).map((i) => hit(i.title, `${labelOf(app)}, ${r.label}`, { voir: i.key })),
         ];
       }),
     );
