@@ -14,6 +14,7 @@ Rien à écrire pour en profiter : tout est trouvé dans l'appli.
 - Services externes : les appels ratés ou lents vus par l'appli. `vigie.services` donne un nom à ceux qui comptent.
 - Où ça casse : la page telle qu'elle est écrite dans le code (`/clubs/{id}`) et le type de l'erreur, jamais son message. Pareil pour une tâche ou un batch.
 - Activité suspecte : mots de passe refusés en série (avec Spring Security), robot qui cherche une faille, affluence soudaine. Des nombres seulement.
+- Tâches : un passage parti juste avant l'heure, à 09:59:59 pour 10:00, compte pour celui de 10:00. Il n'est plus annoncé en retard à tort.
 - Travail en arrière-plan qui n'avance plus.
 - Versions de Java et de Spring Boot : Vigie prévient avant la fin de leurs mises à jour de sécurité.
 - Erreurs dans les journaux : leur nombre par jour, jamais leur texte.

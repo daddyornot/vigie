@@ -282,6 +282,19 @@ describe.each([
     expect((await send(key, 'x'.repeat(200_000))).status).toBe(422);
   });
 
+  it('ne dit pas en retard une tâche partie juste avant l’heure, mais le dit si elle s’arrête ensuite', async () => {
+    const { key } = await add();
+    const ago = (min: number) => new Date(NOW - min * MIN - 60).toISOString();
+    const job = { id: 'j', label: 'Purge', state: 'ok', lastAt: ago(0), nextAt: new Date(NOW).toISOString() };
+    const jobs = [{ ...job, runs: [0, 30, 60].map((min) => ({ at: ago(min), state: 'ok' })) }];
+    now += 27 * MIN;
+    await send(key, { ...REPORT, jobs });
+    expect((await view())[0]!.points).toEqual([]);
+    now += 20 * MIN;
+    await send(key, { ...REPORT, jobs });
+    expect((await view())[0]!.points.map((p) => p.title)).toEqual(['Purge']);
+  });
+
   it('additionne l’activité par heure et retient les changements de version', async () => {
     const { key } = await add();
     await send(key);
