@@ -16,6 +16,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param checks nom affiché de chaque contrôle de santé, par nom de contrôle Actuator
  * @param pages page de l'appli où régler chaque rubrique ({@code clients}, {@code jobs}, {@code features}, {@code health}) : le
  *     chemin seul, par exemple « /exploitation/taches »
+ * @param services nom affiché de chaque service externe appelé par l'appli, par nom de domaine : « api.exemple.fr ». Les
+ *     autres sont comptés ensemble, sans être nommés
  * @param hidden identifiants de tâches, de contrôles ou de mesures à ne pas envoyer
  */
 @ConfigurationProperties("vigie")
@@ -26,12 +28,14 @@ public record VigieProperties(
         Map<String, String> jobs,
         Map<String, String> checks,
         Map<Page, String> pages,
+        Map<String, String> services,
         Set<String> hidden) {
 
     public VigieProperties {
         jobs = jobs == null ? Map.of() : new LinkedHashMap<>(jobs);
         checks = checks == null ? Map.of() : new LinkedHashMap<>(checks);
         pages = pages == null ? Map.of() : new LinkedHashMap<>(pages);
+        services = services == null ? Map.of() : new LinkedHashMap<>(services);
         hidden = hidden == null ? Set.of() : Set.copyOf(hidden);
     }
 

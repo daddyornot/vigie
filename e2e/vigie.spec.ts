@@ -271,7 +271,7 @@ test('« Actualiser » demande des nouvelles aux applis, et dit qui est à jour'
   await page.getByRole('button', { name: 'Actualiser' }).click();
   await expect(scope).toContainText('Nouvelles demandées à tes applis');
   await page.clock.runFor(48_000);
-  await expect(scope).toContainText(/1 appli sur \d+ à jour\. Les autres envoient leur rapport toutes les 5 minutes/);
+  await expect(scope).toContainText(/1 appli sur \d+ à jour\. Pas encore de réponse des autres/);
   await page.clock.runFor(15_000);
   await expect(scope).toContainText('Dernier rapport');
 });

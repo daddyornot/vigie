@@ -47,7 +47,7 @@ export class Home {
     if (asked?.total)
       return asked.answered === asked.total
         ? 'Toutes tes applis sont à jour.'
-        : `${plural(asked.answered, 'appli', 'applis')} sur ${asked.total} à jour. Les autres envoient leur rapport toutes les 5 minutes.`;
+        : `${plural(asked.answered, 'appli', 'applis')} sur ${asked.total} à jour. Pas encore de réponse des autres.`;
     const apps = this.store.apps();
     const latest = apps
       .flatMap((a) => a.reportAt ?? [])

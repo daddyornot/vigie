@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AppView, Report } from '../../shared/contract.ts';
-import { pointsOf, statusOf } from '../src/domain/status.ts';
+import { pointsOf, statusOf, tooLong } from '../src/domain/status.ts';
 import { MIN, NOW } from './helpers.ts';
 
 const ago = (min: number) => new Date(NOW - min * MIN).toISOString();
@@ -145,5 +145,21 @@ describe('état d’une appli', () => {
     expect(
       look({}, { features: [{ id: 'f', label: 'F', state: 'off' }], jobs: [{ id: 'j', label: 'J', state: 'suspended' }] }).status,
     ).toBe('ok');
+  });
+
+  it('remarque une tâche bien plus longue que d’habitude, en cours ou finie', () => {
+    const run = (min: number, durationMin?: number) => ({
+      at: ago(min),
+      state: 'ok' as const,
+      ...(durationMin === undefined ? {} : { durationMs: durationMin * MIN }),
+    });
+    const usual = [run(1500, 4), run(3000, 5), run(4500, 4)];
+    const job = (state: 'ok' | 'running', last: number, took?: number, before = usual) =>
+      tooLong({ id: 'j', label: 'J', state, runs: [{ ...run(last, took), state }, ...before] }, NOW);
+    expect(job('running', 10)).toBeNull();
+    expect(job('running', 60)).toBe('En cours depuis 1 h, contre 4 min d’habitude.');
+    expect(job('ok', 60, 12)).toBeNull();
+    expect(job('ok', 60, 40)).toBe('Le dernier passage a duré 40 min, contre 4 min d’habitude.');
+    expect(job('ok', 60, 40, usual.slice(1))).toBeNull();
   });
 });

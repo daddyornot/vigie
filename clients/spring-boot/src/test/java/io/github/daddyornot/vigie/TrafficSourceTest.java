@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,7 @@ class TrafficSourceTest {
 
     private Instant now = Instant.parse("2026-12-24T12:00:00Z");
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
-    private final TrafficSource source = new TrafficSource(() -> meters, new Clock() {
+    private final Clock clock = new Clock() {
         @Override
         public ZoneId getZone() {
             return ZoneOffset.UTC;
@@ -35,7 +36,8 @@ class TrafficSourceTest {
         public Instant instant() {
             return now;
         }
-    });
+    };
+    private final TrafficSource source = new TrafficSource(() -> meters, clock);
 
     @Test
     void previentQuandUnePartVisibleDesPagesEchoue() {
@@ -93,6 +95,30 @@ class TrafficSourceTest {
         pending.set(0);
         meters.counter("hikaricp.connections.timeout").increment(2);
         assertThat(check(report(), "connections", "value")).as("vu même entre deux rapports").isEqualTo("2 demandes abandonnées en 15 min");
+    }
+
+    @Test
+    void nommeSeulementLesServicesChoisis() {
+        var services = new ServiceSource(() -> meters, Map.of("api.paiement.example", "Paiements"), clock);
+        call("api.paiement.example", "SUCCESS", 7, 100);
+        call("api.paiement.example", "UNKNOWN", 2, 100);
+        call("lea-dupont.example", "SUCCESS", 5, 9_000);
+        var json = new ReportWriter("1", now, () -> List.of(services), Set.of()).write();
+        assertThat(check(json, "service:api.paiement.example", "label")).isEqualTo("Paiements");
+        assertThat(check(json, "service:api.paiement.example", "value")).isEqualTo("2 échecs sur 9 appels en 15 min");
+        assertThat(check(json, "service:api.paiement.example", "level")).isEqualTo("ok");
+        assertThat(check(json, "services", "value")).isEqualTo("Très lent : 9,0 s en moyenne");
+        assertThat(check(json, "services", "level")).isEqualTo("warn");
+        assertThat(json).as("un domaine peut nommer une personne").doesNotContain("dupont");
+
+        call("api.paiement.example", "SERVER_ERROR", 1, 100);
+        json = new ReportWriter("1", now, () -> List.of(services), Set.of()).write();
+        assertThat(check(json, "service:api.paiement.example", "level")).isEqualTo("bad");
+    }
+
+    private void call(String host, String outcome, int count, long millis) {
+        var timer = meters.timer("http.client.requests", "client.name", host, "outcome", outcome);
+        for (int i = 0; i < count; i++) timer.record(Duration.ofMillis(millis));
     }
 
     @Test

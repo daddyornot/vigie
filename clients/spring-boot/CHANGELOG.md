@@ -10,6 +10,8 @@ Rien à écrire pour en profiter : tout est trouvé dans l'appli.
 - Réponses du site : pages en erreur et temps de réponse. Une alerte part à partir de 5 erreurs et 5 % des requêtes en 15 minutes.
 - Connexions à la base : une alerte quand elles sont toutes prises et que des pages attendent.
 - Mémoire de l'appli : ce que Java ne peut pas libérer, avec une alerte à 95 %. Vigie prévoit aussi quand elle sera pleine.
+- Tâche ou batch qui échoue : le rapport part dans les 30 secondes, sans attendre les 5 minutes.
+- Services externes : les appels ratés ou lents vus par l'appli. `vigie.services` donne un nom à ceux qui comptent.
 - Erreurs dans les journaux : leur nombre par jour, jamais leur texte.
 - Démarrages : Vigie signale une appli qui redémarre 3 fois en 6 heures sans nouvelle version.
 - `vigie.hidden` accepte aussi les mesures. Un identifiant déjà caché, comme `disk`, cache maintenant aussi sa mesure.

@@ -1,6 +1,6 @@
 import { dueAt } from './reminder.ts';
 import type { Forecast } from './forecast.ts';
-import type { AppStatus, AppView, Backup, Point } from '../../../shared/contract.ts';
+import type { AppStatus, AppView, Backup, Job, Point } from '../../../shared/contract.ts';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -55,6 +55,25 @@ export const backupIsLate = (b: Backup, now: number): boolean => !b.lastAt || ag
 /** Un certificat se renouvelle seul bien avant. À ce stade, le renouvellement est en panne. Les plus courts durent 6 jours. */
 const expiresSoon = (c: { from: string; to: string }, now: number) =>
   Date.parse(c.to) - now < Math.min(10 * DAY, (Date.parse(c.to) - Date.parse(c.from)) / 5);
+
+/** Trois fois plus long que d'habitude, et d'au moins 10 minutes : une tâche de 2 secondes qui en prend 7 n'intéresse personne. */
+const MUCH_LONGER = 3;
+const LONGER_BY = 10 * MIN;
+const MIN_RUNS = 3;
+
+/** Une tâche bien plus longue que d'habitude, ou `null`. `at` : l'heure à laquelle on sait où elle en est. */
+export function tooLong(j: Job, at: number): string | null {
+  const [last, ...before] = j.runs ?? [];
+  const usual = before.flatMap((r) => (r.state === 'ok' && r.durationMs !== undefined ? r.durationMs : [])).sort((a, b) => a - b);
+  if (!last || usual.length < MIN_RUNS || (j.state !== 'running' && j.state !== 'ok')) return null;
+  const middle = usual[Math.floor(usual.length / 2)] ?? 0;
+  const took = j.state === 'running' ? at - Date.parse(last.at) : (last.durationMs ?? 0);
+  if (took < middle * MUCH_LONGER || took < middle + LONGER_BY) return null;
+  const normal = middle < MIN ? 'moins d’une minute' : since(middle);
+  return j.state === 'running'
+    ? `En cours depuis ${since(took)}, contre ${normal} d’habitude.`
+    : `Le dernier passage a duré ${since(took)}, contre ${normal} d’habitude.`;
+}
 
 /** Tout ce qui demande une action, du plus grave au moins grave. */
 export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Point[] {
@@ -125,6 +144,12 @@ export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Poi
       `Cette version de Vigie ne les connaît pas : ${a.ignored.join(', ')}. Le reste est bien suivi.`,
     );
 
+  /** Encore en cours, elle est peut-être bloquée. Terminée, c'est seulement à surveiller. */
+  const long = (j: Job, at: number) => {
+    const why = out.some((p) => p.rubric === 'jobs' && p.key === j.id) ? null : tooLong(j, at);
+    if (why) add(j.state === 'running' ? 2 : 1, 'jobs', j.id, j.label, why);
+  };
+
   const r = a.report;
   if (r) {
     if (a.restarts >= MANY_RESTARTS)
@@ -167,6 +192,7 @@ export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Poi
         const late = age(Date.parse(a.reportAt), j.nextAt);
         if (late > LATE_AFTER) add(2, 'jobs', j.id, j.label, `Cette tâche ne passe plus. Son passage est attendu depuis ${since(late)}.`);
       }
+      long(j, Date.parse(a.reportAt ?? ''));
     }
     for (const c of r.clients?.items ?? [])
       if (c.status.level !== 'ok')
@@ -181,6 +207,7 @@ export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Poi
       if (late > LATE_AFTER + (s.durationMs ?? 0) + every / 20)
         add(2, 'jobs', s.id, s.label, `Ce script ne passe plus. Son passage est attendu depuis ${since(late)}.`);
     }
+    long(s, now);
   }
   for (const r of a.reminders) {
     const late = now - dueAt(r.dueOn);

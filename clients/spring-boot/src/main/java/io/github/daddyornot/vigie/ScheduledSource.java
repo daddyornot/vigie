@@ -64,6 +64,15 @@ final class ScheduledSource implements Part {
         });
     }
 
+    /** Les tâches dont le dernier passage a échoué. */
+    Stream<String> failing() {
+        return holders.get()
+                .flatMap(h -> h.getScheduledTasks().stream())
+                .filter(t -> t.getTask().getLastExecutionOutcome().status() == TaskExecutionOutcome.Status.ERROR)
+                .filter(t -> !tooOften(t))
+                .map(ScheduledTask::toString);
+    }
+
     /** Une méthode peut porter plusieurs {@code @Scheduled} : on garde le dernier passage et le prochain. */
     private static void describe(VigieReport.Job job, List<ScheduledTask> tasks) {
         TaskExecutionOutcome last = null;

@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.repository.JobRepository;
@@ -34,13 +35,15 @@ public class VigieAutoConfiguration {
             ObjectProvider<Found> found,
             ObjectProvider<VigieReporter> reporters,
             ObjectProvider<BatchNames> batches,
+            ObjectProvider<BatchFailed> failures,
             ObjectProvider<ScheduledTaskHolder> tasks,
             ObjectProvider<BuildProperties> build,
             ConfigurableApplicationContext context) {
         var fixed = new ArrayList<VigieReporter>();
         fixed.add(new MemorySource());
         found.stream().map(Found::part).forEach(fixed::add);
-        fixed.add(new ScheduledSource(tasks::stream, () -> batches.stream().flatMap(BatchNames::get)));
+        var scheduled = new ScheduledSource(tasks::stream, () -> batches.stream().flatMap(BatchNames::get));
+        fixed.add(scheduled);
         var annotated = new AnnotatedSource(context.getBeanFactory());
         return new VigieSender(properties, new ReportWriter(
                 version(properties, build.getIfAvailable(), context),
@@ -52,7 +55,8 @@ public class VigieAutoConfiguration {
                                 reporters.orderedStream())
                         .<VigieReporter>flatMap(s -> s)
                         .toList(),
-                properties.hidden()));
+                properties.hidden()),
+                () -> Stream.concat(scheduled.failing(), failures.stream().flatMap(BatchFailed::get)).collect(Collectors.toSet()));
     }
 
     /** Ce qu'une bibliothèque présente dans l'appli permet de lire. */
@@ -60,6 +64,11 @@ public class VigieAutoConfiguration {
 
     @FunctionalInterface
     interface BatchNames {
+        Stream<String> get();
+    }
+
+    @FunctionalInterface
+    interface BatchFailed {
         Stream<String> get();
     }
 
@@ -78,6 +87,11 @@ public class VigieAutoConfiguration {
     static class TrafficConfiguration {
 
         @Bean
+        Found vigieServices(ObjectProvider<MeterRegistry> registry, VigieProperties properties) {
+            return new Found(new ServiceSource(registry::getIfUnique, properties.services(), Clock.systemUTC()));
+        }
+
+        @Bean
         Found vigieTraffic(ObjectProvider<MeterRegistry> registry) {
             return new Found(new TrafficSource(registry::getIfUnique, Clock.systemUTC()));
         }
@@ -90,6 +104,17 @@ public class VigieAutoConfiguration {
         @Bean
         Found vigieBatches(ObjectProvider<JobRepository> repository, ListableBeanFactory beans, ConfigurableApplicationContext context) {
             return new Found(new BatchSource(repository::getObject, () -> labels(beans), startedAt(context)));
+        }
+
+        /** « static » : créé avant les batchs, sans entraîner le reste de l'appli. */
+        @Bean
+        static BatchFailures vigieBatchFailures() {
+            return new BatchFailures();
+        }
+
+        @Bean
+        BatchFailed vigieBatchFailed(BatchFailures failures) {
+            return () -> failures.names().stream();
         }
 
         @Bean

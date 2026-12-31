@@ -156,7 +156,7 @@ final class TrafficSource implements Part {
         return meters.find(name).gauges().stream().mapToDouble(Gauge::value).filter(Double::isFinite).sum();
     }
 
-    private static String speed(double millis) {
+    static String speed(double millis) {
         return millis < 1000 ? Math.round(millis) + " ms" : String.format(Locale.FRANCE, "%.1f s", millis / 1000);
     }
 

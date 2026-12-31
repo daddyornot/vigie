@@ -9,13 +9,14 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 
 /**
  * Envoie le rapport toutes les 5 minutes, sur son propre fil, ou plus tôt si le propriétaire appuie sur « Actualiser » dans
- * Vigie. Rien de ce qui se passe ici ne doit gêner l'appli : délais courts, erreurs journalisées une fois, pas de nouvelle
+ * Vigie ou si une tâche vient d'échouer. Rien de ce qui se passe ici ne doit gêner l'appli : délais courts, erreurs journalisées une fois, pas de nouvelle
  * tentative.
  *
  * <p>C'est toujours l'appli qui appelle Vigie, jamais l'inverse : rien à ouvrir sur le serveur. De la réponse, seul un « oui »
@@ -36,22 +37,27 @@ final class VigieSender implements SmartLifecycle {
     private final Duration first;
     private final Duration every;
     private final Duration askEvery;
+    private final Supplier<Set<String>> failing;
+    private Set<String> told = Set.of();
     private long sentAt;
     private volatile ScheduledExecutorService executor;
     private HttpClient http;
     private String lastProblem = "";
 
-    VigieSender(VigieProperties properties, ReportWriter writer) {
-        this(properties, writer, FIRST, EVERY, ASK_EVERY);
+    /** @param failing les tâches dont le dernier passage a échoué, lues en mémoire : c'est demandé toutes les 30 secondes */
+    VigieSender(VigieProperties properties, ReportWriter writer, Supplier<Set<String>> failing) {
+        this(properties, writer, failing, FIRST, EVERY, ASK_EVERY);
     }
 
-    VigieSender(VigieProperties properties, ReportWriter writer, Duration first, Duration every, Duration askEvery) {
+    VigieSender(
+            VigieProperties properties, ReportWriter writer, Supplier<Set<String>> failing, Duration first, Duration every, Duration askEvery) {
         this.url = properties.url();
         this.key = properties.key() == null ? "" : properties.key().strip();
         this.writer = writer;
         this.first = first;
         this.every = every;
         this.askEvery = askEvery;
+        this.failing = failing;
     }
 
     @Override
@@ -107,6 +113,10 @@ final class VigieSender implements SmartLifecycle {
     /** Une Vigie plus ancienne ne connaît pas cette question. Sans « oui » clair, rien ne part et rien n'est journalisé. */
     private void onDemand(URI target) {
         try {
+            if (hasNewFailure()) {
+                send(target);
+                return;
+            }
             var response = http.send(request(target).GET().build(), BodyHandlers.ofString());
             if (response.statusCode() == 200 && WANTED.equals(response.body().strip())) send(target);
         } catch (InterruptedException e) {
@@ -114,6 +124,11 @@ final class VigieSender implements SmartLifecycle {
         } catch (Throwable e) {
             LOG.debug("Vigie : demande de nouvelles illisible", e);
         }
+    }
+
+    /** Vigie refuse deux rapports à moins de 30 secondes : trop tôt, l'échec partira au tour suivant. */
+    private boolean hasNewFailure() {
+        return System.nanoTime() - sentAt > askEvery.toNanos() * 31 / 30 && !told.containsAll(failing.get());
     }
 
     private HttpRequest.Builder request(URI target) {
@@ -124,6 +139,7 @@ final class VigieSender implements SmartLifecycle {
     private void send(URI target) {
         sentAt = System.nanoTime();
         try {
+            told = Set.copyOf(failing.get());
             var request = request(target)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(writer.write()))

@@ -538,6 +538,25 @@ describe.each([
       expect(sent).toEqual([]);
     });
 
+    it('prévient tout de suite d’une tâche rare qui a raté, et une seule fois', async () => {
+      const job = (every: number) => ({
+        ...REPORT,
+        jobs: [
+          { id: 'j', label: 'Factures', state: 'failed', lastAt: new Date(now).toISOString(), nextAt: new Date(now + every).toISOString() },
+        ],
+      });
+      await pass(job(5 * MIN));
+      expect(sent).toEqual([]);
+      await pass();
+      const nightly = job(DAY);
+      await pass(nightly);
+      expect(sent).toMatchObject([{ title: 'L’Étoile : Factures' }]);
+      await pass(nightly);
+      expect(sent).toEqual([]);
+      await pass();
+      expect(sent).toMatchObject([{ title: 'L’Étoile : réglé' }]);
+    });
+
     it('ne dit rien d’un problème passager ni d’un point mineur', async () => {
       const minor = { ...REPORT, checks: [{ id: 'm', label: 'E-mails', level: 'warn', value: '2 refusés' }] };
       for (const body of [failing, REPORT, minor, minor, minor]) {

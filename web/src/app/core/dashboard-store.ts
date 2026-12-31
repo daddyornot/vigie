@@ -92,11 +92,16 @@ export class DashboardStore {
     if (this.asking()?.step === 'waiting') return;
     const mine = { step: 'waiting' as const, at: this.clock() };
     this.asking.set(mine);
+    const end = async (step: 'told' | 'failed') => {
+      this.asking.set({ ...mine, step });
+      await pause(TOLD_FOR);
+      // Une nouvelle demande a pu partir entre-temps : son message reste.
+      if (this.asking()?.at === mine.at) this.asking.set(null);
+    };
     try {
       await firstValueFrom(this.http.post('/api/refresh', null));
     } catch {
-      this.asking.set({ ...mine, step: 'failed' });
-      return;
+      return end('failed');
     }
     // Un contrôle raté ne change rien à l'attente : le passage régulier le refera.
     for (const a of this.apps())
@@ -110,9 +115,7 @@ export class DashboardStore {
       await pause(LOOK_EVERY);
       this.reload();
     }
-    this.asking.set({ ...mine, step: 'told' });
-    await pause(TOLD_FOR);
-    if (this.asking()?.at === mine.at) this.asking.set(null);
+    await end('told');
   }
 
   app(id: string): AppView | undefined {

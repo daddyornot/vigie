@@ -34,14 +34,15 @@ Sans `VIGIE_KEY`, rien n'est envoyé : l'appli tourne normalement sur ton poste.
 
 Une méthode `@Scheduled` qui porte le nom d'un batch (`scheduleOrderCleanupJob` pour `orderCleanupJob`) lui donne ses horaires : Vigie sait alors signaler un batch qui ne passe plus.
 
-| Alerte               | Quand                                                                 |
-| -------------------- | --------------------------------------------------------------------- |
-| Réponses du site     | au moins 5 erreurs et 5 % des requêtes en 15 minutes                  |
-| Connexions à la base | toutes prises et des pages qui attendent, ou des demandes abandonnées |
-| Mémoire de l'appli   | 85 % à surveiller, 95 % à régler, après un grand nettoyage de Java    |
-| Redémarrages         | 3 en 6 heures, sans nouvelle version                                  |
+| Alerte               | Quand                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------- |
+| Réponses du site     | au moins 5 erreurs et 5 % des requêtes en 15 minutes                                      |
+| Connexions à la base | toutes prises et des pages qui attendent, ou des demandes abandonnées                     |
+| Mémoire de l'appli   | 85 % à surveiller, 95 % à régler, après un grand nettoyage de Java                        |
+| Redémarrages         | 3 en 6 heures, sans nouvelle version                                                      |
+| Services externes    | au moins 3 échecs et 20 % des appels en 15 minutes ; 5 secondes en moyenne : à surveiller |
 
-La mémoire n'apparaît qu'après le premier grand nettoyage : cela peut prendre des heures. Requêtes, connexions et journaux demandent Actuator.
+Les erreurs du jour repartent de zéro quand l'appli redémarre. La mémoire n'apparaît qu'après le premier grand nettoyage : cela peut prendre des heures. Requêtes, connexions et journaux demandent Actuator.
 
 **Actualiser** dans Vigie demande un rapport tout de suite. L'appli vient voir toutes les 30 secondes si on le lui demande : Vigie ne l'appelle jamais, et ne peut rien lui demander d'autre.
 
@@ -110,9 +111,13 @@ vigie:
     stripe: Paiements # renomme un contrôle Actuator
   jobs:
     orderCleanupJob: Nettoyage des commandes # renomme une tâche sans toucher au code
+  services: # services externes à nommer, par nom de domaine
+    api.stripe.com: Paiements
   pages: # où régler chaque rubrique : clients, jobs, features, health
     jobs: /exploitation/taches
 ```
+
+`services`, à partir de la version 0.4.0 : les domaines qui n'y sont pas sont comptés ensemble, sans être nommés, car un domaine peut désigner une personne. Seuls les appels faits par le `RestClient` ou le `WebClient` de Spring sont vus, pas ceux d'une bibliothèque qui a son propre client.
 
 `pages` : le chemin seul. L'adresse de l'espace d'exploitation se règle dans Vigie, à **Modifier**, « Autres adresses ». Disponible à partir de la version 0.3.0.
 
