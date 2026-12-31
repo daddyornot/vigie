@@ -612,6 +612,23 @@ function healthItems(app: AppView, now: number): Item[] {
       ],
     });
   }
+  for (const [key, title, version] of [
+    ['java', 'Java', app.report?.runtime?.java],
+    ['springBoot', 'Spring Boot', app.report?.runtime?.springBoot],
+  ] as const) {
+    if (!version) continue;
+    const bad = isBad(app, 'health', `support:${key}`);
+    out.push({
+      key: `support:${key}`,
+      title,
+      sub: '',
+      value: version,
+      bad,
+      about: 'La version qui fait tourner l’appli. Vigie prévient avant la fin de ses mises à jour de sécurité.',
+      ...(bad ? { message: whyOf(app, 'health', `support:${key}`) } : {}),
+      facts: [{ label: 'Version', value: version }],
+    });
+  }
   return [...out, ...(app.report?.checks ?? []).map((c) => checkItem(app, c, now))];
 }
 

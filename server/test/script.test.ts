@@ -360,7 +360,7 @@ describe('script vigie', () => {
         put('reseau/dev', `Inter-|\n face |bytes\n    lo: 1 0 0 0 0 0 0 0 9 0\n  eth0:5 0 0 0 0 0 0 0 ${bytes} 0 0\n`);
       put('reseau/route', 'Iface Destination Gateway\neth0 00000000 01\n');
       sent(5 * GO);
-      expect(await check('outgoing')).toMatchObject({ level: 'ok', value: expect.stringContaining('apprend') });
+      expect(await check('outgoing')).toMatchObject({ level: 'ok', value: expect.stringContaining('apprend') as string });
       const second = Math.floor(Date.now() / 1000);
       const hour = Math.floor(second / 3600);
       const known = (last: number) => put('etat/outgoing', `${last} ${5 * GO}\n${hour - 200} ${2 * GO}\n${hour - 5} 1000\n`);

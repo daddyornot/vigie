@@ -38,6 +38,9 @@ const MAX_REMINDERS = 30;
 /** Changements d'état montrés pour chaque fonction ou contrôle. */
 const SHOWN_CHANGES = 6;
 const SHOWN_PROOFS = 10;
+/** Notes gardées par problème : au-delà, la plus ancienne n'apprend plus rien. */
+const KEEP_NOTES = 5;
+const MAX_NOTES = 200;
 const SWITCHED: Record<Feature['state'], string> = { on: 'Fonction activée', pilot: 'Fonction en pilote', off: 'Fonction coupée' };
 
 interface AppRow {
@@ -200,7 +203,7 @@ export class Store {
   }
 
   async state(now: number): Promise<State> {
-    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs, fills, totals, restarts] =
+    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs, fills, totals, restarts, notes] =
       await Promise.all([
         this.db.all<AppRow>(
           `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms, c.from_at AS cert_from, c.to_at AS cert_to
@@ -252,6 +255,7 @@ export class Store {
           'SELECT app_id, COUNT(*) AS n FROM start WHERE deploy = 0 AND at > ? GROUP BY app_id',
           now - RESTARTS_WITHIN,
         ),
+        this.db.all<{ app_id: string; id: number; item: string; at: number; text: string }>('SELECT * FROM note ORDER BY at DESC, id DESC'),
       ]);
     const daysOf = group(days),
       outagesOf = group(outages),
@@ -264,7 +268,8 @@ export class Store {
       proofsOf = group(proofs),
       fillsOf = group(fills),
       totalsOf = group(totals),
-      restartsOf = group(restarts);
+      restartsOf = group(restarts),
+      notesOf = group(notes);
 
     return {
       now: iso(now),
@@ -292,6 +297,7 @@ export class Store {
             doneAt: isoOr(r.done_at),
           })),
           proofs: proofsOf(a.id).map(proofView),
+          notes: notesOf(a.id).map(({ id, item, at, text }) => ({ id, item, at: iso(at), text })),
           certificate: a.cert_from !== null && a.cert_to !== null ? { from: iso(a.cert_from), to: iso(a.cert_to) } : null,
           report,
           restarts: restartsOf(a.id)[0]?.n ?? 0,
@@ -480,6 +486,7 @@ export class Store {
       'place',
       'reminder',
       'proof',
+      'note',
       'certificate',
     ];
     await this.db.write(
@@ -854,6 +861,30 @@ export class Store {
   // ---------- Bilan ----------
 
   /** Les faits du mois qui commence à `start` et finit avant `end`. */
+  /** Le texte ne passe pas dans le journal : il peut décrire une faille. */
+  async addNote(app: { id: string; name: string }, item: string, text: string, now: number): Promise<void> {
+    await this.db.write(
+      ['INSERT INTO note (app_id, item, at, text) VALUES (?, ?, ?, ?)', app.id, item, now, text],
+      [
+        'DELETE FROM note WHERE app_id = ?1 AND item = ?2 AND id NOT IN (SELECT id FROM note WHERE app_id = ?1 AND item = ?2 ORDER BY id DESC LIMIT ?3)',
+        app.id,
+        item,
+        KEEP_NOTES,
+      ],
+      [
+        'DELETE FROM note WHERE app_id = ?1 AND id NOT IN (SELECT id FROM note WHERE app_id = ?1 ORDER BY id DESC LIMIT ?2)',
+        app.id,
+        MAX_NOTES,
+      ],
+    );
+  }
+
+  async removeNote(appId: string, id: number): Promise<boolean> {
+    const [found] = await this.db.all<{ id: number }>('SELECT id FROM note WHERE app_id = ? AND id = ?', appId, id);
+    if (found) await this.db.write(['DELETE FROM note WHERE id = ?', id]);
+    return found !== undefined;
+  }
+
   async month(appId: string, start: number, end: number): Promise<MonthView> {
     const [probes, outages, states, places, proofs, versions, activity, report] = await Promise.all([
       this.db.all<{ total: number | null; good: number; days: number; first: number }>(

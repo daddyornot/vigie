@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import type { Rubric } from '@contract';
 import { formatNumber } from '../../core/reading/format';
 import type { Link } from '../../core/reading/links';
 import type { Item } from '../../core/reading/rubrics';
@@ -25,8 +26,13 @@ import { StatusLine } from '../../shared/status-line';
       @if (item().message && (item().state || item().message !== item().sub)) {
         <p>{{ item().message }}</p>
       }
+      @if (item().bad) {
+        <a class="button primary start" [routerLink]="['/applis', app(), rubric(), 'regler']" [queryParams]="{ voir: item().key }"
+          >Comprendre et régler</a
+        >
+      }
       @if (item().open ?? fix(); as l) {
-        <a class="button start" [class.primary]="item().bad" [href]="l.url" target="_blank" rel="noreferrer"
+        <a class="button start" [href]="l.url" target="_blank" rel="noreferrer"
           ><app-icon name="open" />Ouvrir : {{ l.name }}<span class="sr-only"> (nouvel onglet)</span></a
         >
       }
@@ -68,6 +74,7 @@ export class ItemSheet {
   readonly item = input.required<Item>();
   /** Identifiant de l'appli. */
   readonly app = input.required<string>();
+  readonly rubric = input.required<Rubric>();
   /** Où agir, dans l'appli. */
   readonly fix = input<Link | null>(null);
   protected readonly number = formatNumber;

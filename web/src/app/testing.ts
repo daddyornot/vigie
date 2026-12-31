@@ -13,6 +13,7 @@ export const appView = (over: Partial<AppView> = {}): AppView => ({
   places: [],
   reminders: [],
   proofs: [],
+  notes: [],
   certificate: null,
   status: 'ok',
   points: [],

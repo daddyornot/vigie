@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import type { AppView } from '@contract';
 import { Action } from '../../core/state/action';
 import { DashboardStore } from '../../core/state/dashboard-store';
@@ -11,7 +11,7 @@ import { StatusLine } from '../../shared/status-line';
 
 @Component({
   selector: 'app-link-panel',
-  imports: [ActionButton, ConfirmDialog, KeyNotice, StatusLine],
+  imports: [ActionButton, ConfirmDialog, KeyNotice, RouterLink, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './link-panel.html',
 })

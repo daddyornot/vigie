@@ -113,7 +113,7 @@
             }
           </div>
           @if (item(); as i) {
-            <app-item-sheet [item]="i" [app]="a.id" [fix]="fix()" />
+            <app-item-sheet [item]="i" [app]="a.id" [rubric]="current()?.id ?? 'health'" [fix]="fix()" />
           }
         </div>
       } @else {

@@ -1,6 +1,7 @@
 import { httpResource } from '@angular/common/http';
 import { DOCUMENT } from '@angular/common';
 import { ApplicationRef, ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import type { AppView, DayView } from '@contract';
 import { Reload } from '../../core/state/action';
 import { DashboardStore } from '../../core/state/dashboard-store';
@@ -15,12 +16,15 @@ const NAMES: Record<Range, string> = { 30: '30 jours', 90: '3 mois', 365: '1 an'
 
 @Component({
   selector: 'app-trends-panel',
-  imports: [ActionButton, StatusLine, TrendChart],
+  imports: [ActionButton, RouterLink, StatusLine, TrendChart],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'trends' },
   template: `
     @for (p of points(); track p.key) {
       <app-status-line tone="bad" [text]="p.title + '. ' + p.why" />
+      <a class="text-link start" [routerLink]="['/applis', app().id, 'metrics', 'regler']" [queryParams]="{ voir: p.key }"
+        >Comprendre et régler</a
+      >
     }
     <div class="tabs glide" role="group" aria-label="Période">
       @for (r of ranges; track r) {

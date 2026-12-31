@@ -27,6 +27,11 @@
 - `clients/spring-boot` : starter Spring Boot. Java 21 ou plus et Maven ; `mvn verify` dans ce dossier.
 - `clients/script/vigie` : script du serveur, en `sh` sans dépendance. `server/test/script.test.ts` le fait parler au vrai serveur.
 
+Dans `web/src/app/core` : `state` (les données et leurs actions), `reading` (traduire un rapport en mots), `guide` (le guide de dépannage) et `device` (thème, défilement, installation).
+
+- Une question du guide s'ajoute dans `guide/playbooks.ts`, le seul endroit où son texte est écrit d'avance. Lui donner `known` quand les données ont la réponse.
+- Les dates de fin de support de Java et de Spring Boot sont dans `server/src/domain/support.ts`. En ajouter une à chaque nouvelle version : une version absente ne dit rien.
+
 ## Publier le starter
 
 Le nombre de publications par mois est limité : regrouper les changements dans la prochaine version, déjà ouverte dans `pom.xml` et `CHANGELOG.md`.

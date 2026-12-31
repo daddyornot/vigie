@@ -35,6 +35,7 @@ async function freshD1(): Promise<Db> {
     'place',
     'reminder',
     'proof',
+    'note',
     'certificate',
     'start',
     'log',
@@ -468,6 +469,30 @@ describe.each([
     expect((await view())[0]).toMatchObject({ status: 'down', outages: [{ to: null }] });
     await call('PUT', `/api/apps/${id}`, { ...INPUT, healthUrl: null });
     expect((await view())[0]).toMatchObject({ status: 'waiting', probe: null, outages: [{ to: new Date(now).toISOString() }] });
+  });
+
+  it('garde ce qui a marché, 5 notes par problème, et refuse une donnée personnelle', async () => {
+    const { id } = await add();
+    const path = `/api/apps/${id}/notes`;
+    for (let n = 1; n <= 6; n++) {
+      now += MIN;
+      expect((await call('POST', path, { item: 'jobs/factures', text: `Essai ${n}` })).status).toBe(201);
+    }
+    await call('POST', path, { item: 'health/check:disk', text: 'Images retirées' });
+    const notes = async () => (await view())[0]!.notes;
+    expect((await notes()).map((n) => n.text)).toEqual(['Images retirées', 'Essai 6', 'Essai 5', 'Essai 4', 'Essai 3', 'Essai 2']);
+    for (const bad of [
+      { item: 'jobs/factures', text: 'demander à lea@exemple.fr' },
+      { item: 'jobs/<b>', text: 'x' },
+      { item: 'jobs/factures', text: 'x'.repeat(301) },
+    ])
+      expect((await call('POST', path, bad)).status).toBe(400);
+    expect((await journal()).join()).not.toContain('Essai');
+    const first = (await notes())[0]!.id;
+    expect((await call('DELETE', `${path}/${first}`)).status).toBe(204);
+    expect((await call('DELETE', `${path}/${first}`)).status).toBe(404);
+    expect(await notes()).toHaveLength(5);
+    expect((await call('DELETE', `/api/apps/${id}`)).status).toBe(204);
   });
 
   describe('notifications', () => {

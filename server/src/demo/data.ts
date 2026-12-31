@@ -331,6 +331,14 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
       await deliver(store, hash, { ...report, activity: { label: 'pages vues', count: visits(new Date(at).getUTCHours() + 1) } }, at);
     }
   }
+  const shop = alive.find((a) => a.report === boutique);
+  if (shop)
+    await store.addNote(
+      shop,
+      'jobs/reminders',
+      'La messagerie refusait trop d’envois à la fois. Relancée une heure après.',
+      now - 26 * DAY,
+    );
   const [first] = alive;
   if (first)
     for (let d = 3; d >= 0; d--) {

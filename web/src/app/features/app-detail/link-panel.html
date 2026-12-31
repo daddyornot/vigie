@@ -8,6 +8,11 @@
     @for (p of problems(); track p.title) {
       <app-status-line tone="bad" [text]="p.title" />
       <p>{{ p.why }}</p>
+      @if (p.key === 'report') {
+        <a class="text-link start" [routerLink]="['/applis', app().id, 'link', 'regler']" [queryParams]="{ voir: p.key }"
+          >Comprendre et régler</a
+        >
+      }
     }
     <dl class="facts">
       <div>

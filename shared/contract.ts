@@ -173,6 +173,15 @@ export interface ProofView {
   note: string | null;
 }
 
+/** Ce qui a réglé un problème, gardé pour la prochaine fois. */
+export interface NoteView {
+  id: number;
+  /** La rubrique puis la clé du point, par exemple « jobs/factures ». */
+  item: string;
+  at: string;
+  text: string;
+}
+
 /** Ce que Vigie voit d'une adresse avant de la surveiller. */
 export type Look = { ok: true; url: string; name: string; ms: number; certificateTo: string | null } | { ok: false; why: string };
 
@@ -208,6 +217,8 @@ export interface AppView extends AppInput {
   reminders: ReminderView[];
   /** Ce qui a été fait, du plus récent au plus ancien. */
   proofs: ProofView[];
+  /** Ce qui a déjà réglé un problème, du plus récent au plus ancien. */
+  notes: NoteView[];
   status: AppStatus;
   points: Point[];
   report: Report | null;

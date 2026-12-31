@@ -86,17 +86,19 @@ export class DashboardStore {
 
   /**
    * Demande un rapport tout de suite à chaque appli, et contrôle les adresses. Vigie ne joint pas les applis : elles viennent
-   * voir. L'écran se met à jour au fil des réponses.
+   * voir. L'écran se met à jour au fil des réponses. Rend faux si la demande n'est pas partie.
    */
-  async askNews(): Promise<void> {
-    if (this.asking()?.step === 'waiting') return;
+  async askNews(): Promise<boolean> {
+    if (this.asking()?.step === 'waiting') return true;
     const mine = { step: 'waiting' as const, at: this.clock() };
     this.asking.set(mine);
-    const end = async (step: 'told' | 'failed') => {
+    const end = (step: 'told' | 'failed') => {
       this.asking.set({ ...mine, step });
-      await pause(TOLD_FOR);
-      // Une nouvelle demande a pu partir entre-temps : son message reste.
-      if (this.asking()?.at === mine.at) this.asking.set(null);
+      void pause(TOLD_FOR).then(() => {
+        // Une nouvelle demande a pu partir entre-temps : son message reste.
+        if (this.asking()?.at === mine.at) this.asking.set(null);
+      });
+      return step === 'told';
     };
     try {
       await firstValueFrom(this.http.post('/api/refresh', null));
@@ -115,7 +117,7 @@ export class DashboardStore {
       await pause(LOOK_EVERY);
       this.reload();
     }
-    await end('told');
+    return end('told');
   }
 
   app(id: string): AppView | undefined {
@@ -166,6 +168,14 @@ export class DashboardStore {
 
   async removeProof(id: string, proof: number): Promise<void> {
     await this.send(this.http.delete(`/api/apps/${id}/proofs/${proof}`));
+  }
+
+  async addNote(id: string, item: string, text: string): Promise<void> {
+    await this.send(this.http.post(`/api/apps/${id}/notes`, { item, text }));
+  }
+
+  async removeNote(id: string, note: number): Promise<void> {
+    await this.send(this.http.delete(`/api/apps/${id}/notes/${note}`));
   }
 
   async reminderLater(id: string, reminder: number): Promise<void> {
