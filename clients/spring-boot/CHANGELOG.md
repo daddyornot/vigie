@@ -2,6 +2,10 @@
 
 La section d'une version devient sa note sur GitHub : Dependabot la montre dans sa proposition de mise à jour. Dire ce que l'appli y gagne, et ce qu'il faut y changer s'il y a lieu.
 
+## À venir
+
+- Tâches : un passage parti juste avant l'heure, à 09:59:59 pour 10:00, compte pour celui de 10:00. Il n'est plus annoncé en retard à tort.
+
 ## 0.3.0
 
 - Pages : `vigie.pages.jobs: /exploitation/taches` (et `clients`, `features`, `health`) dit où régler chaque rubrique. Depuis un point à régler, Vigie mène alors directement à la bonne page. Ou `r.page(Page.JOBS, "…")` dans une classe `VigieReporter`.

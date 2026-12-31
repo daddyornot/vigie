@@ -17,6 +17,7 @@ import type {
   StateChange,
 } from '../../../shared/contract.ts';
 import type { Validity } from '../domain/certificate.ts';
+import { settleEarly } from '../domain/early.ts';
 import { dayOf, dueAt, nextDue, nextWeek } from '../domain/reminder.ts';
 import type { ScriptRun } from '../domain/script.ts';
 import { daysToFull, FILLS, FORECAST_DAYS, type Forecast } from '../domain/forecast.ts';
@@ -260,6 +261,7 @@ export class Store {
       now: iso(now),
       apps: apps.map((a): AppView => {
         const report = a.body ? (JSON.parse(a.body) as Report) : null;
+        if (report?.jobs) report.jobs = report.jobs.map(settleEarly);
         const d = daysOf(a.id)[0];
         const hours = Array<number>(24).fill(0);
         for (const h of activityOf(a.id)) {

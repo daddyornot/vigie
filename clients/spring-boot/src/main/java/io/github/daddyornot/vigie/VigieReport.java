@@ -218,6 +218,8 @@ public final class VigieReport {
 
     public static final class Job {
 
+        private static final Duration EARLY = Duration.ofSeconds(30);
+
         private final Map<String, Object> fields = new LinkedHashMap<>();
         /** Rend le passage qui doit suivre un instant donné. */
         private UnaryOperator<Instant> expected;
@@ -320,12 +322,25 @@ public final class VigieReport {
             var out = fields("id", id, "label", text(id, 80), "state", name(JobState.UNKNOWN));
             out.putAll(fields);
             if (expected != null && (!fromJournal || fields.containsKey("state"))) {
-                var next = date(expected.apply(fields.get("lastAt") instanceof String at ? Instant.parse(at) : startedAt));
+                var next = date(fields.get("lastAt") instanceof String at ? following(Instant.parse(at)) : expected.apply(startedAt));
                 if (next == null) out.remove("nextAt");
                 else out.put("nextAt", next);
             }
             if (name(JobState.SUSPENDED).equals(out.get("state"))) out.remove("nextAt");
             return out;
+        }
+
+        /**
+         * Spring part parfois un peu avant l'heure : 09:59:59 pour 10:00. Ce passage est celui de 10:00, qui n'est donc plus
+         * attendu. L'avance reste petite devant le rythme, sinon une tâche très fréquente semblerait toujours en avance.
+         */
+        private Instant following(Instant last) {
+            var next = expected.apply(last);
+            if (next == null) return null;
+            var early = Duration.between(last, next);
+            if (early.compareTo(EARLY) > 0) return next;
+            var after = expected.apply(next);
+            return after != null && early.multipliedBy(10).compareTo(Duration.between(next, after)) <= 0 ? after : next;
         }
     }
 

@@ -123,6 +123,18 @@ class VigieReportTest {
     }
 
     @Test
+    void unPassagePartiUnPeuEnAvanceCompte() {
+        assertThat(next("2026-12-24T09:59:59.940Z", "0 */30 * * * *")).isEqualTo("2026-12-24T10:30:00Z");
+        assertThat(next("2026-12-24T10:00:00.010Z", "0 */30 * * * *")).isEqualTo("2026-12-24T10:30:00Z");
+        assertThat(next("2026-12-24T09:55:00Z", "0 */30 * * * *")).as("lancé à la main").isEqualTo("2026-12-24T10:00:00Z");
+        assertThat(next("2026-12-24T09:59:50Z", "*/10 * * * * *")).as("très fréquente").isEqualTo("2026-12-24T10:00:00Z");
+    }
+
+    private static Object next(String lastAt, String cron) {
+        return job(r -> r.job("a").state(JobState.OK).lastAt(Instant.parse(lastAt)).cron(cron, ZoneOffset.UTC)).get("nextAt");
+    }
+
+    @Test
     void uneTacheDontOnNeSaitRienEstInconnue() {
         assertThat(job(r -> r.job("a").label("Purge"))).containsEntry("state", "unknown");
     }
