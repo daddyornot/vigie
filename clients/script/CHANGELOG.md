@@ -12,14 +12,15 @@ Première version numérotée. Elle remplace tout script installé avant.
 
 1. Mettre Vigie à jour **avant** le script, sinon elle signale des champs qu'elle ne connaît pas (`startedAt`, `server`).
 2. Installer avec la commande donnée par Vigie dans la fiche du serveur, ligne « Script vigie ».
-3. Vérifier : `vigie version` affiche `1.0.0`, puis `sudo vigie server` n'affiche rien.
+3. Vérifier : `vigie version` affiche `1.0.0`, puis `sudo vigie server` n'affiche rien. Si un service systemd le lance sous un autre compte, le relancer plutôt : `sudo systemctl start vigie` (ou le nom de ton service).
 4. Le script tourne sans root et ne lit pas Docker ? Ajouter `VIGIE_DOCKER=non` à ses réglages, sinon chaque redémarrage est dit « à vérifier ».
 5. Facultatif : ajouter les adresses internes du serveur (`VIGIE_INTERNAL`), et écrire la marche à suivre dans Vigie, **Modifier**.
 
-Rien ne casse : les lignes cron, les minuteurs, `/etc/vigie.env` et ce que le script a retenu restent valables. Deux comportements changent :
+Les lignes cron, les minuteurs, `/etc/vigie.env` et ce que le script a retenu restent valables. Trois comportements changent :
 
+- `sudo vigie server` refuse de partir si le dossier `/var/lib/vigie` appartient à un autre compte que root. Pour un cron de root dans ce cas : `sudo chown -R root /var/lib/vigie`.
 - Docker illisible devient « à régler » s'il était lisible avant. C'était seulement « à surveiller ».
-- Dans l'heure qui suit un redémarrage, un conteneur qui tournait avant et reste arrêté est signalé, même arrêté sans erreur. Si c'est voulu : `sudo vigie containers`.
+- Dans l'heure qui suit un redémarrage, un conteneur qui tournait avant et reste arrêté est signalé, même arrêté sans erreur ou supprimé. Si c'est voulu : `sudo vigie containers`.
 
 ### Ce qui change
 

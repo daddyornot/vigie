@@ -309,9 +309,9 @@ const BOTH = ['docker ps -a --format "{{.Names}}: {{.Status}}"'];
 
 const containers = (c: Context): Node => ({
   question: 'Le serveur vient-il de redémarrer ?',
-  known: /pas repartis/i.test(c.point.why) ? { answer: true, because: c.point.why.replace(/\.?$/, '.') } : null,
+  known: /pas repartis|disparus/i.test(c.point.why) ? { answer: true, because: c.point.why.replace(/\.?$/, '.') } : null,
   yes: {
-    question: 'L’arrêt de ce conteneur est-il voulu ?',
+    question: 'Son arrêt ou sa disparition sont-ils voulus ?',
     commands: BOTH,
     yes: { advice: 'Dis-le au serveur : il ne l’attendra plus.', commands: ['sudo vigie containers'] },
     no: {

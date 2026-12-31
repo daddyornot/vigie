@@ -89,7 +89,7 @@ describe('guide', () => {
     );
     const c = guide(app, point({ key: 'check:containers', why: 'Pas repartis : base' }));
     expect(c.passed[0]).toMatchObject({ answer: true });
-    expect(c.step?.question).toBe('L’arrêt de ce conteneur est-il voulu ?');
+    expect(c.step?.question).toBe('Son arrêt ou sa disparition sont-ils voulus ?');
     expect(guide(app, point({ key: 'check:internal', why: 'API, refusé (403)' })).advice?.advice).toContain('Cloudflare');
   });
 

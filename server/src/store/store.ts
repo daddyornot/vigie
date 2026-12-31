@@ -1026,9 +1026,9 @@ export class Store {
     await this.writeAll(keys.map((key) => ['DELETE FROM alert WHERE app_id = ? AND key = ?', appId, key]));
   }
 
-  /** Le redémarrage est annoncé, avec ceux d'avant qui attendaient encore. */
-  async bootTold(appId: string, now: number): Promise<void> {
-    await this.db.write(['UPDATE start SET told_at = ? WHERE app_id = ? AND told_at IS NULL', now, appId]);
+  /** Le redémarrage reçu à `at` est annoncé, avec ceux d'avant qui attendaient encore. Un plus récent reste à dire. */
+  async bootTold(appId: string, at: number, now: number): Promise<void> {
+    await this.db.write(['UPDATE start SET told_at = ? WHERE app_id = ? AND told_at IS NULL AND at <= ?', now, appId, at]);
   }
 
   // ---------- Version du script ----------

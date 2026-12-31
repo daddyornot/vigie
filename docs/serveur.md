@@ -71,7 +71,7 @@ Vigie ne redémarre jamais un serveur et n'y lance aucune commande. Elle te dit 
 3. **Un seul message** : « tout est reparti », ou ce qui bloque. Puis « rétabli ».
 4. **Il ne revient pas** : l'alerte habituelle part après 15 minutes sans nouvelles.
 
-Les conteneurs attendus sont ceux qui tournaient depuis plus d'une heure avant. Un conteneur supprimé est oublié. Pour un arrêt voulu :
+Les conteneurs attendus sont ceux qui tournaient depuis plus d'une heure avant. Si l'un d'eux a disparu, ou si Vigie ne savait pas encore lesquels attendre, elle dit « à vérifier » et jamais « tout est reparti ». Pour un arrêt ou une disparition voulus :
 
 ```bash
 sudo vigie containers
@@ -143,10 +143,10 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now vigie.timer
 ```
 
-Vérifier, sans attendre 5 minutes. La dernière ligne ne doit pas dire « refusé » ni « injoignable » :
+Vérifier, sans attendre 5 minutes. Aucune ligne ne doit dire « refusé », « injoignable » ou « manque » :
 
 ```bash
-sudo systemctl start vigie && journalctl -u vigie -n 5 --no-pager
+sudo systemctl start vigie; sudo journalctl -u vigie -n 5 --no-pager
 ```
 
 Si le script tournait déjà avec root, retirer la ligne cron, puis lui rendre ce qu'il avait retenu : `sudo chown -R vigie /var/lib/vigie`.
@@ -158,7 +158,7 @@ Ce que le script ne voit plus sans root, et comment il le dit :
 - **Mot de passe SSH** : non vérifié.
 - **Ports ouverts** : suivis, mais le nom du programme manque souvent.
 
-Les commandes `sudo vigie ports`, `access` et `containers` reprennent d'elles-mêmes ce compte.
+Les commandes `sudo vigie ports`, `access` et `containers` reprennent d'elles-mêmes ce compte. `sudo vigie server`, lui, refuse : il n'aurait pas les mêmes droits que le service. Pour envoyer un rapport tout de suite, `sudo systemctl start vigie`.
 
 ## Une attaque ?
 
@@ -200,4 +200,4 @@ Ce qui est « à régler », plus un redémarrage nécessaire et une nouvelle ve
 sudo vigie server
 ```
 
-Aucun message : c'est bon, et le serveur apparaît dans Vigie. Sinon, la raison s'affiche.
+Aucun message : c'est bon, et le serveur apparaît dans Vigie. Sinon, la raison s'affiche. Avec le minuteur sans root, utiliser plutôt la commande donnée [dans sa partie](#sans-cron-et-sans-root).

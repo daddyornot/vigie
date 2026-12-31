@@ -193,14 +193,24 @@ forgotten() {
 remembers() { mkdir -p "$STATE" 2>/dev/null && [ -w "$STATE" ]; }
 
 # Lancé avec sudo alors que le minuteur tourne sous un autre compte : reprendre ce compte. Sinon, ce qui est retenu ici
-# lui deviendrait illisible, et root écrirait dans un dossier qui n'est pas le sien.
+# lui deviendrait illisible, et root écrirait dans un dossier qui n'est pas le sien. Les groupes donnés par systemd, eux,
+# ne se reprennent pas : la liste des conteneurs est donc lue avant, et un rapport ne part que du vrai service.
 as_owner() {
   # shellcheck disable=SC3067
   [ "$(id -u)" = 0 ] && [ -d "$STATE/." ] && [ ! -O "$STATE/." ] && command -v runuser >/dev/null 2>&1 || return 0
   # shellcheck disable=SC2012
   owner="$(ls -nd "$STATE/." | awk '{ print $3 }')"
   owner="$(awk -F: -v id="$owner" '$3 == id { print $1; exit }' /etc/passwd)"
-  [ -z "$owner" ] || exec runuser -u "$owner" -- sh "$0" "$@"
+  [ -n "$owner" ] || return 0
+  case "$1" in
+    server)
+      say "le minuteur tourne sous le compte « $owner » : relance plutôt son service, par exemple « sudo systemctl start vigie »."
+      say "Pour revenir à root : sudo chown -R root $STATE"
+      exit 1
+      ;;
+    containers) VIGIE_LIST="$(all_containers)" || no_docker; export VIGIE_LIST ;;
+  esac
+  exec runuser -u "$owner" -- sh "$0" "$@"
 }
 
 # Le démarrage du serveur. Reconnu à l'identifiant que lui donne le noyau : une horloge remise à l'heure n'en est pas un.
@@ -215,11 +225,13 @@ boot() {
   old='' since='' last=0
   [ ! -s "$STATE/boot" ] || read -r old since last <"$STATE/boot"
   if [ "$old" != "$boot" ] || [ "$seconds" -lt "${last:-0}" ]; then
-    # Ce qui tournait avant est attendu après.
-    [ -z "$old" ] || [ ! -s "$STATE/containers" ] || cp "$STATE/containers" "$STATE/expected"
+    # Ce qui tournait avant est attendu après. Une liste vide dit qu'on ne savait pas quoi attendre.
+    if [ -s "$STATE/containers" ]; then cp "$STATE/containers" "$STATE/expected"
+    elif [ -n "$old" ]; then : >"$STATE/expected"; fi
     since=$(($(date +%s) - seconds))
   fi
-  echo "$boot $since $seconds" >"$STATE/boot"
+  # En deux temps : une coupure de courant ne doit pas laisser un fichier vide.
+  echo "$boot $since $seconds" >"$STATE/boot.new" && mv "$STATE/boot.new" "$STATE/boot"
   booted="$(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 }
 
@@ -463,6 +475,7 @@ EOF
   esac
 }
 
+no_docker() { say "Docker ne répond pas, ou n'est pas lisible."; exit 1; }
 all_containers() { docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null; }
 
 # Retient les conteneurs qui tournent depuis plus d'une heure : après un redémarrage, ce sont eux qui doivent revenir.
@@ -477,7 +490,7 @@ learn_containers() {
 
 accept_containers() {
   remembers || { say "à lancer avec sudo."; exit 1; }
-  list="$(all_containers)" || { say "Docker ne répond pas, ou n'est pas lisible."; exit 1; }
+  if [ -n "${VIGIE_LIST+x}" ]; then list="$VIGIE_LIST"; else list="$(all_containers)" || no_docker; fi
   rm -f "$STATE/expected"
   printf '%s\n' "$list" | awk -F'|' '$2 == "running" { print $1 }' >"$STATE/containers"
   echo "Conteneurs attendus après un redémarrage :"
@@ -486,7 +499,8 @@ accept_containers() {
 
 expected=0
 containers() {
-  [ "$(option VIGIE_DOCKER)" != non ] && command -v docker >/dev/null 2>&1 || return 0
+  case "$(option VIGIE_DOCKER)" in [Nn][Oo][Nn] | [Nn][Oo]) return 0 ;; esac
+  command -v docker >/dev/null 2>&1 || return 0
   list="$(all_containers)" || {
     # Figée depuis le redémarrage, tant que tout n'est pas revenu pour de bon.
     awaited="$STATE/expected"
@@ -499,28 +513,30 @@ containers() {
     fi
     return 0
   }
-  back='' missing=''
+  back='' missing='' gone='' unknown=''
   if [ -e "$STATE/expected" ]; then
-    # Un conteneur supprimé n'est plus attendu. Ceux en panne sont dits juste après.
+    # Un conteneur que Docker ne connaît plus est dit à part. Ceux en panne sont dits juste après.
     result="$(printf '%s\n' "$list" | awk -F'|' -v old="$STATE/expected" '
       { there[$1] = 1 }
       $2 == "running" && $3 !~ /unhealthy|starting/ { up[$1] = 1 }
       $2 == "restarting" || $2 == "dead" || $3 ~ /unhealthy/ || ($2 == "exited" && $3 !~ /^Exited \((0|130|143)\)/) { broken[$1] = 1 }
       END {
         while ((getline name < old) > 0) {
-          if (!(name in there)) continue
           total++
-          if (name in up) back++
+          if (!(name in there)) gone = gone (gone ? ", " : "") name
+          else if (name in up) back++
           else if (!(name in broken)) names = names (names ? ", " : "") name
         }
-        print total + 0 "|" back + 0 "|" names
+        print total + 0 "|" back + 0 "|" names "|" gone
       }')"
-    IFS='|' read -r expected back missing <<EOF
+    IFS='|' read -r expected back missing gone <<EOF
 $result
 EOF
     if [ "$back" -eq "$expected" ] && [ "$seconds" -ge 3600 ]; then
       rm -f "$STATE/expected"
       back=''
+    elif [ "$expected" -eq 0 ] && [ -n "$list" ]; then
+      unknown=1
     fi
   fi
   if [ ! -e "$STATE/expected" ] && remembers; then
@@ -553,15 +569,25 @@ $(printf '%s\n' "$names" | head -n 10)
 EOF
   more=$(($(printf '%s\n' "$names" | wc -l) - 10))
   [ "$more" -le 0 ] || fact "Autres conteneurs" "$more"
+  # Disparu : remplacé sous un autre nom, ou perdu. Vigie ne peut pas le savoir, et ne dit donc pas que tout est reparti.
+  gravity=warn
+  [ -z "$missing$broken" ] || gravity=bad
+  missing="${missing:+Pas repartis : $missing}"
+  [ -z "$gone" ] || missing="$missing${missing:+. }Disparus depuis le redémarrage : $gone"
   if [ -n "$missing" ]; then
     fact "Si l'arrêt est voulu" "sudo vigie containers"
-    check containers Conteneurs bad "$(printf '%s' "Pas repartis : $missing${broken:+. En panne : $broken}" | cut -c1-118)"
+    check containers Conteneurs "$gravity" "$(printf '%s' "$missing${broken:+. En panne : $broken}" | cut -c1-118)"
   elif [ -n "$broken" ]; then
     check containers Conteneurs bad "En panne : $broken"
   elif [ -n "$back" ] && [ "$expected" -gt 0 ]; then
     check containers Conteneurs ok "$back sur $expected en marche depuis le redémarrage"
   else
-    check containers Conteneurs ok "$(printf '%s\n' "$list" | awk -F'|' '$2 == "running" { n++ } END { print n + 0 }') en marche"
+    running="$(printf '%s\n' "$list" | awk -F'|' '$2 == "running" { n++ } END { print n + 0 }') en marche"
+    if [ -n "$unknown" ]; then
+      check containers Conteneurs warn "$running. Lesquels attendre après ce redémarrage : pas encore connu"
+    else
+      check containers Conteneurs ok "$running"
+    fi
   fi
   lost="$(forgotten)"
   [ -z "$lost" ] || check forgotten "Conteneurs oubliés" warn "$lost en marche sans que Docker le sache. Redémarrer le serveur."

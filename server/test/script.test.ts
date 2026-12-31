@@ -1,6 +1,17 @@
 import { serve } from '@hono/node-server';
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  chownSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -362,25 +373,71 @@ describe('script vigie', () => {
         'essai|exited|Exited (0) 1 minute ago',
       );
       const after = await pass();
-      expect(after.server!.expected).toBe(2);
-      expect(check(after, 'containers')).toMatchObject({ level: 'bad', value: 'Pas repartis : web, base' });
+      expect(after.server!.expected).toBe(3);
+      expect(check(after, 'containers')).toMatchObject({
+        level: 'bad',
+        value: 'Pas repartis : web, base. Disparus depuis le redémarrage : parti',
+      });
       expect(check(after, 'containers')!.facts).toContainEqual({ label: 'base', value: 'Démarre' });
 
       clock(360, 'b');
       docker('web|running|Up 4 minutes', 'base|running|Up 5 minutes (healthy)');
-      expect(check(await pass(), 'containers')).toMatchObject({ level: 'ok', value: '2 sur 2 en marche depuis le redémarrage' });
+      // Supprimé exprès ou perdu : le script ne peut pas le savoir, et ne rassure pas.
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'warn', value: 'Disparus depuis le redémarrage : parti' });
+      docker('web|running|Up 4 minutes', 'base|running|Up 5 minutes (healthy)', 'parti|running|Up 1 minute');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'ok', value: '3 sur 3 en marche depuis le redémarrage' });
       // Reparti puis arrêté sans erreur, dans la première heure : toujours attendu.
       clock(660, 'b');
-      docker('web|exited|Exited (0) 1 minute ago', 'base|running|Up 10 minutes (healthy)');
+      docker('web|exited|Exited (0) 1 minute ago', 'base|running|Up 10 minutes (healthy)', 'parti|running|Up 6 minutes');
       expect(check(await pass(), 'containers')).toMatchObject({ level: 'bad', value: 'Pas repartis : web' });
       expect((await vigie(['containers'], env())).out).toContain('base');
       clock(960, 'b');
-      expect(check(await pass(), 'containers')).toMatchObject({ level: 'ok', value: '1 en marche' });
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'ok', value: '2 en marche' });
 
       // Docker ne répond plus alors que des conteneurs tournaient.
       fake('docker', 'exit 1');
-      expect(check(await pass(), 'containers')).toMatchObject({ level: 'bad', value: 'Docker ne répond plus. Attendus : 1' });
-      expect(check(await pass({ VIGIE_DOCKER: 'non' }), 'containers')).toBeUndefined();
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'bad', value: 'Docker ne répond plus. Attendus : 2' });
+      expect(check(await pass({ VIGIE_DOCKER: 'Non' }), 'containers')).toBeUndefined();
+    });
+
+    it('ne rassure pas s’il ne savait pas quels conteneurs attendre', { timeout: 20_000 }, async () => {
+      clock(900_000, 'a');
+      docker('web|running|Up 5 minutes');
+      await pass();
+      clock(60, 'b');
+      docker('web|exited|Exited (0) 1 minute ago');
+      const r = await pass();
+      expect(r.server!.expected).toBe(0);
+      expect(check(r, 'containers')).toMatchObject({ level: 'warn', value: expect.stringContaining('pas encore connu') as string });
+      clock(3700, 'b');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'ok', value: '0 en marche' });
+    });
+
+    it('attend ses conteneurs même si une coupure a vidé la date du démarrage', { timeout: 20_000 }, async () => {
+      clock(900_000, 'a');
+      docker('web|running|Up 2 days');
+      await pass();
+      writeFileSync(join(dir, 'etat/boot'), '');
+      clock(60, 'b');
+      docker('web|exited|Exited (0) 1 minute ago');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'bad', value: 'Pas repartis : web' });
+    });
+
+    // Donner un dossier à un autre compte demande d'être root.
+    it.skipIf(process.getuid?.() !== 0)('avec sudo, reprend le compte du minuteur sans perdre la liste de Docker', async () => {
+      clock(900_000, 'a');
+      const state = join(dir, 'etat');
+      mkdirSync(state);
+      chownSync(state, 65534, 65534);
+      chmodSync(dir, 0o755);
+      chmodSync(tools, 0o755);
+      // Lisible par root seulement, comme sans le groupe « docker ».
+      fake('docker', '[ "$(/usr/bin/id -u)" = 0 ] || exit 1\necho "web|running|Up 2 days"');
+      expect(await vigie(['containers'], env())).toMatchObject({ code: 0, out: expect.stringContaining('web') as string });
+      expect(statSync(join(state, 'containers')).uid).toBe(65534);
+      // Sans les groupes du service, un rapport dirait à tort que Docker ne répond plus.
+      expect(await vigie(['server'], env())).toMatchObject({ code: 1, err: expect.stringContaining('systemctl start') as string });
+      expect((await phare()).report).toBeNull();
     });
 
     it('n’oublie rien pendant que le serveur s’arrête', { timeout: 20_000 }, async () => {

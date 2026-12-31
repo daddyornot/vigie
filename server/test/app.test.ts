@@ -806,6 +806,69 @@ describe.each([
       expect(sent).toMatchObject([{ title: 'Phare : redémarré', body: expect.stringContaining('Rien d’autre') as string }]);
     });
 
+    it('« à vérifier » quand le script ne sait pas quoi attendre, même avec une adresse interne qui répond', async () => {
+      const internal = { id: 'internal', label: 'Adresses internes', level: 'ok', value: '1 sur 1 en marche' };
+      await pass([GOOD]);
+      reboot();
+      for (const expected of [1, 1, 0])
+        await pass([containers('warn', '0 en marche. Pas encore connu'), internal], { script: '1.0.0', expected });
+      expect(sent).toMatchObject([{ title: 'Phare : redémarré, à vérifier', body: expect.stringContaining('0 en marche') as string }]);
+    });
+
+    it('un seul contrôle extérieur raté repousse le bilan d’un passage, sans crier au problème', async () => {
+      await call('PUT', `/api/apps/${id}`, { ...INPUT, name: 'Phare' });
+      const probe = (down: boolean) => store.probed({ id, name: 'Phare', down }, !down, 1, now + 5 * MIN);
+      await pass([GOOD]);
+      reboot();
+      for (let i = 0; i < 2; i++) await pass([GOOD]);
+      await probe(true);
+      await pass([GOOD]);
+      expect(sent).toEqual([]);
+      await probe(false);
+      await pass([GOOD]);
+      expect(sent).toMatchObject([{ title: 'Phare : redémarré, tout est reparti' }]);
+
+      reboot();
+      for (let i = 0; i < 2; i++) await pass([GOOD]);
+      for (let i = 0; i < 2; i++) {
+        await probe(true);
+        await pass([GOOD]);
+      }
+      expect(sent).toMatchObject([{ title: 'Phare : problème après le redémarrage', priority: 'high' }]);
+    });
+
+    it('un second redémarrage reçu pendant l’envoi du bilan est annoncé à son tour', async () => {
+      await pass([GOOD]);
+      reboot();
+      for (let i = 0; i < 2; i++) await pass([GOOD]);
+      const during: Notifier = {
+        name: 'essai',
+        send: async () => {
+          now += MIN;
+          startedAt = new Date(now + 5 * MIN).toISOString();
+          await send(key, { v: 1, version: '6.1.0', startedAt, server: { script: '1.0.0', expected: 2 }, checks: [alive, load, BAD] });
+        },
+      };
+      now += 5 * MIN;
+      await send(key, { v: 1, version: '6.1.0', startedAt, server: { script: '1.0.0', expected: 2 }, checks: [alive, load, GOOD] });
+      await announce(store, [during], now);
+      expect((await one()).server!.boot).toMatchObject({ over: false });
+      for (let i = 0; i < 2; i++) await pass([BAD]);
+      expect(sent).toMatchObject([{ title: 'Phare : problème après le redémarrage' }]);
+    });
+
+    it('redit qu’il faut redémarrer si le besoin revient juste après un redémarrage', async () => {
+      for (let i = 0; i < 2; i++) await pass([GOOD, needed]);
+      reboot();
+      await pass([GOOD]);
+      const titles: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        await pass([GOOD, needed]);
+        titles.push(...sent.map((m) => m.title));
+      }
+      expect(titles).toEqual(['Phare : redémarré, tout est reparti', 'Phare : redémarrage nécessaire']);
+    });
+
     it('un serveur qui ne revient pas, ou se tait de nouveau, reste signalé', async () => {
       await pass([GOOD]);
       reboot();

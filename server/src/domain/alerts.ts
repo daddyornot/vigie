@@ -43,10 +43,12 @@ const RARE = 55 * 60_000;
 /** Un intrus peut effacer ses traces avant le passage suivant. Le message, lui, est déjà parti. */
 const INTRUSION = 'check:access';
 
-const isDue = (a: Alert, now: number) =>
-  a.key.startsWith(`health:${REBOOT}:`) && a.announcedAt !== null && now - a.announcedAt >= REMIND_AFTER;
+const isReboot = (a: Alert) => a.key.startsWith(`health:${REBOOT}:`);
+const isDue = (a: Alert, now: number) => isReboot(a) && a.announcedAt !== null && now - a.announcedAt >= REMIND_AFTER;
 
-const isBlocking = (p: Point) => STARTING.includes(p.key) || p.key === 'probe' || p.key.startsWith('place:');
+/** Vus de l'extérieur : un raté isolé ne prouve rien, il en faut deux de suite. */
+const isOutside = (p: Point) => p.key === 'probe' || p.key.startsWith('place:');
+const isBlocking = (p: Point) => STARTING.includes(p.key) || isOutside(p);
 
 function isFact(app: AppView, p: Point): boolean {
   if (p.rubric === 'health' && p.key === INTRUSION) return true;
@@ -54,13 +56,16 @@ function isFact(app: AppView, p: Point): boolean {
   return job?.state === 'failed' && !!job.lastAt && !!job.nextAt && Date.parse(job.nextAt) - Date.parse(job.lastAt) >= RARE;
 }
 
+const priorityOf = (app: AppView, points: Point[]): Message['priority'] =>
+  app.env === 'production' && points.some((p) => p.weight === 3) ? 'high' : 'normal';
+
 function raised(app: AppView, points: Point[]): Message {
   const m = message(
     app,
     points[0]?.key === REBOOT ? 'redémarrage nécessaire' : points[0]?.title,
     `${points.length} points à régler`,
     points.map((p) => (points.length === 1 ? p.why || p.title : `• ${p.title}. ${p.why}`)),
-    app.env === 'production' && points.some((p) => p.weight === 3) ? 'high' : 'normal',
+    priorityOf(app, points),
   );
   if (!points.some((p) => p.key === REBOOT)) return m;
   const packages = app.report?.checks?.find((c) => c.id === 'reboot')?.facts?.find((f) => f.label === 'Paquets')?.value;
@@ -71,16 +76,14 @@ function raised(app: AppView, points: Point[]): Message {
 /** Le seul message d'un redémarrage : tout est reparti, ou ce qui bloque. Sans rien à contrôler, il ne promet rien. */
 function rebooted(app: AppView, blocked: Point[]): Message {
   const checks = (app.report?.checks ?? []).filter((c) => STARTING.includes(`check:${c.id}`));
-  const nothing = !app.report?.server?.expected;
+  const sure = checks.every((c) => c.level === 'ok');
+  const nothing = sure && !app.report?.server?.expected;
   const [title, lines] = blocked.length
     ? ['problème après le redémarrage', blocked.map((p) => `• ${p.title}. ${p.why}`)]
     : nothing
       ? ['redémarré', ['Rien d’autre n’est contrôlé : ni conteneur, ni adresse interne.']]
-      : [
-          checks.every((c) => c.level === 'ok') ? 'redémarré, tout est reparti' : 'redémarré, à vérifier',
-          checks.map((c) => `${c.label} : ${c.value}.`),
-        ];
-  return message(app, title, title, lines, 'normal');
+      : [sure ? 'redémarré, tout est reparti' : 'redémarré, à vérifier', checks.map((c) => `${c.label} : ${c.value}.`)];
+  return message(app, title, title, lines, priorityOf(app, blocked));
 }
 
 /** Un seul message par version, même avec dix serveurs. */
@@ -142,11 +145,12 @@ export async function announce(store: Store, channels: readonly Notifier[], now:
 
     const boot = app.server?.boot;
     // Muet de nouveau : on ne sait pas s'il est reparti.
-    const settled = boot?.over && app.status !== 'silent';
+    const settled = boot?.over && app.status !== 'silent' ? boot : null;
     /** Ce qui bloque après un redémarrage : dit avec lui, pas à part. */
     const blocked = settled ? [...current.values()].filter(isBlocking) : [];
 
     const seen = new Set(known.map((a) => a.key));
+    const doubtful = blocked.some((p) => isOutside(p) && !seen.has(keyOf(p)));
     const fresh = [...current].filter(([key]) => !seen.has(key));
     await store.watch(
       app.id,
@@ -163,9 +167,17 @@ export async function announce(store: Store, channels: readonly Notifier[], now:
     if (confirmed.length && (await sent(raised(app, confirmed)))) await store.announced(app.id, confirmed.map(keyOf), now);
 
     let waits = !!boot;
-    if (settled && (await sent(rebooted(app, blocked)))) {
+    if (settled && !doubtful && (await sent(rebooted(app, blocked)))) {
       await store.announced(app.id, blocked.map(keyOf), now);
-      await store.bootTold(app.id, now);
+      await store.bootTold(app.id, Date.parse(settled.at), now);
+      // Déjà nécessaire de nouveau : l'alerte d'avant ce redémarrage ne doit pas la faire taire.
+      const again = known.filter(
+        (a) => isReboot(a) && current.has(a.key) && a.announcedAt !== null && a.announcedAt < Date.parse(settled.at),
+      );
+      await store.forget(
+        app.id,
+        again.map((a) => a.key),
+      );
       waits = false;
     }
 
