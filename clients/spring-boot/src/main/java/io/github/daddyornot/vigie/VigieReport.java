@@ -58,6 +58,7 @@ public final class VigieReport {
     private String clientsLabel;
     private Backup backup;
     private Map<String, Object> activity;
+    private Map<String, Object> runtime;
 
     VigieReport() {}
 
@@ -301,6 +302,13 @@ public final class VigieReport {
             return set("failedStep", text(step, 100));
         }
 
+        /** Le type de l'erreur, jamais son message : il peut citer une personne. */
+        Job cause(String type) {
+            if (type == null || type.isEmpty()) return this;
+            var where = fields.get("failedStep");
+            return detail((where == null ? "La dernière exécution a échoué" : "Arrêt à l’étape « " + where + " »") + " : " + type);
+        }
+
         Job runs(List<Map<String, Object>> runs) {
             return set("runs", runs);
         }
@@ -403,6 +411,12 @@ public final class VigieReport {
         if (part.clientsLabel != null) clientsLabel = part.clientsLabel;
         if (part.backup != null) backup = part.backup;
         if (part.activity != null) activity = part.activity;
+        if (part.runtime != null) runtime = part.runtime;
+    }
+
+    /** Ce qui fait tourner l'appli : Vigie sait quand ces versions ne sont plus corrigées. */
+    void runtime(int java, String springBoot) {
+        runtime = fields("java", String.valueOf(java), "springBoot", optional(springBoot, 40));
     }
 
     void hide(Set<String> ids) {
@@ -413,7 +427,7 @@ public final class VigieReport {
 
     /** @param missing parties qui n'ont pas pu être lues */
     Map<String, Object> write(String version, Instant startedAt, List<String> missing) {
-        var out = fields("v", 1, "version", text(version, 40), "startedAt", date(startedAt));
+        var out = fields("v", 1, "version", text(version, 40), "startedAt", date(startedAt), "runtime", runtime);
         var allChecks = new ArrayList<Object>(checks.values());
         if (!missing.isEmpty())
             allChecks.add(fields(

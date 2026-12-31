@@ -142,7 +142,28 @@ class StarterTest {
         assertThat(one(json, "features", "Metier.tournois", "state")).isEqualTo("off");
         assertThat(one(json, "checks", "Metier.paiements", "level")).as("une exception vaut non").isEqualTo("bad");
         assertThat(one(json, "checks", "vigie:report", "value")).isEqualTo("Partie illisible : Metier.impossible");
-        assertThat(json).as("aucun message d'erreur brut").doesNotContain("Léa", "Exception");
+        assertThat(json).as("aucun message d'erreur brut").doesNotContain("Léa", "refusé pour");
+        assertThat(one(json, "jobs", "rappels", "detail")).isEqualTo("Arrêt à l’étape « envoi » : IllegalStateException");
+        assertThat(one(json, "jobs", "Taches.casser", "detail")).isEqualTo("La dernière exécution a échoué : IllegalStateException");
+        assertThat(JsonPath.<String>read(json, "$.runtime.springBoot")).matches("\\d+\\.\\d+\\.\\d+.*");
+        assertThat(one(json, "checks", "background", "value")).isEqualTo("Rien en attente");
+        assertThat(one(json, "checks", "suspicious", "facts").toString()).as("Spring Security compte aussi").contains("Mots de passe refusés");
+    }
+
+    @Test
+    void compteLesMotsDePasseRefusesMaisPasLesJetonsPerimes() {
+        var refused = new RefusedPasswords();
+        var who = new org.springframework.security.authentication.TestingAuthenticationToken("lea", "x");
+        class InvalidBearerTokenException extends org.springframework.security.core.AuthenticationException {
+            InvalidBearerTokenException() {
+                super("périmé");
+            }
+        }
+        refused.onApplicationEvent(new org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent(
+                who, new org.springframework.security.authentication.BadCredentialsException("non")));
+        refused.onApplicationEvent(new org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent(
+                who, new InvalidBearerTokenException()));
+        assertThat(refused.count()).isEqualTo(1);
     }
 
     @Test

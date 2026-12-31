@@ -34,13 +34,20 @@ Sans `VIGIE_KEY`, rien n'est envoyé : l'appli tourne normalement sur ton poste.
 
 Une méthode `@Scheduled` qui porte le nom d'un batch (`scheduleOrderCleanupJob` pour `orderCleanupJob`) lui donne ses horaires : Vigie sait alors signaler un batch qui ne passe plus.
 
-| Alerte               | Quand                                                                                     |
-| -------------------- | ----------------------------------------------------------------------------------------- |
-| Réponses du site     | au moins 5 erreurs et 5 % des requêtes en 15 minutes                                      |
-| Connexions à la base | toutes prises et des pages qui attendent, ou des demandes abandonnées                     |
-| Mémoire de l'appli   | 85 % à surveiller, 95 % à régler, après un grand nettoyage de Java                        |
-| Redémarrages         | 3 en 6 heures, sans nouvelle version                                                      |
-| Services externes    | au moins 3 échecs et 20 % des appels en 15 minutes ; 5 secondes en moyenne : à surveiller |
+| Alerte                | Quand                                                                                     |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| Réponses du site      | au moins 5 erreurs et 5 % des requêtes en 15 minutes                                      |
+| Connexions à la base  | toutes prises et des pages qui attendent, ou des demandes abandonnées                     |
+| Mémoire de l'appli    | 85 % à surveiller, 95 % à régler, après un grand nettoyage de Java                        |
+| Redémarrages          | 3 en 6 heures, sans nouvelle version                                                      |
+| Services externes     | au moins 3 échecs et 20 % des appels en 15 minutes ; 5 secondes en moyenne : à surveiller |
+| Mots de passe refusés | 30 en 15 minutes, avec Spring Security                                                    |
+| Robot                 | 300 demandes refusées en 15 minutes, et la moitié des requêtes : à surveiller             |
+| Affluence soudaine    | 1000 requêtes en 15 minutes, et 5 fois plus que le maximum de la veille : à surveiller    |
+| Arrière-plan          | tout est occupé et rien ne se termine depuis 15 minutes                                   |
+| Java et Spring Boot   | 90 jours avant la fin des mises à jour : à surveiller. Ensuite, à régler                  |
+
+Une erreur est située par la page telle qu'elle est écrite dans le code (`/clubs/{id}`) et par son type (`IllegalStateException`). Son message n'est jamais envoyé : il peut citer une personne. De même, une attaque est comptée, sans nom ni adresse.
 
 Les erreurs du jour repartent de zéro quand l'appli redémarre. La mémoire n'apparaît qu'après le premier grand nettoyage : cela peut prendre des heures. Requêtes, connexions et journaux demandent Actuator.
 

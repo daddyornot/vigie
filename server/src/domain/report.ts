@@ -23,6 +23,7 @@ const date = z.iso.datetime({ offset: true, error: 'date attendue avec son fusea
 /** Un chemin, jamais un site : « //ailleurs » en serait un. */
 const page = z.string().regex(/^\/(?!\/)[\w\-.~/?=&#]{0,199}$/, 'chemin invalide');
 const level = z.enum(['ok', 'warn', 'bad']);
+const version = z.string().regex(/^\d{1,4}(\.[\w-]{1,20}){0,4}$/, 'version invalide');
 const count = z.number().int().min(0).max(1_000_000_000);
 export const duration = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const facts = z.array(z.strictObject({ label: text(40), value: text(80) })).max(12);
@@ -38,6 +39,7 @@ const reportSchema = z.strictObject({
   v: z.literal(1),
   version: text(40),
   startedAt: date.optional(),
+  runtime: z.strictObject({ java: version, springBoot: version }).partial().optional(),
   checks: listOf(
     z.strictObject({
       id,

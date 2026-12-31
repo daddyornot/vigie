@@ -3,10 +3,6 @@ package io.github.daddyornot.vigie;
 import io.github.daddyornot.vigie.VigieReport.Level;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -18,7 +14,6 @@ import java.util.function.Supplier;
  */
 final class ServiceSource implements Part {
 
-    private static final Duration WINDOW = Duration.ofMinutes(15);
     private static final long MANY = 3;
     private static final double BAD_SHARE = 0.2;
     private static final double SLOW = 5_000;
@@ -27,7 +22,7 @@ final class ServiceSource implements Part {
     private final Supplier<MeterRegistry> registry;
     private final Map<String, String> labels;
     private final Clock clock;
-    private final Deque<Reading> recent = new ArrayDeque<>();
+    private final Recent<Map<String, Calls>> recent = new Recent<>();
 
     ServiceSource(Supplier<MeterRegistry> registry, Map<String, String> labels, Clock clock) {
         this.registry = registry;
@@ -48,8 +43,6 @@ final class ServiceSource implements Part {
         }
     }
 
-    private record Reading(Instant at, Map<String, Calls> calls) {}
-
     @Override
     public String name() {
         return "services externes";
@@ -59,18 +52,9 @@ final class ServiceSource implements Part {
     public void report(VigieReport report) {
         var meters = registry.get();
         if (meters == null) return;
-        var now = new Reading(clock.instant(), read(meters));
-        if (recent.isEmpty()) recent.add(new Reading(now.at, Map.of()));
-        while (recent.size() > 1 && second().at.isBefore(now.at.minus(WINDOW))) recent.removeFirst();
-        var before = recent.getFirst().calls;
-        now.calls.forEach((host, calls) -> describe(report, host, calls.since(before.getOrDefault(host, Calls.NONE))));
-        recent.addLast(now);
-    }
-
-    private Reading second() {
-        var all = recent.iterator();
-        all.next();
-        return all.next();
+        var now = read(meters);
+        var before = recent.add(clock.instant(), now, Map.of());
+        now.forEach((host, calls) -> describe(report, host, calls.since(before.getOrDefault(host, Calls.NONE))));
     }
 
     private void describe(VigieReport report, String host, Calls calls) {

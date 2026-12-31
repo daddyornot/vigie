@@ -12,6 +12,7 @@ import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.SpringBootVersion;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -21,6 +22,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
+import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent;
 import org.springframework.util.StringUtils;
 
 /** Ajouter la dépendance suffit. Sans clé, rien n'est envoyé. */
@@ -41,6 +43,7 @@ public class VigieAutoConfiguration {
             ConfigurableApplicationContext context) {
         var fixed = new ArrayList<VigieReporter>();
         fixed.add(new MemorySource());
+        fixed.add(r -> r.runtime(Runtime.version().feature(), SpringBootVersion.getVersion()));
         found.stream().map(Found::part).forEach(fixed::add);
         var scheduled = new ScheduledSource(tasks::stream, () -> batches.stream().flatMap(BatchNames::get));
         fixed.add(scheduled);
@@ -61,6 +64,11 @@ public class VigieAutoConfiguration {
 
     /** Ce qu'une bibliothèque présente dans l'appli permet de lire. */
     record Found(Part part) {}
+
+    @FunctionalInterface
+    interface PasswordCount {
+        long get();
+    }
 
     @FunctionalInterface
     interface BatchNames {
@@ -92,8 +100,34 @@ public class VigieAutoConfiguration {
         }
 
         @Bean
+        Found vigieSuspicion(ObjectProvider<MeterRegistry> registry, ObjectProvider<PasswordCount> passwords) {
+            return new Found(new SuspicionSource(
+                    registry::getIfUnique, () -> passwords.stream().findFirst().map(PasswordCount::get).orElse(null), Clock.systemUTC()));
+        }
+
+        @Bean
+        Found vigieWork(ObjectProvider<MeterRegistry> registry) {
+            return new Found(new WorkSource(registry::getIfUnique, Clock.systemUTC()));
+        }
+
+        @Bean
         Found vigieTraffic(ObjectProvider<MeterRegistry> registry) {
             return new Found(new TrafficSource(registry::getIfUnique, Clock.systemUTC()));
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(AuthenticationFailureBadCredentialsEvent.class)
+    static class SecurityConfiguration {
+
+        @Bean
+        RefusedPasswords vigieRefusedPasswords() {
+            return new RefusedPasswords();
+        }
+
+        @Bean
+        PasswordCount vigiePasswordCount(RefusedPasswords refused) {
+            return refused::count;
         }
     }
 

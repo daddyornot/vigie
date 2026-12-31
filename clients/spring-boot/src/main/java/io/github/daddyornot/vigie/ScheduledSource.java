@@ -94,6 +94,8 @@ final class ScheduledSource implements Part {
             case STARTED -> JobState.RUNNING;
             case NONE -> JobState.UNKNOWN;
         });
+        if (last.status() == TaskExecutionOutcome.Status.ERROR && last.throwable() != null)
+            job.cause(last.throwable().getClass().getSimpleName());
     }
 
     /** Le passage qui doit suivre un instant donné, dans le fuseau choisi par l'appli. */

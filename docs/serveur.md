@@ -41,16 +41,19 @@ Le serveur est une appli comme une autre :
 */5 * * * * /usr/local/bin/vigie server
 ```
 
-| Suivi                    | À surveiller                                 | À régler                              |
-| ------------------------ | -------------------------------------------- | ------------------------------------- |
-| Disque                   | 80 %                                         | 90 %                                  |
-| Mémoire                  | 90 %                                         | 95 %                                  |
-| Charge                   | deux fois les processeurs                    |                                       |
-| Conteneurs               | Docker illisible, oubliés                    | en panne, ou qui redémarre sans arrêt |
-| Redémarrage              | attendu par le système                       |                                       |
-| Mises à jour de sécurité | en attente depuis 7 jours, ou plus cherchées | en attente depuis 14 jours            |
-| Ports ouverts            |                                              | un nouveau port                       |
-| Prévision                | disque ou mémoire pleins d'ici 21 jours      | d'ici 7 jours                         |
+| Suivi                    | À surveiller                                 | À régler                                                                       |
+| ------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------ |
+| Disque                   | 80 %                                         | 90 %                                                                           |
+| Mémoire                  | 90 %                                         | 95 %                                                                           |
+| Charge                   | deux fois les processeurs                    |                                                                                |
+| Conteneurs               | Docker illisible, oubliés                    | en panne, ou qui redémarre sans arrêt                                          |
+| Redémarrage              | attendu par le système                       |                                                                                |
+| Mises à jour de sécurité | en attente depuis 7 jours, ou plus cherchées | en attente depuis 14 jours                                                     |
+| Ports ouverts            |                                              | un nouveau port                                                                |
+| Accès au serveur         |                                              | connexion SSH depuis un endroit jamais vu, nouvelle clé, nouvel administrateur |
+| Données envoyées         |                                              | 1 Go en une heure, et 3 fois plus que d'habitude                               |
+| Mot de passe SSH         | permis                                       |                                                                                |
+| Prévision                | disque ou mémoire pleins d'ici 21 jours      | d'ici 7 jours                                                                  |
 
 La fiche de chaque ligne donne le détail : place libre, programmes qui occupent la mémoire, état de chaque conteneur, temps depuis le dernier redémarrage. Seuls des noms de programmes et de conteneurs sont envoyés, jamais leurs réglages.
 
@@ -61,7 +64,29 @@ La fiche de chaque ligne donne le détail : place libre, programmes qui occupent
 - **Mises à jour** : avec `apt` (Debian, Ubuntu). Rien n'est installé ni téléchargé.
 - **Ports ouverts** : le premier passage retient ceux qui le sont déjà. Ensuite, un nouveau port reste signalé jusqu'à ce qu'il se ferme, ou que tu l'acceptes avec `sudo vigie ports`. Les ports visibles du serveur seul ne comptent pas. Un port signalé peut être bloqué par ton pare-feu.
 
-Le script retient ces ports et ces dates dans `/var/lib/vigie`.
+## Une attaque ?
+
+- **Accès au serveur** : le premier passage apprend les clés, les administrateurs et les connexions SSH du dernier mois. Ensuite, tout ajout est signalé jusqu'à ce que tu l'acceptes. Vigie reçoit seulement un nombre : qui et d'où, cela reste sur le serveur.
+- **Données envoyées** : le script apprend pendant 7 jours. Une sauvegarde lourde chaque nuit fait partie des habitudes.
+- Une clé déjà venue de 5 réseaux différents, comme celle d'un déploiement automatique, n'est plus signalée quand elle change d'endroit.
+
+Voir ce qui est nouveau :
+
+```bash
+sudo vigie access
+```
+
+Si tout est voulu :
+
+```bash
+sudo vigie access ok
+```
+
+Sinon : retirer la clé de `~/.ssh/authorized_keys` ou l'administrateur en trop, changer les secrets, et lire [incident.md](incident.md).
+
+**Ce n'est pas un antivirus.** Quelqu'un qui a déjà tous les droits sur le serveur peut effacer ses traces ou arrêter le script. Vigie remarque alors qu'il n'a plus de nouvelles.
+
+Le script retient tout cela dans `/var/lib/vigie`.
 
 Pour mettre le script à jour, relancer la commande `curl` du début.
 

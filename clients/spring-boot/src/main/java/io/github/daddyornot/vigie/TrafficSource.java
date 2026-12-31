@@ -2,35 +2,38 @@ package io.github.daddyornot.vigie;
 
 import io.github.daddyornot.vigie.VigieReport.Level;
 import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.search.Search;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
  * Ce qu'Actuator compte déjà : requêtes, erreurs, lenteur, connexions à la base et erreurs des journaux. Des nombres
- * seulement, jamais une adresse de page ni un message.
+ * seulement, avec l'endroit du code qui échoue : jamais l'adresse vue par un visiteur, ni un message.
  */
 final class TrafficSource implements Part {
 
-    /** Assez long pour qu'une seule erreur ne pèse pas, assez court pour prévenir vite. */
-    private static final Duration WINDOW = Duration.ofMinutes(15);
     /** Des erreurs isolées arrivent toujours : il en faut plusieurs, et une part visible des requêtes. */
     private static final long MANY = 5;
     private static final double BAD_SHARE = 0.05;
+    private static final int PLACES = 3;
+    /** Un numéro ou un code dans une adresse peut désigner quelqu'un. */
+    private static final Pattern CODE = Pattern.compile("/(?=[^/{}]*\\d)(?!v\\d{1,2}(?:/|$))[^/{}]+");
 
     private final Supplier<MeterRegistry> registry;
     private final Clock clock;
-    private final Deque<Totals> recent = new ArrayDeque<>();
+    private final Recent<Totals> recent = new Recent<>();
     private Totals last = Totals.ZERO;
     private Totals midnight = Totals.ZERO;
     private LocalDate day;
@@ -41,9 +44,9 @@ final class TrafficSource implements Part {
     }
 
     /** Des compteurs qui ne font que monter depuis le démarrage. */
-    private record Totals(Instant at, long requests, long errors, double millis, long timeouts, long logged) {
+    private record Totals(Instant at, long requests, long errors, double millis, long timeouts, long logged, Map<String, Long> places) {
 
-        static final Totals ZERO = new Totals(Instant.EPOCH, 0, 0, 0, 0, 0);
+        static final Totals ZERO = new Totals(Instant.EPOCH, 0, 0, 0, 0, 0, Map.of());
 
         Totals since(Totals before) {
             return new Totals(
@@ -52,7 +55,17 @@ final class TrafficSource implements Part {
                     Math.max(0, errors - before.errors),
                     Math.max(0, millis - before.millis),
                     Math.max(0, timeouts - before.timeouts),
-                    Math.max(0, logged - before.logged));
+                    Math.max(0, logged - before.logged),
+                    placesSince(before.places));
+        }
+
+        private Map<String, Long> placesSince(Map<String, Long> before) {
+            var out = new HashMap<String, Long>();
+            places.forEach((place, count) -> {
+                var more = count - before.getOrDefault(place, 0L);
+                if (more > 0) out.put(place, more);
+            });
+            return out;
         }
     }
 
@@ -71,10 +84,7 @@ final class TrafficSource implements Part {
         if (day != null && !day.equals(today)) midnight = last;
         day = today;
 
-        // Tout ce qui précède le premier rapport date du démarrage : cela compte aussi, pendant toute la fenêtre.
-        if (recent.isEmpty()) recent.add(new Totals(now.at, 0, 0, 0, 0, 0));
-        while (recent.size() > 1 && second().at.isBefore(now.at.minus(WINDOW))) recent.removeFirst();
-        var window = now.since(recent.getFirst());
+        var window = now.since(recent.add(now.at, now, Totals.ZERO));
         var sinceMidnight = now.since(midnight);
 
         if (!meters.find("http.server.requests").timers().isEmpty()) {
@@ -85,14 +95,7 @@ final class TrafficSource implements Part {
             report.metric("log-errors", "Erreurs dans les journaux", sinceMidnight.logged);
         connections(report, meters, window);
 
-        recent.addLast(now);
         last = now;
-    }
-
-    private Totals second() {
-        var all = recent.iterator();
-        all.next();
-        return all.next();
     }
 
     private static void requests(VigieReport report, Totals window, Totals today) {
@@ -105,6 +108,10 @@ final class TrafficSource implements Part {
                 .check("requests")
                 .description("Les pages qui échouent par la faute de l’appli (erreurs 500 et plus).");
         if (window.requests > 0) check.fact("Temps moyen", speed(window.millis / window.requests));
+        window.places.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                .limit(PLACES)
+                .forEach(e -> check.fact(e.getValue() + (e.getValue() > 1 ? " erreurs" : " erreur"), e.getKey()));
         report.metric("request-errors", "Pages en erreur", today.errors);
         if (today.requests > 0) report.metric("request-time", "Temps de réponse moyen (ms)", Math.round(today.millis / today.requests));
     }
@@ -129,11 +136,14 @@ final class TrafficSource implements Part {
         long requests = 0;
         long errors = 0;
         double millis = 0;
+        var places = new HashMap<String, Long>();
         for (var timer : meters.find("http.server.requests").timers()) {
             if (!isUsage(timer)) continue;
             requests += timer.count();
             millis += timer.totalTime(TimeUnit.MILLISECONDS);
-            if ("SERVER_ERROR".equals(timer.getId().getTag("outcome"))) errors += timer.count();
+            if (!"SERVER_ERROR".equals(timer.getId().getTag("outcome"))) continue;
+            errors += timer.count();
+            places.merge(place(timer.getId()), timer.count(), Long::sum);
         }
         return new Totals(
                 clock.instant(),
@@ -141,11 +151,22 @@ final class TrafficSource implements Part {
                 errors,
                 millis,
                 count(meters.find("hikaricp.connections.timeout")),
-                count(meters.find("logback.events").tag("level", "error")));
+                count(meters.find("logback.events").tag("level", "error")),
+                places);
+    }
+
+    /** « GET /clubs/{id} : IllegalStateException ». L'adresse telle qu'elle est écrite dans le code, jamais celle du visiteur. */
+    private static String place(Meter.Id id) {
+        var uri = id.getTag("uri");
+        var method = id.getTag("method");
+        var cause = id.getTag("exception");
+        if (cause == null || cause.equalsIgnoreCase("none")) cause = "erreur " + Objects.requireNonNullElse(id.getTag("status"), "500");
+        var page = uri == null || !uri.startsWith("/") ? "page inconnue" : CODE.matcher(uri).replaceAll("/…");
+        return (method == null ? "" : method + " ") + page + " : " + cause;
     }
 
     /** Selon la version de Micrometer, un compteur se présente sous un type ou un autre : la mesure, elle, est la même. */
-    private static long count(Search found) {
+    static long count(Search found) {
         double total = 0;
         for (var meter : found.meters()) for (var measure : meter.measure()) total += measure.getValue();
         return Math.round(total);
@@ -161,7 +182,7 @@ final class TrafficSource implements Part {
     }
 
     /** Un contrôle de santé n'est pas un visiteur. */
-    private static boolean isUsage(Timer timer) {
+    static boolean isUsage(Timer timer) {
         var uri = timer.getId().getTag("uri");
         return uri == null || !(uri.startsWith("/actuator") || uri.contains("health"));
     }

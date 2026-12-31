@@ -1,4 +1,5 @@
 import { dueAt } from './reminder.ts';
+import { endings } from './support.ts';
 import type { Forecast } from './forecast.ts';
 import type { AppStatus, AppView, Backup, Job, Point } from '../../../shared/contract.ts';
 
@@ -154,6 +155,7 @@ export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Poi
   if (r) {
     if (a.restarts >= MANY_RESTARTS)
       add(2, 'health', 'restarts', 'Redémarre souvent', `${a.restarts} redémarrages en 6 h, sans nouvelle version.`);
+    for (const e of endings(r.runtime, now)) add(e.over ? 2 : 1, 'health', e.key, e.title, e.why);
     const b = r.backup;
     if (b) {
       if (!b.lastAt) add(2, 'health', 'backup', 'Aucune sauvegarde', 'L’appli n’a signalé aucune sauvegarde réussie.');

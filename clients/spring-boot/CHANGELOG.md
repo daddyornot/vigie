@@ -12,6 +12,10 @@ Rien à écrire pour en profiter : tout est trouvé dans l'appli.
 - Mémoire de l'appli : ce que Java ne peut pas libérer, avec une alerte à 95 %. Vigie prévoit aussi quand elle sera pleine.
 - Tâche ou batch qui échoue : le rapport part dans les 30 secondes, sans attendre les 5 minutes.
 - Services externes : les appels ratés ou lents vus par l'appli. `vigie.services` donne un nom à ceux qui comptent.
+- Où ça casse : la page telle qu'elle est écrite dans le code (`/clubs/{id}`) et le type de l'erreur, jamais son message. Pareil pour une tâche ou un batch.
+- Activité suspecte : mots de passe refusés en série (avec Spring Security), robot qui cherche une faille, affluence soudaine. Des nombres seulement.
+- Travail en arrière-plan qui n'avance plus.
+- Versions de Java et de Spring Boot : Vigie prévient avant la fin de leurs mises à jour de sécurité.
 - Erreurs dans les journaux : leur nombre par jour, jamais leur texte.
 - Démarrages : Vigie signale une appli qui redémarre 3 fois en 6 heures sans nouvelle version.
 - `vigie.hidden` accepte aussi les mesures. Un identifiant déjà caché, comme `disk`, cache maintenant aussi sa mesure.

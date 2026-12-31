@@ -33,7 +33,7 @@ describe('script vigie', () => {
     dir = mkdtempSync(join(tmpdir(), 'vigie-'));
     // Jamais les vrais outils de la machine : lents, et différents d'un poste à l'autre.
     tools = mkdtempSync(join(tmpdir(), 'vigie-outils-'));
-    for (const name of ['apt-get', 'ss', 'docker', 'systemctl', 'journalctl']) fake(name, 'exit 1', tools);
+    for (const name of ['apt-get', 'ss', 'docker', 'systemctl', 'journalctl', 'sshd']) fake(name, 'exit 1', tools);
     writeFileSync(join(dir, '.env'), `AUTRE=$(touch pirate)\nVIGIE_URL="${url}"\nVIGIE_KEY=${key}\r\n`);
   });
   afterEach(() => {
@@ -59,6 +59,8 @@ describe('script vigie', () => {
             VIGIE_ENV_FILE: join(dir, 'absent'),
             VIGIE_STATE_DIR: join(dir, 'etat'),
             VIGIE_APT_DIR: dir,
+            VIGIE_ACCOUNTS_DIR: join(dir, 'comptes'),
+            VIGIE_NET_DIR: join(dir, 'reseau'),
             ...env,
           },
         },
@@ -296,5 +298,81 @@ describe('script vigie', () => {
     });
     expect(parseScript('{')).toMatchObject({ ok: false });
     expect(parseScript(JSON.stringify({ ...run, everyMinutes: 1 }))).toMatchObject({ ok: false });
+  });
+
+  describe('attaques', () => {
+    const env = () => ({ VIGIE_URL: url, VIGIE_KEY: key });
+    const check = async (name: string) => {
+      now += MIN;
+      expect(await vigie(['server'], env())).toMatchObject({ code: 0, err: '' });
+      return (await phare()).report!.checks!.find((c) => c.id === name);
+    };
+    const put = (path: string, body: string) => {
+      mkdirSync(join(dir, path, '..'), { recursive: true });
+      writeFileSync(join(dir, path), body);
+    };
+
+    it('signale une connexion, une clé ou un administrateur jamais vus, sans dire qui', async () => {
+      const login = (key: string, ip: string) => `Accepted publickey for lea from ${ip} port 5022 ssh2: ED25519 SHA256:${key}`;
+      const journal = (...lines: string[]) => fake('journalctl', `cat <<'FIN'\n${lines.join('\n')}\nFIN`);
+      put('comptes/passwd', `root:x:0:0::${dir}/root:/bin/sh\nlea:x:1000:1000::${dir}/lea:/bin/sh\n`);
+      put('comptes/group', 'sudo:x:27:lea\n');
+      put('lea/.ssh/authorized_keys', 'ssh-ed25519 AAAAancienne lea@portable\n');
+      const robot = [1, 2, 3, 4, 5].map((n) => login('robot', `20.0.${n}.9`));
+      journal(login('portable', '203.0.113.7'), ...robot, 'Invalid user admin from 198.51.100.9 port 22');
+      expect(await check('access')).toEqual({
+        id: 'access',
+        label: 'Accès au serveur',
+        level: 'ok',
+        value: 'Rien de nouveau',
+        facts: [{ label: 'Essais refusés depuis 1 h', value: '1' }],
+      });
+      // Même box, et robot de déploiement qui change sans cesse d'adresse.
+      journal(login('portable', '203.0.113.90'), login('robot', '20.0.77.1'));
+      expect((await check('access'))!.level).toBe('ok');
+
+      journal(login('portable', '198.51.100.4'));
+      put('lea/.ssh/authorized_keys', '# note\nssh-ed25519 AAAAancienne autre\nfrom="x y" ssh-ed25519 AAAAnouvelleClefPirate mallory\n');
+      put('comptes/group', 'sudo:x:27:lea,mallory\n');
+      const found = (await check('access'))!;
+      expect(found).toMatchObject({
+        level: 'bad',
+        value: '1 connexion depuis un endroit jamais vu, 1 nouvelle clé SSH, 1 nouvel accès administrateur',
+      });
+      expect(JSON.stringify(await phare())).not.toMatch(/198\.51|mallory|lea/);
+      journal();
+      expect((await check('access'))!.level).toBe('bad');
+
+      const { out } = await vigie(['access'], env());
+      expect(out).toContain('Connexion de « lea » depuis 198.51.100.4');
+      expect(out).toContain('Nouvelle clé SSH pour « lea », qui finit par ');
+      expect(out).toContain('« mallory »');
+      expect((await check('access'))!.level).toBe('bad');
+      expect((await vigie(['access', 'ok'], env())).code).toBe(0);
+      expect((await check('access'))!.level).toBe('ok');
+      fake('sshd', 'echo "passwordauthentication yes"');
+      expect(await check('ssh')).toMatchObject({ level: 'warn' });
+    });
+
+    it('remarque des données qui sortent bien plus que d’habitude, une fois les habitudes connues', async () => {
+      const GO = 1073741824;
+      const sent = (bytes: number) =>
+        put('reseau/dev', `Inter-|\n face |bytes\n    lo: 1 0 0 0 0 0 0 0 9 0\n  eth0:5 0 0 0 0 0 0 0 ${bytes} 0 0\n`);
+      put('reseau/route', 'Iface Destination Gateway\neth0 00000000 01\n');
+      sent(5 * GO);
+      expect(await check('outgoing')).toMatchObject({ level: 'ok', value: expect.stringContaining('apprend') });
+      const second = Math.floor(Date.now() / 1000);
+      const hour = Math.floor(second / 3600);
+      const known = (last: number) => put('etat/outgoing', `${last} ${5 * GO}\n${hour - 200} ${2 * GO}\n${hour - 5} 1000\n`);
+      known(second - 60);
+      sent(9 * GO);
+      expect(await check('outgoing')).toMatchObject({ level: 'ok', value: "Comme d'habitude" });
+      known(second - 60);
+      sent(12 * GO);
+      expect(await check('outgoing')).toMatchObject({ level: 'bad', value: "7,0 Go en une heure, bien plus que d'habitude" });
+      // Après un long trou, impossible de dire que tout est parti en une heure.
+      known(second - 7200);
+      expect((await check('outgoing'))!.level).toBe('ok');
+    });
   });
 });

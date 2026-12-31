@@ -88,6 +88,8 @@ export interface Report {
   version: string;
   /** Quand l'appli a démarré. Vigie y voit les redémarrages. */
   startedAt?: string;
+  /** Ce qui fait tourner l'appli. Vigie prévient avant la fin des mises à jour de sécurité. */
+  runtime?: { java?: string; springBoot?: string };
   checks?: Check[];
   backup?: Backup;
   jobs?: Job[];

@@ -70,6 +70,77 @@ class TrafficSourceTest {
     }
 
     @Test
+    void ditOuCaCasseSansCiterLeVisiteur() {
+        broken("GET", "/clubs/{id}", "IllegalStateException", 5);
+        broken("POST", "/api/v1/joueurs/84213", "none", 2);
+        broken("GET", "/invitation/k7f9-lea", "TimeoutException", 1);
+        broken("GET", "UNKNOWN", "None", 1);
+        var json = report();
+        assertThat(JsonPath.<List<Map<String, String>>>read(json, "$.checks[?(@.id == 'requests')].facts[*]")).contains(
+                Map.of("label", "5 erreurs", "value", "GET /clubs/{id} : IllegalStateException"),
+                Map.of("label", "2 erreurs", "value", "POST /api/v1/joueurs/… : erreur 500"));
+        assertThat(json).doesNotContain("84213", "lea");
+        now = now.plus(Duration.ofMinutes(5));
+        report();
+        now = now.plus(Duration.ofMinutes(20));
+        assertThat(report()).as("oublié ensuite").doesNotContain("IllegalStateException");
+    }
+
+    private void broken(String method, String uri, String exception, int count) {
+        var timer = meters.timer("http.server.requests", "method", method, "uri", uri, "exception", exception, "status", "500", "outcome", "SERVER_ERROR");
+        for (int i = 0; i < count; i++) timer.record(Duration.ofMillis(5));
+    }
+
+    @Test
+    void previentDuneAttaqueEtDuneAffluence() {
+        var passwords = new java.util.concurrent.atomic.AtomicLong();
+        var suspicion = new SuspicionSource(() -> meters, passwords::get, clock);
+        passwords.set(12);
+        requests("SUCCESS", 900, 1);
+        requests("CLIENT_ERROR", 200, 1);
+        assertThat(suspicion(suspicion, "value")).isEqualTo("Rien d’anormal");
+        now = now.plus(Duration.ofMinutes(5));
+        passwords.set(45);
+        requests("CLIENT_ERROR", 900, 1);
+        assertThat(suspicion(suspicion, "value")).isEqualTo("45 mots de passe refusés en 15 min ; 1100 demandes refusées en 15 min, sans doute un robot");
+        assertThat(suspicion(suspicion, "level")).isEqualTo("bad");
+        for (int i = 0; i < 25 * 12; i++) {
+            now = now.plus(Duration.ofMinutes(5));
+            requests("SUCCESS", 100, 1);
+            assertThat(suspicion(suspicion, "level")).isEqualTo(i < 3 ? "bad" : "ok");
+        }
+        requests("SUCCESS", 20_000, 1);
+        assertThat(suspicion(suspicion, "level")).as("à surveiller : c'est peut-être une bonne nouvelle").isEqualTo("warn");
+        assertThat(suspicion(suspicion, "value").toString()).startsWith("Affluence soudaine, 20");
+    }
+
+    private Object suspicion(SuspicionSource suspicion, String field) {
+        return check(new ReportWriter("1", now, () -> List.of(suspicion), Set.of()).write(), "suspicious", field);
+    }
+
+    @Test
+    void remarqueUnTravailQuiNavancePlus() {
+        var active = new AtomicInteger(1);
+        var queued = new AtomicInteger(4);
+        Gauge.builder("executor.active", active::get).tag("name", "envois").register(meters);
+        Gauge.builder("executor.pool.size", () -> 2).tag("name", "envois").register(meters);
+        Gauge.builder("executor.queued", queued::get).tag("name", "envois").register(meters);
+        var done = meters.counter("executor.completed", "name", "envois");
+        var work = new WorkSource(() -> meters, clock);
+        java.util.function.Function<String, Object> read =
+                field -> check(new ReportWriter("1", now, () -> List.of(work), Set.of()).write(), "background", field);
+        assertThat(read.apply("value")).as("un fil est libre").isEqualTo("Rien en attente");
+        active.set(2);
+        assertThat(read.apply("value")).isEqualTo("4 en attente");
+        now = now.plus(Duration.ofMinutes(20));
+        done.increment();
+        assertThat(read.apply("level")).as("long, mais il avance").isEqualTo("ok");
+        now = now.plus(Duration.ofMinutes(20));
+        assertThat(read.apply("value")).isEqualTo("4 en attente, rien de terminé depuis 20 min");
+        assertThat(read.apply("level")).isEqualTo("bad");
+    }
+
+    @Test
     void neCompteNiLesControlesDeSanteNiCeQuiManque() {
         assertThat(report()).doesNotContain("requests", "connections", "log-errors", "activity");
         meters.timer("http.server.requests", "uri", "/actuator/health", "outcome", "SERVER_ERROR").record(Duration.ofMillis(5));

@@ -6,9 +6,11 @@ set -u
 
 ETC="${VIGIE_ENV_FILE:-/etc/vigie.env}"
 
-# Ce que le script retient d'un passage à l'autre : les ports connus et les mises à jour en attente.
+# Ce que le script retient d'un passage à l'autre : ports, accès et connexions connus, mises à jour en attente, données envoyées.
 STATE="${VIGIE_STATE_DIR:-/var/lib/vigie}"
 APT="${VIGIE_APT_DIR:-/var/lib/apt}"
+ACCOUNTS="${VIGIE_ACCOUNTS_DIR:-/etc}"
+NET="${VIGIE_NET_DIR:-/proc/net}"
 
 usage() {
   cat <<'EOF'
@@ -16,6 +18,7 @@ vigie run "Nom" 24h commande...   lance la commande et dit à Vigie si elle a r�
                                   24h : écart entre deux passages (30m, 24h, 7d)
 vigie server                      envoie l'état du serveur
 vigie ports                       accepte les ports ouverts en ce moment
+vigie access                      montre les accès nouveaux au serveur, et « vigie access ok » les accepte
 vigie forget "Nom"                ne suit plus ce script
 
 VIGIE_URL et VIGIE_KEY : dans l'environnement, dans le .env du dossier courant, ou dans /etc/vigie.env.
@@ -251,6 +254,164 @@ accept_ports() {
   printf '%s\n' "$now" | awk -F'|' 'NF == 2 { print "  " $1 " (" $2 ")" }'
 }
 
+# Les accès au serveur, un par ligne : comptes administrateurs et clés SSH acceptées. Reste sur le serveur.
+doors() {
+  awk -F: '$3 == 0 { print "compte|" $1 "|root" }' "$ACCOUNTS/passwd" 2>/dev/null
+  awk -F: '$1 ~ /^(sudo|wheel|admin|docker)$/ { n = split($4, who, ","); for (i = 1; i <= n; i++) print "compte|" who[i] "|" $1 }' "$ACCOUNTS/group" 2>/dev/null
+  awk -F: '$6 != "" { print $1 "|" $6 }' "$ACCOUNTS/passwd" 2>/dev/null | while IFS='|' read -r user home; do
+    for file in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
+      [ -r "$file" ] || continue
+      # La clé elle-même, sans ses options ni son commentaire.
+      awk -v user="$user" '!/^[[:space:]]*#/ { for (i = 1; i <= NF; i++) if ($i ~ /^AAAA/) { print "clé|" user "|" $i; next } }' "$file"
+    done
+  done | sort -u
+}
+
+# Ce que le service SSH a noté depuis un moment donné.
+ssh_journal() { journalctl -q --no-pager -o cat -t sshd -t sshd-session --since "$1" 2>/dev/null; }
+
+# « clé ou compte|réseau|vu le|adresse|compte » pour chaque connexion réussie. Le réseau plutôt que l'adresse : celle d'une box change un peu.
+logins() {
+  awk -v now="$1" '
+    $1 == "Accepted" && $3 == "for" && $5 == "from" {
+      ip = $6
+      if (ip ~ /^(10|127|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\./ || ip ~ /^(::1$|f[cd]|fe80)/) net = "local"
+      else if (ip ~ /:/) { split(ip, part, ":"); net = part[1] ":" part[2] ":" part[3] }
+      else { split(ip, part, "."); net = part[1] "." part[2] "." part[3] }
+      who = $NF ~ /^SHA256:/ ? $NF : $2 " " $4
+      print who "|" net "|" now "|" ip "|" $4
+    }'
+}
+
+# Retient les connexions depuis le dernier passage. Le premier apprend le dernier mois.
+learn_logins() {
+  command -v journalctl >/dev/null 2>&1 || return 1
+  moment="$(date +%s)"
+  if [ -e "$STATE/logins" ] && [ -s "$STATE/logins.at" ]; then
+    lines="$(ssh_journal "@$(($(cat "$STATE/logins.at") - 60))")" || return 1
+    fresh="$moment"
+  else
+    lines="$(ssh_journal '-30 days')" || return 1
+    fresh=0
+    : >"$STATE/logins"
+  fi
+  # Une clé déjà venue de 5 réseaux voyage par métier, comme celle d'un déploiement automatique : un de plus ne dit rien.
+  printf '%s\n' "$lines" | logins "$fresh" | awk -F'|' -v OFS='|' -v old="$STATE/logins" '
+    BEGIN { while ((getline line < old) > 0) { print line; split(line, p, "|"); if (!((p[1], p[2]) in known)) { known[p[1], p[2]] = 1; count[p[1]]++ } } }
+    !(($1, $2) in known) { if (count[$1] >= 5) $3 = 0; known[$1, $2] = 1; count[$1]++; print }' >"$STATE/logins.new" &&
+    mv "$STATE/logins.new" "$STATE/logins" && echo "$moment" >"$STATE/logins.at"
+}
+
+# Les portes ajoutées depuis la dernière acceptation.
+new_doors() {
+  doors | awk -v old="$STATE/access" 'BEGIN { while ((getline line < old) > 0) known[line] = 1 } !($0 in known)'
+}
+
+access() {
+  remembers || return 0
+  [ -e "$STATE/access" ] || (umask 077 && doors >"$STATE/access")
+  added="$(new_doors)"
+  strangers=0
+  if learn_logins; then
+    strangers="$(awk -F'|' '$3 > 0 { n++ } END { print n + 0 }' "$STATE/logins")"
+    fact "Essais refusés depuis 1 h" "$(ssh_journal '-1 hour' | awk '/^(Failed password|Invalid user|Connection closed by (authenticating|invalid) user)/ { n++ } END { print n + 0 }')"
+  fi
+  # Combien, jamais qui ni d'où : le détail reste sur le serveur.
+  found="$(printf '%s\n' "$added" | awk -F'|' -v logins="$strangers" '
+    function say(n, one, many) { if (n) all = all (all ? ", " : "") n " " (n > 1 ? many : one) }
+    $1 == "clé" { keys++ }
+    $1 == "compte" { accounts++ }
+    END {
+      say(logins, "connexion depuis un endroit jamais vu", "connexions depuis des endroits jamais vus")
+      say(keys, "nouvelle clé SSH", "nouvelles clés SSH")
+      say(accounts, "nouvel accès administrateur", "nouveaux accès administrateur")
+      print all
+    }')"
+  if [ -n "$found" ]; then
+    fact "Voir qui et d'où" "sudo vigie access"
+    check access "Accès au serveur" bad "$found"
+  else
+    check access "Accès au serveur" ok "Rien de nouveau"
+  fi
+  sshd="$(command -v sshd || echo /usr/sbin/sshd)"
+  if "$sshd" -T 2>/dev/null | grep -qi '^passwordauthentication yes'; then
+    check ssh "Connexion par mot de passe" warn "Permise par SSH : n'accepter que les clés est plus sûr"
+  fi
+}
+
+show_access() {
+  case "${1:-}" in '' | ok) ;; *) usage >&2; exit 2 ;; esac
+  remembers || { say "à lancer avec sudo."; exit 1; }
+  if [ "${1:-}" = ok ]; then
+    (umask 077 && doors >"$STATE/access")
+    if [ -e "$STATE/logins" ]; then
+      awk -F'|' -v OFS='|' '{ $3 = 0; print }' "$STATE/logins" >"$STATE/logins.new" && mv "$STATE/logins.new" "$STATE/logins"
+    fi
+    echo "C'est noté : ces accès sont les tiens."
+    return 0
+  fi
+  [ ! -e "$STATE/access" ] || new_doors | awk -F'|' '
+    $1 == "clé" { print "Nouvelle clé SSH pour « " $2 " », qui finit par " substr($3, length($3) - 11) }
+    $1 == "compte" { print "Nouvel accès administrateur pour « " $2 " » (" $3 ")" }'
+  if [ -e "$STATE/logins" ]; then
+    awk -F'|' '$3 > 0 { print $3 "|" $5 "|" $4 "|" ($1 ~ /^SHA256:/ ? "clé " $1 : "mot de passe") }' "$STATE/logins" |
+      while IFS='|' read -r at user ip how; do
+        echo "Connexion de « $user » depuis $ip, $(date -d "@$at" '+%d/%m à %H:%M' 2>/dev/null || echo récemment) ($how)"
+      done
+  fi
+  echo "Si tout est voulu : sudo vigie access ok"
+}
+
+# Les données qui sortent du serveur, heure par heure. Un vol de données ou un serveur détourné se voit souvent là.
+outgoing() {
+  remembers || return 0
+  card="$(awk '$2 == "00000000" { print $1; exit }' "$NET/route" 2>/dev/null)"
+  [ -n "$card" ] || return 0
+  sent="$(awk -v card="$card" '{ sub(/:/, " ") } $1 == card { print $10 }' "$NET/dev" 2>/dev/null)"
+  [ -n "$sent" ] || return 0
+  # Première ligne : le dernier relevé. Ensuite, une ligne par heure, sur 15 jours.
+  result="$(LC_ALL=C awk -v now="$(date +%s)" -v sent="$sent" -v old="$STATE/outgoing" -v new="$STATE/outgoing.new" '
+    BEGIN {
+      hour = int(now / 3600); first = hour
+      if ((getline line < old) > 0) {
+        split(line, last, " ")
+        while ((getline line < old) > 0) {
+          split(line, p, " ")
+          if (p[1] < hour - 360) continue
+          if (p[1] < first) first = p[1]
+          total[p[1]] = p[2]
+        }
+        # Le compteur repart de zéro au redémarrage. Après un long trou, on ne sait pas à quelle heure compter.
+        if (now - last[1] <= 1200) total[hour] += (sent + 0 >= last[2] + 0 ? sent - last[2] : sent)
+      }
+      total[hour] += 0
+      printf "%d %.0f\n", now, sent >new
+      for (h in total) {
+        printf "%d %.0f\n", h, total[h] >new
+        if (h + 0 >= hour - 1) { if (total[h] > recent) recent = total[h] }
+        else if (total[h] > most) most = total[h]
+      }
+      # 1 Go au moins, et trois fois plus que la pire heure connue : la sauvegarde de chaque nuit fait partie des habitudes.
+      state = first > hour - 168 ? "learning" : (recent >= 1073741824 && recent >= most * 3 ? "bad" : "ok")
+      printf "%s %.0f %.0f", state, recent / 1024, most / 1024
+    }')" && mv "$STATE/outgoing.new" "$STATE/outgoing" || return 0
+  read -r state recent most <<EOF
+$result
+EOF
+  fact "En une heure" "$(size "$recent")"
+  case "$state" in
+    learning) check outgoing "Données envoyées" ok "Vigie apprend les habitudes du serveur pendant 7 jours" ;;
+    *)
+      fact "Au plus en une heure, sur 15 jours" "$(size "$most")"
+      if [ "$state" = bad ]; then
+        check outgoing "Données envoyées" bad "$(size "$recent") en une heure, bien plus que d'habitude"
+      else
+        check outgoing "Données envoyées" ok "Comme d'habitude"
+      fi
+      ;;
+  esac
+}
+
 containers() {
   command -v docker >/dev/null 2>&1 || return 0
   list="$(docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null)" || {
@@ -346,6 +507,8 @@ EOF
   containers
   updates
   ports
+  access
+  outgoing
   up="$(awk '{ m = int($1 / 60); if (m >= 2880) printf "%d jours", m / 1440; else if (m >= 120) printf "%d heures", m / 60; else printf "%d min", m }' /proc/uptime 2>/dev/null)"
   if [ -n "$up" ]; then
     fact Noyau "$(uname -r | cut -c1-40)"
@@ -361,6 +524,7 @@ case "$command" in
   run) run "$@" ;;
   server) server ;;
   ports) accept_ports ;;
+  access) show_access "$@" ;;
   forget) forget "$@" ;;
   help | --help | -h) usage ;;
   *) usage >&2; exit 2 ;;
