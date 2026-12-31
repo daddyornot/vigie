@@ -6,11 +6,11 @@ const SOON = 90 * DAY;
 
 /**
  * Dernier jour des mises à jour de sécurité gratuites. À compléter à chaque nouvelle version : une version absente d'ici ne
- * dit rien, plutôt qu'une date inventée.
+ * dit rien, plutôt qu'une date inventée. Sources : https://adoptium.net/support et https://endoflife.date/spring-boot.
  */
 const ENDS: Record<'java' | 'springBoot', { name: string; until: Record<string, string> }> = {
-  java: { name: 'Java', until: { '17': '2027-10-31', '21': '2029-12-31', '25': '2031-09-30', '26': '2026-09-30', '27': '2027-03-31' } },
-  springBoot: { name: 'Spring Boot', until: { '4.0': '2026-12-31', '4.1': '2027-07-31' } },
+  java: { name: 'Java', until: { '17': '2029-01-31', '21': '2031-09-30', '25': '2033-09-30', '26': '2026-09-22', '27': '2027-03-09' } },
+  springBoot: { name: 'Spring Boot', until: { '4.0': '2026-12-31', '4.1': '2027-07-31', '4.2': '2027-12-31' } },
 };
 
 export interface Ending {
