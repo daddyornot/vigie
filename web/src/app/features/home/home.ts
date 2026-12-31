@@ -48,7 +48,7 @@ export class Home {
       .at(-1);
     if (!latest) return '';
     const touched = apps.filter((a) => a.points.length).length;
-    const where = touched ? `${touched} ${touched > 1 ? 'applis' : 'appli'} sur ${apps.length}. ` : '';
+    const where = touched ? `${touched} ${touched > 1 ? 'applis concernées' : 'appli concernée'} sur ${apps.length}. ` : '';
     return `${where}Dernier rapport ${this.store.since(latest)}.`;
   });
   protected readonly urgent = computed(() => this.store.points().slice(0, SHOWN));

@@ -34,7 +34,7 @@
       }
       <div class="cards">
         @for (app of g.apps; track app.id) {
-          <app-card [app]="app" [open]="cards.isOpen(app)" (toggled)="cards.toggle(app)" />
+          <app-card [app]="app" [open]="cards.isOpen(app)" [tagged]="!g.title" (toggled)="cards.toggle(app)" />
         }
       </div>
     </section>

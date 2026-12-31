@@ -267,6 +267,21 @@ describe.each([
     expect(await db.all('SELECT * FROM history')).toEqual([]);
   });
 
+  it('compare l’activité à celle d’un jour ordinaire, sans compter aujourd’hui', async () => {
+    const { key } = await add();
+    const usual = async () => (await store.state(now)).apps[0]?.activity?.usual;
+    const report = (count: number) => send(key, { v: 1, version: '1', activity: { label: 'visites', count } });
+    for (const count of [100, 120, 900, 110]) {
+      await report(count);
+      now += 24 * 60 * MIN;
+    }
+    await report(5);
+    expect(await usual()).toBeNull();
+    now += 24 * 60 * MIN;
+    await report(1);
+    expect(await usual()).toBe(110);
+  });
+
   it('rend l’historique jour par jour, mesures et contrôles réunis', async () => {
     const { id, key } = await add();
     await add({ name: 'Autre' });

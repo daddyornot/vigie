@@ -19,6 +19,8 @@ export class Navigation {
   private readonly on = (path: string, paths: 'exact' | 'subset') =>
     isActive(path, this.router, { paths, queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' });
   protected readonly onHome = this.on('/', 'exact');
+  /** La liste complète des points prolonge l'accueil. */
+  protected readonly onPoints = this.on('/points', 'exact');
   protected readonly onApps = this.on('/applis', 'subset');
   protected readonly onJournal = this.on('/journal', 'exact');
   private readonly adding = this.on('/ajouter', 'subset');

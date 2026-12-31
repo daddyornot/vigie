@@ -10,19 +10,17 @@
     </button>
   </h2>
   <div class="card-state">
-    @if (app().env === 'staging') {
+    @if (tagged() && app().env === 'staging') {
       <app-env-tag env="staging" />
     }
     <app-status-line [tone]="tone()" [text]="status()" />
+  </div>
+  <div class="card-links">
+    <app-links [app]="app()" />
     @if (app().status === 'waiting') {
-      <a class="text-link" [routerLink]="['/applis', app().id, 'link']">Brancher cette appli</a>
+      <a class="button" [routerLink]="['/applis', app().id, 'link']">Brancher cette appli</a>
     }
   </div>
-  @if (main(); as l) {
-    <a class="button open-app" [href]="l.url" [title]="l.name" target="_blank" rel="noreferrer"
-      ><app-icon name="open" />Ouvrir<span class="sr-only"> {{ app().name }}, {{ l.name }} (nouvel onglet)</span></a
-    >
-  }
 </div>
 
 <app-fold [open]="open()">
@@ -40,7 +38,15 @@
           <span>{{ t }}</span>
         }
       </div>
-      <figcaption>{{ c.bars[hour() ?? -1]?.text ?? c.total }}</figcaption>
+      <figcaption>
+        @if (c.bars[hour() ?? -1]; as b) {
+          <strong>{{ b.when }}</strong>
+          <small>{{ b.count }}</small>
+        } @else {
+          <strong>{{ c.title }}</strong>
+          <small>{{ c.detail }}</small>
+        }
+      </figcaption>
     </figure>
   }
 
@@ -61,5 +67,4 @@
       </li>
     }
   </ul>
-  <app-links [app]="app()" [except]="main()?.url" />
 </app-fold>

@@ -79,10 +79,10 @@
   gap: 9px;
   padding: 0 8px;
 }
-.card :is(app-links .button, .open-app) {
+.card-links .button {
   background: var(--surface);
 }
-/* Ouverte : l'activité à gauche, les rubriques à droite sur deux colonnes, les adresses dessous. */
+/* Ouverte : l'activité à gauche, les rubriques à droite sur deux colonnes. */
 .card .fold-in {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
@@ -91,19 +91,22 @@
 .card .fold-in > :is(.chart, .rubrics) {
   padding-top: 20px;
 }
-.card .fold-in > app-links,
 .card .rubrics:first-child {
   grid-column: 1 / -1;
 }
-.card app-links:not(:empty) {
-  padding: 14px 0 6px;
-}
-/* Mêmes colonnes sur chaque ligne, avec ou sans « Ouvrir » : les états se lisent de haut en bas. */
+/* Mêmes colonnes sur chaque ligne : les états se lisent de haut en bas, les adresses sont toutes à droite. */
 .card-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 114px;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 6fr);
   align-items: center;
   gap: 8px 14px;
+}
+.card-links,
+.card-links app-links:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .card-state {
   display: flex;
@@ -191,8 +194,13 @@
 .chart .axis span:nth-child(4) {
   grid-column: 19;
 }
+/* Deux lignes, toujours : survoler une heure ne fait rien bouger dessous. */
 .chart figcaption {
+  min-height: 54px;
   padding-top: 6px;
+}
+.chart figcaption :is(strong, small) {
+  display: block;
 }
 
 .rubrics {
@@ -243,6 +251,18 @@
   .card .fold-in {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Les adresses passent sous le nom, dépliée ou non. */
+  .card-top {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .card-links {
+    grid-column: 1 / -1;
+    margin-left: 90px;
+  }
+  .card-links,
+  .card-links app-links:not(:empty) {
+    justify-content: flex-start;
+  }
 }
 @media (max-width: 900px) {
   .urgent {
@@ -258,11 +278,13 @@
     border-radius: 26px;
   }
   .card-top {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
   }
   .card-state {
-    grid-area: 2 / 1 / auto / -1;
     margin-left: 59px;
+  }
+  .card-links {
+    margin-left: 0;
   }
   .card-top .chevron {
     order: 0;

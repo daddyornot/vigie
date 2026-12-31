@@ -21,6 +21,7 @@ import { dayOf, dueAt, nextDue, nextWeek } from '../domain/reminder.ts';
 import type { ScriptRun } from '../domain/script.ts';
 import { daysToFull, FILLS, FORECAST_DAYS, type Forecast } from '../domain/forecast.ts';
 import { backupIsLate, pointsOf, statusOf } from '../domain/status.ts';
+import { USUAL_DAYS, usualOf } from '../domain/usual.ts';
 import type { Db, Statement } from './db.ts';
 
 const HOUR = 3_600_000;
@@ -195,7 +196,7 @@ export class Store {
   }
 
   async state(now: number): Promise<State> {
-    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs, fills] = await Promise.all([
+    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs, fills, totals] = await Promise.all([
       this.db.all<AppRow>(
         `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms, c.from_at AS cert_from, c.to_at AS cert_to
          FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id
@@ -236,6 +237,12 @@ export class Store {
         ).join(' UNION ALL ') + ' ORDER BY day',
         Math.floor(now / DAY) - FORECAST_DAYS,
       ),
+      this.db.all<{ app_id: string; activity: number }>(
+        // Aujourd'hui n'est pas fini : il ferait baisser l'habitude.
+        'SELECT app_id, activity FROM history WHERE day >= ? AND day < ? AND activity IS NOT NULL',
+        Math.floor(now / DAY) - USUAL_DAYS,
+        Math.floor(now / DAY),
+      ),
     ]);
     const daysOf = group(days),
       outagesOf = group(outages),
@@ -246,7 +253,8 @@ export class Store {
       placesOf = group(places),
       remindersOf = group(reminders),
       proofsOf = group(proofs),
-      fillsOf = group(fills);
+      fillsOf = group(fills),
+      totalsOf = group(totals);
 
     return {
       now: iso(now),
@@ -291,7 +299,9 @@ export class Store {
           keyAt: isoOr(a.key_at),
           uptime: d?.total ? d.good / d.total : null,
           outages: outagesOf(a.id).map((o) => ({ from: iso(o.from_at), to: isoOr(o.to_at) })),
-          activity: report?.activity ? { label: report.activity.label, hours } : null,
+          activity: report?.activity
+            ? { label: report.activity.label, hours, usual: usualOf(totalsOf(a.id).map((t) => t.activity)) }
+            : null,
           versions: versionsOf(a.id).map((v) => ({ version: v.version, since: iso(v.since) })),
           changes: changesOf(a.id).map(({ item, state, at }) => ({ item, state, at: iso(at) })),
         };

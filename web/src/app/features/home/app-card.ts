@@ -2,8 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { RouterLink } from '@angular/router';
 import type { AppView } from '@contract';
 import { DashboardStore } from '../../core/dashboard-store';
-import { mainLinkOf } from '../../core/links';
 import { formatHour, formatNumber } from '../../core/format';
+import { activityLine } from '../../core/pace';
 import { newsLine, rubricsOf, statusLine, statusTone } from '../../core/rubrics';
 import { AppDisc } from '../../shared/app-disc';
 import { AppLinks } from '../../shared/app-links';
@@ -28,9 +28,10 @@ export class AppCard {
   private readonly store = inject(DashboardStore);
   readonly app = input.required<AppView>();
   readonly open = input.required<boolean>();
+  /** Dire « Staging » sur la carte, quand aucun titre ne le dit déjà au-dessus. */
+  readonly tagged = input(true);
   readonly toggled = output();
 
-  protected readonly main = computed(() => mainLinkOf(this.app()));
   protected readonly rubrics = computed(() => rubricsOf(this.app(), this.store.now()));
   protected readonly status = computed(() => statusLine(this.app()));
   protected readonly tone = computed(() => statusTone(this.app()));
@@ -50,12 +51,14 @@ export class AppCard {
     const last = a.hours.length - 1;
     const hourAt = (i: number) => formatHour(this.store.now() - (last - i) * 3_600_000);
     const sum = a.hours.reduce((x, y) => x + y, 0);
-    const total = `${formatNumber(sum)} ${a.label} en 24 heures`;
+    // Sans nouvelles, un creux ne dit rien de l'appli : pas de comparaison.
+    const fresh = this.app().status === 'ok' || this.app().status === 'attention';
     return {
-      total: sum ? `${total}, surtout vers ${hourAt(a.hours.indexOf(top))}` : total,
+      ...activityLine(a.label, sum, a.usual, fresh),
       bars: a.hours.map((h, i) => ({
         height: (h / top) * 100,
-        text: `${i === last ? 'Heure en cours' : `Vers ${hourAt(i)}`} : ${formatNumber(h)} ${a.label}`,
+        when: i === last ? 'Heure en cours' : `Vers ${hourAt(i)}`,
+        count: `${formatNumber(h)} ${a.label}`,
       })),
       ticks: [hourAt(0), hourAt(6), hourAt(12), hourAt(18)],
     };

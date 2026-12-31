@@ -221,8 +221,8 @@ export interface AppView extends AppInput {
   /** Part des contrôles réussis sur 30 jours, entre 0 et 1. */
   uptime: number | null;
   outages: { from: string; to: string | null }[];
-  /** 24 valeurs, de la plus ancienne heure à l'heure en cours. */
-  activity: { label: string; hours: number[] } | null;
+  /** 24 valeurs, de la plus ancienne heure à l'heure en cours. `usual` : le total d'un jour ordinaire, `null` si trop tôt. */
+  activity: { label: string; hours: number[]; usual?: number | null } | null;
   versions: { version: string; since: string }[];
   /** Derniers changements d'état relevés par Vigie, du plus récent au plus ancien. */
   changes: StateChange[];

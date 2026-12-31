@@ -12,11 +12,6 @@ export function linksOf(app: AppView): Link[] {
   return [...site, ...app.places.map(({ name, url }) => ({ name, url }))];
 }
 
-/** Là où on va le plus souvent : l'espace d'exploitation, sinon le site. */
-export function mainLinkOf(app: AppView): Link | null {
-  return app.places.find((p) => p.ops) ?? linksOf(app)[0] ?? null;
-}
-
 /** Où régler cette rubrique : la page indiquée par l'appli, sinon l'accueil de son espace d'exploitation. */
 export function fixLinkOf(app: AppView, rubric: Rubric): Link | null {
   const ops = app.places.find((p) => p.ops);
