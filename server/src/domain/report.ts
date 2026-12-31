@@ -37,6 +37,7 @@ const listOf = <T extends z.ZodType<{ id: string }>>(item: T, max: number) =>
 const reportSchema = z.strictObject({
   v: z.literal(1),
   version: text(40),
+  startedAt: date.optional(),
   checks: listOf(
     z.strictObject({
       id,

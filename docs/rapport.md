@@ -33,6 +33,7 @@ Seuls `v` et `version` sont obligatoires. Une rubrique absente ne s'affiche pas.
 ```
 
 - Les dates portent leur fuseau (`Z` ou `+01:00`).
+- `startedAt`, facultatif : quand l'appli a démarré. Vigie signale 3 redémarrages en 6 heures sans nouvelle version.
 - `activity.count` compte depuis le rapport précédent, pas depuis le démarrage.
 - `metrics` : affichées dans la rubrique « Mesures ». Vigie garde la dernière valeur de chaque jour pendant 3 ans, rangée sous `id`. **Un `id` ne change plus**, sinon l'historique repart de zéro. Unités : `count`, `percent`, `bytes`. Avec les `id` `disk` et `memory` en `percent`, Vigie prévient aussi quand ce sera bientôt plein.
 - `nextAt` : prochain passage prévu. Dépassé de plus de 15 minutes, la tâche est signalée comme arrêtée (états `ok`, `never` et `unknown` seulement). Le calculer depuis le dernier passage, pas depuis maintenant, sinon un passage manqué ne se voit jamais.
@@ -53,6 +54,17 @@ Seuls `v` et `version` sont obligatoires. Une rubrique absente ne s'affiche pas.
 | 411  | En-tête `Content-Length` manquant                                    |
 | 422  | Refusé, avec le champ en cause. Le dernier bon rapport reste affiché |
 | 429  | Trop rapproché                                                       |
+
+## Répondre à « Actualiser »
+
+Facultatif. Le bouton de Vigie ne joint pas l'appli : c'est elle qui vient demander, par exemple toutes les 30 secondes.
+
+```
+GET https://<adresse de Vigie>/ingest/report
+Authorization: Bearer <clé de l'appli>
+```
+
+La réponse est `{"send":true}` s'il faut envoyer un rapport tout de suite, `{"send":false}` sinon. Rien d'autre ne passe par là : Vigie ne peut donner aucun ordre.
 
 ## Côté appli
 

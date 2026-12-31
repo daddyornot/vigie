@@ -9,9 +9,19 @@ import { Store } from '../store/store.ts';
 import { sqlite } from './sqlite.ts';
 
 // Démonstration sur ce poste seulement : aucune connexion demandée, données inventées, base en mémoire.
-const store = new Store(sqlite());
+const db = sqlite();
+const store = new Store(db);
 const tick = await seed(store, Date.now());
 setInterval(() => void tick(Date.now()), 5 * 60_000);
+// Les applis inventées répondent comme les vraies quand on demande des nouvelles.
+let answered = Date.now();
+setInterval(() => {
+  void db.all<{ at: number | null }>('SELECT MAX(asked_at) AS at FROM app').then(([r]) => {
+    if (!r?.at || r.at <= answered) return;
+    answered = Date.now();
+    return tick(answered);
+  });
+}, 3000);
 
 const channel: Notifier = { name: 'la console', send: async (m) => console.log(`[notification] ${m.title}\n${m.body}`) };
 

@@ -5,7 +5,7 @@
       <h1><app-live-text [text]="title()" /></h1>
     </div>
     <div class="scope">
-      <p class="muted">{{ scope() }}</p>
+      <p class="muted" [attr.role]="store.asked() ? 'status' : null">{{ scope() }}</p>
       <app-action-button
         label="Actualiser"
         busy="Actualisation…"
@@ -13,7 +13,7 @@
         icon="refresh"
         [compact]="true"
         [state]="refresh.step()"
-        (click)="refresh.ask()"
+        (click)="ask()"
       />
     </div>
   </div>

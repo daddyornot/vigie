@@ -93,7 +93,7 @@ final class HealthSource implements Part {
         return true;
     }
 
-    private static String size(long bytes) {
+    static String size(long bytes) {
         double go = bytes / 1024d / 1024 / 1024;
         return go < 10 ? String.format(Locale.FRANCE, "%.1f Go", go) : Math.round(go) + " Go";
     }

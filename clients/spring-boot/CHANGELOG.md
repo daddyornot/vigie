@@ -2,6 +2,20 @@
 
 La section d'une version devient sa note sur GitHub : Dependabot la montre dans sa proposition de mise à jour. Dire ce que l'appli y gagne, et ce qu'il faut y changer s'il y a lieu.
 
+## 0.4.0
+
+Rien à écrire pour en profiter : tout est trouvé dans l'appli.
+
+- Actualiser : le bouton de Vigie demande un rapport tout de suite. L'appli vient voir toutes les 30 secondes ; Vigie ne l'appelle jamais, rien n'est à ouvrir sur le serveur.
+- Réponses du site : pages en erreur et temps de réponse. Une alerte part à partir de 5 erreurs et 5 % des requêtes en 15 minutes.
+- Connexions à la base : une alerte quand elles sont toutes prises et que des pages attendent.
+- Mémoire de l'appli : ce que Java ne peut pas libérer, avec une alerte à 95 %. Vigie prévoit aussi quand elle sera pleine.
+- Erreurs dans les journaux : leur nombre par jour, jamais leur texte.
+- Démarrages : Vigie signale une appli qui redémarre 3 fois en 6 heures sans nouvelle version.
+- `vigie.hidden` accepte aussi les mesures. Un identifiant déjà caché, comme `disk`, cache maintenant aussi sa mesure.
+
+Mettre Vigie à jour avant l'appli, sinon elle signale un champ qu'elle ne connaît pas (`startedAt`). Rien d'autre à changer.
+
 ## 0.3.0
 
 - Pages : `vigie.pages.jobs: /exploitation/taches` (et `clients`, `features`, `health`) dit où régler chaque rubrique. Depuis un point à régler, Vigie mène alors directement à la bonne page. Ou `r.page(Page.JOBS, "…")` dans une classe `VigieReporter`.

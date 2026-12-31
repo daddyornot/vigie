@@ -28,10 +28,22 @@ Sans `VIGIE_KEY`, rien n'est envoyé : l'appli tourne normalement sur ton poste.
 - la version de l'appli ;
 - les contrôles de santé d'Actuator avec leur temps de réponse, et le disque suivi dans le temps ;
 - le nombre de requêtes reçues ;
+- depuis la version 0.4.0 : les pages en erreur et le temps de réponse, les connexions à la base, la mémoire de l'appli, le nombre d'erreurs dans les journaux et l'heure du démarrage ;
 - chaque batch Spring Batch : dernier passage, durée, éléments lus, écrits et ignorés, étape en échec, 5 derniers passages ;
 - chaque méthode `@Scheduled` qui passe au plus une fois par minute.
 
 Une méthode `@Scheduled` qui porte le nom d'un batch (`scheduleOrderCleanupJob` pour `orderCleanupJob`) lui donne ses horaires : Vigie sait alors signaler un batch qui ne passe plus.
+
+| Alerte               | Quand                                                                 |
+| -------------------- | --------------------------------------------------------------------- |
+| Réponses du site     | au moins 5 erreurs et 5 % des requêtes en 15 minutes                  |
+| Connexions à la base | toutes prises et des pages qui attendent, ou des demandes abandonnées |
+| Mémoire de l'appli   | 85 % à surveiller, 95 % à régler, après un grand nettoyage de Java    |
+| Redémarrages         | 3 en 6 heures, sans nouvelle version                                  |
+
+La mémoire n'apparaît qu'après le premier grand nettoyage : cela peut prendre des heures. Requêtes, connexions et journaux demandent Actuator.
+
+**Actualiser** dans Vigie demande un rapport tout de suite. L'appli vient voir toutes les 30 secondes si on le lui demande : Vigie ne l'appelle jamais, et ne peut rien lui demander d'autre.
 
 ## 3. Les données métier : une annotation
 
@@ -93,7 +105,7 @@ Dans `application.yaml` :
 
 ```yaml
 vigie:
-  hidden: [mail, ExpiredAccessPurgeJob.run] # tâches ou contrôles à ne pas envoyer
+  hidden: [mail, ExpiredAccessPurgeJob.run] # tâches, contrôles ou mesures à ne pas envoyer
   checks:
     stripe: Paiements # renomme un contrôle Actuator
   jobs:

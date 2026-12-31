@@ -18,6 +18,7 @@ function look(over: Partial<AppView> = {}, report: Partial<Report> = {}) {
     places: [],
     reminders: [],
     certificate: null,
+    restarts: 0,
     probe: { at: ago(1), ok: true, ms: 80 },
     report: { v: 1 as const, version: '1', ...report },
     ...over,

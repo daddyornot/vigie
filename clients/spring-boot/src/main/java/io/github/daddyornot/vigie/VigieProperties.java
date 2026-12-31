@@ -16,7 +16,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param checks nom affiché de chaque contrôle de santé, par nom de contrôle Actuator
  * @param pages page de l'appli où régler chaque rubrique ({@code clients}, {@code jobs}, {@code features}, {@code health}) : le
  *     chemin seul, par exemple « /exploitation/taches »
- * @param hidden identifiants de tâches ou de contrôles à ne pas envoyer
+ * @param hidden identifiants de tâches, de contrôles ou de mesures à ne pas envoyer
  */
 @ConfigurationProperties("vigie")
 public record VigieProperties(

@@ -25,6 +25,7 @@ export const appView = (over: Partial<AppView> = {}): AppView => ({
   keyAt: NOW,
   probe: { at: NOW, ok: true, ms: 80 },
   uptime: 1,
+  restarts: 0,
   outages: [],
   activity: null,
   versions: [{ version: '1.0.0', since: NOW }],

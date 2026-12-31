@@ -408,11 +408,12 @@ public final class VigieReport {
     void hide(Set<String> ids) {
         checks.keySet().removeAll(ids);
         jobs.keySet().removeAll(ids);
+        metrics.keySet().removeAll(ids);
     }
 
     /** @param missing parties qui n'ont pas pu être lues */
     Map<String, Object> write(String version, Instant startedAt, List<String> missing) {
-        var out = fields("v", 1, "version", text(version, 40));
+        var out = fields("v", 1, "version", text(version, 40), "startedAt", date(startedAt));
         var allChecks = new ArrayList<Object>(checks.values());
         if (!missing.isEmpty())
             allChecks.add(fields(

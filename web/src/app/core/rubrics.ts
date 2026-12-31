@@ -594,6 +594,23 @@ function healthItems(app: AppView, now: number): Item[] {
       ],
     });
   }
+  const startedAt = app.report?.startedAt;
+  if (startedAt) {
+    const bad = isBad(app, 'health', 'restarts');
+    out.push({
+      key: 'restarts',
+      title: 'Dernier démarrage',
+      sub: '',
+      value: capital(formatAgo(startedAt, now)),
+      bad,
+      about: 'Une appli qui redémarre sans raison manque souvent de mémoire, ou plante.',
+      ...(bad ? { message: whyOf(app, 'health', 'restarts') } : {}),
+      facts: [
+        { label: 'Démarrée', value: formatWhen(startedAt, now) },
+        { label: 'Redémarrages en 6 h', value: app.restarts ? String(app.restarts) : 'Aucun' },
+      ],
+    });
+  }
   return [...out, ...(app.report?.checks ?? []).map((c) => checkItem(app, c, now))];
 }
 

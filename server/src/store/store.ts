@@ -20,7 +20,7 @@ import type { Validity } from '../domain/certificate.ts';
 import { dayOf, dueAt, nextDue, nextWeek } from '../domain/reminder.ts';
 import type { ScriptRun } from '../domain/script.ts';
 import { daysToFull, FILLS, FORECAST_DAYS, type Forecast } from '../domain/forecast.ts';
-import { backupIsLate, pointsOf, statusOf } from '../domain/status.ts';
+import { backupIsLate, MANY_RESTARTS, pointsOf, statusOf } from '../domain/status.ts';
 import { USUAL_DAYS, usualOf } from '../domain/usual.ts';
 import type { Db, Statement } from './db.ts';
 
@@ -28,6 +28,8 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** Fenêtre de la disponibilité affichée. */
 const UPTIME_DAYS = 30;
+/** Fenêtre où l'on compte les redémarrages. */
+const RESTARTS_WITHIN = 6 * HOUR;
 const KEEP_HISTORY_DAYS = 3 * 365;
 const KEEP_LOG_DAYS = 365;
 const KEEP_RUNS = 10;
@@ -116,6 +118,8 @@ export interface Sender {
   /** Dernier envoi, accepté ou non. */
   lastAt: number;
   refused: boolean;
+  /** Dernière demande de nouvelles, 0 s'il n'y en a pas eu. */
+  askedAt: number;
 }
 
 /** Un point à régler, vu par les notifications. */
@@ -196,54 +200,59 @@ export class Store {
   }
 
   async state(now: number): Promise<State> {
-    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs, fills, totals] = await Promise.all([
-      this.db.all<AppRow>(
-        `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms, c.from_at AS cert_from, c.to_at AS cert_to
+    const [apps, days, outages, activity, versions, scripts, changes, places, reminders, proofs, fills, totals, restarts] =
+      await Promise.all([
+        this.db.all<AppRow>(
+          `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms, c.from_at AS cert_from, c.to_at AS cert_to
          FROM app a LEFT JOIN report r ON r.app_id = a.id LEFT JOIN probe p ON p.app_id = a.id
          LEFT JOIN certificate c ON c.app_id = a.id ORDER BY a.created_at, a.id`,
-      ),
-      this.db.all<{ app_id: string; total: number; good: number }>(
-        'SELECT app_id, SUM(total) AS total, SUM(good) AS good FROM probe_day WHERE day > ? GROUP BY app_id',
-        Math.floor(now / DAY) - UPTIME_DAYS,
-      ),
-      this.db.all<{ app_id: string; from_at: number; to_at: number | null }>(
-        // Par appli : une appli bavarde ne doit pas effacer l'historique des autres.
-        `SELECT app_id, from_at, to_at FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY from_at DESC) AS n FROM outage)
+        ),
+        this.db.all<{ app_id: string; total: number; good: number }>(
+          'SELECT app_id, SUM(total) AS total, SUM(good) AS good FROM probe_day WHERE day > ? GROUP BY app_id',
+          Math.floor(now / DAY) - UPTIME_DAYS,
+        ),
+        this.db.all<{ app_id: string; from_at: number; to_at: number | null }>(
+          // Par appli : une appli bavarde ne doit pas effacer l'historique des autres.
+          `SELECT app_id, from_at, to_at FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY from_at DESC) AS n FROM outage)
          WHERE n <= 5 ORDER BY from_at DESC`,
-      ),
-      this.db.all<{ app_id: string; hour: number; count: number }>('SELECT * FROM activity WHERE hour > ?', Math.floor(now / HOUR) - 24),
-      this.db.all<{ app_id: string; since: number; version: string }>(
-        `SELECT app_id, since, version FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY since DESC) AS n FROM version)
+        ),
+        this.db.all<{ app_id: string; hour: number; count: number }>('SELECT * FROM activity WHERE hour > ?', Math.floor(now / HOUR) - 24),
+        this.db.all<{ app_id: string; since: number; version: string }>(
+          `SELECT app_id, since, version FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY since DESC) AS n FROM version)
          WHERE n <= 10 ORDER BY since DESC`,
-      ),
-      this.db.all<ScriptRow>('SELECT app_id, id, label, every, detail, runs FROM script ORDER BY label'),
-      this.db.all<{ app_id: string; item: string; at: number; state: StateChange['state'] }>(
-        `SELECT app_id, item, at, state FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id, item ORDER BY at DESC) AS n FROM item_state)
+        ),
+        this.db.all<ScriptRow>('SELECT app_id, id, label, every, detail, runs FROM script ORDER BY label'),
+        this.db.all<{ app_id: string; item: string; at: number; state: StateChange['state'] }>(
+          `SELECT app_id, item, at, state FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id, item ORDER BY at DESC) AS n FROM item_state)
          WHERE n <= ? ORDER BY at DESC, item`,
-        SHOWN_CHANGES,
-      ),
-      this.db.all<PlaceRow>('SELECT * FROM place ORDER BY position'),
-      this.db.all<ReminderRow>('SELECT * FROM reminder ORDER BY due_at, id'),
-      this.db.all<ProofRow>(
-        `SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY at DESC, id DESC) AS n FROM proof)
+          SHOWN_CHANGES,
+        ),
+        this.db.all<PlaceRow>('SELECT * FROM place ORDER BY position'),
+        this.db.all<ReminderRow>('SELECT * FROM reminder ORDER BY due_at, id'),
+        this.db.all<ProofRow>(
+          `SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY at DESC, id DESC) AS n FROM proof)
          WHERE n <= ? ORDER BY at DESC, id DESC`,
-        SHOWN_PROOFS,
-      ),
-      this.db.all<FillRow>(
-        FILLS.map(
-          (id) =>
-            `SELECT app_id, '${id}' AS id, day, json_extract(metrics, '$.${id}.label') AS label, json_extract(metrics, '$.${id}.value') AS value
+          SHOWN_PROOFS,
+        ),
+        this.db.all<FillRow>(
+          FILLS.map(
+            (id) =>
+              `SELECT app_id, '${id}' AS id, day, json_extract(metrics, '$.${id}.label') AS label, json_extract(metrics, '$.${id}.value') AS value
              FROM history WHERE day > ?1 AND json_extract(metrics, '$.${id}.unit') = 'percent'`,
-        ).join(' UNION ALL ') + ' ORDER BY day',
-        Math.floor(now / DAY) - FORECAST_DAYS,
-      ),
-      this.db.all<{ app_id: string; activity: number }>(
-        // Aujourd'hui n'est pas fini : il ferait baisser l'habitude.
-        'SELECT app_id, activity FROM history WHERE day >= ? AND day < ? AND activity IS NOT NULL',
-        Math.floor(now / DAY) - USUAL_DAYS,
-        Math.floor(now / DAY),
-      ),
-    ]);
+          ).join(' UNION ALL ') + ' ORDER BY day',
+          Math.floor(now / DAY) - FORECAST_DAYS,
+        ),
+        this.db.all<{ app_id: string; activity: number }>(
+          // Aujourd'hui n'est pas fini : il ferait baisser l'habitude.
+          'SELECT app_id, activity FROM history WHERE day >= ? AND day < ? AND activity IS NOT NULL',
+          Math.floor(now / DAY) - USUAL_DAYS,
+          Math.floor(now / DAY),
+        ),
+        this.db.all<{ app_id: string; n: number }>(
+          'SELECT app_id, COUNT(*) AS n FROM start WHERE deploy = 0 AND at > ? GROUP BY app_id',
+          now - RESTARTS_WITHIN,
+        ),
+      ]);
     const daysOf = group(days),
       outagesOf = group(outages),
       activityOf = group(activity),
@@ -254,7 +263,8 @@ export class Store {
       remindersOf = group(reminders),
       proofsOf = group(proofs),
       fillsOf = group(fills),
-      totalsOf = group(totals);
+      totalsOf = group(totals),
+      restartsOf = group(restarts);
 
     return {
       now: iso(now),
@@ -284,6 +294,7 @@ export class Store {
           proofs: proofsOf(a.id).map(proofView),
           certificate: a.cert_from !== null && a.cert_to !== null ? { from: iso(a.cert_from), to: iso(a.cert_to) } : null,
           report,
+          restarts: restartsOf(a.id)[0]?.n ?? 0,
           scripts: scriptsOf(a.id).map(scriptJob),
           reportAt: isoOr(a.received_at),
           refusal: a.refused_at === null ? null : { at: iso(a.refused_at), why: a.refused_why ?? '' },
@@ -465,6 +476,7 @@ export class Store {
       'alert',
       'script',
       'item_state',
+      'start',
       'place',
       'reminder',
       'proof',
@@ -480,14 +492,25 @@ export class Store {
   // ---------- Rapports ----------
 
   async sender(keyHash: string): Promise<Sender | null> {
-    const [r] = await this.db.all<{ id: string; name: string; received_at: number | null; refused_at: number | null }>(
-      'SELECT a.id, a.name, r.received_at, r.refused_at FROM app a LEFT JOIN report r ON r.app_id = a.id WHERE a.key_hash = ?',
+    const [r] = await this.db.all<{
+      id: string;
+      name: string;
+      received_at: number | null;
+      refused_at: number | null;
+      asked_at: number | null;
+    }>(
+      'SELECT a.id, a.name, a.asked_at, r.received_at, r.refused_at FROM app a LEFT JOIN report r ON r.app_id = a.id WHERE a.key_hash = ?',
       keyHash,
     );
     if (!r) return null;
     const got = r.received_at ?? 0,
       no = r.refused_at ?? 0;
-    return { id: r.id, name: r.name, lastAt: Math.max(got, no), refused: no > got };
+    return { id: r.id, name: r.name, lastAt: Math.max(got, no), refused: no > got, askedAt: r.asked_at ?? 0 };
+  }
+
+  /** Demande des nouvelles à toutes les applis. Rien ne part vers elles : chacune vient lire la demande. */
+  async ask(now: number): Promise<void> {
+    await this.db.write(['UPDATE app SET asked_at = ? WHERE key_hash IS NOT NULL', now]);
   }
 
   async accept(app: Sender, report: Report, now: number, ignored: string[] = []): Promise<void> {
@@ -527,9 +550,38 @@ export class Store {
         JSON.stringify(Object.fromEntries((report.metrics ?? []).map(({ id, ...m }) => [id, m]))),
         report.activity?.count ?? null,
       ]);
+    if (report.startedAt)
+      writes.push(...(await this.started(app, Date.parse(report.startedAt), last !== undefined && last.version !== report.version, now)));
     writes.push(...(await this.changed(app, report, now)));
     if (app.refused) writes.push(this.log(now, app, 'Rapports de nouveau acceptés'));
     await this.db.write(...writes);
+  }
+
+  /** Un démarrage se reconnaît à son heure : deux copies de la même appli ne comptent qu'une fois chacune. */
+  private async started(app: Sender, startedAt: number, deploy: boolean, now: number): Promise<Statement[]> {
+    const known = await this.db.all<{ started_at: number; deploy: number }>(
+      'SELECT started_at, deploy FROM start WHERE app_id = ? ORDER BY at DESC LIMIT 20',
+      app.id,
+    );
+    if (known.some((k) => k.started_at === startedAt)) return [];
+    // Le tout premier ne dit rien : Vigie ne sait pas ce qu'il y avait avant.
+    const restart = known.length > 0 && !deploy;
+    const [recent] = await this.db.all<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM start WHERE app_id = ? AND deploy = 0 AND at > ?',
+      app.id,
+      now - RESTARTS_WITHIN,
+    );
+    return [
+      [
+        'INSERT INTO start (app_id, started_at, at, deploy) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
+        app.id,
+        startedAt,
+        now,
+        Number(!restart),
+      ],
+      // Une appli qui redémarre sans arrêt ne doit pas noyer le journal.
+      ...(restart && (recent?.n ?? 0) < MANY_RESTARTS ? [this.log(now, app, 'Appli redémarrée')] : []),
+    ];
   }
 
   /** Retient depuis quand chaque fonction et chaque contrôle est dans son état. Rien à écrire tant que rien ne change. */
@@ -932,6 +984,7 @@ export class Store {
       ['DELETE FROM activity WHERE hour <= ?', Math.floor(now / HOUR) - 48],
       ['DELETE FROM outage WHERE to_at IS NOT NULL AND to_at < ?', now - KEEP_HISTORY_DAYS * DAY],
       ['DELETE FROM log WHERE at < ?', now - KEEP_LOG_DAYS * DAY],
+      ['DELETE FROM start WHERE at < ?', now - UPTIME_DAYS * DAY],
       // Le dernier changement reste, même ancien : c'est lui qui dit depuis quand.
       [
         `DELETE FROM item_state WHERE at < ? AND at <

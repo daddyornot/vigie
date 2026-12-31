@@ -132,6 +132,9 @@ class StarterTest {
         assertThat(one(json, "checks", "db", "label")).isEqualTo("Base de données");
         assertThat(one(json, "checks", "partenaire", "level")).isEqualTo("bad");
         assertThat(one(json, "metrics", "disk", "unit")).isEqualTo("percent");
+        assertThat(JsonPath.<String>read(json, "$.startedAt")).isNotNull();
+        assertThat(one(json, "checks", "connections", "value").toString()).as("lu sur la vraie base").matches("\\d+ prises? sur 10");
+        assertThat(((Number) one(json, "metrics", "log-errors", "value")).intValue()).as("les tâches en échec").isPositive();
         assertThat(((Number) one(json, "metrics", "Clubs.count", "value")).intValue()).as("repository").isEqualTo(1);
         assertThat(((Number) one(json, "metrics", "equipes", "value")).intValue()).isEqualTo(4);
         assertThat(one(json, "features", "Metier.tournois", "state")).isEqualTo("off");
@@ -181,7 +184,7 @@ class StarterTest {
         other.start();
         var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null);
         var writer = new ReportWriter("1", java.time.Instant.now(), List::of, java.util.Set.of());
-        var sender = new VigieSender(properties, writer, Duration.ZERO, Duration.ofMillis(50));
+        var sender = new VigieSender(properties, writer, Duration.ZERO, Duration.ofMillis(50), Duration.ofHours(1));
         sender.start();
         try {
             for (int i = 0; i < 3; i++) assertThat(refusals.poll(5, TimeUnit.SECONDS)).isNotNull();
@@ -190,6 +193,33 @@ class StarterTest {
             other.stop(0);
         }
         assertThat(sender.isRunning()).isFalse();
+    }
+
+    @Test
+    void envoieToutDeSuiteQuandVigieLeDemande() throws Exception {
+        var asks = new LinkedBlockingQueue<String>(List.of("{\"send\":false}", "<html>", "{\"send\":true}"));
+        var seen = new LinkedBlockingQueue<String>();
+        var other = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        other.createContext("/", e -> {
+            seen.add(e.getRequestMethod() + " " + e.getRequestHeaders().getFirst("Authorization"));
+            var answer = "GET".equals(e.getRequestMethod()) ? asks.poll() : null;
+            var body = answer == null ? new byte[0] : answer.getBytes();
+            e.sendResponseHeaders(answer == null ? 404 : 200, body.length == 0 ? -1 : body.length);
+            e.getResponseBody().write(body);
+            e.close();
+        });
+        other.start();
+        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null);
+        var writer = new ReportWriter("1", Instant.now(), List::of, Set.of());
+        var sender = new VigieSender(properties, writer, Duration.ZERO, Duration.ofHours(1), Duration.ofMillis(50));
+        sender.start();
+        try {
+            for (var expected : List.of("POST", "GET", "GET", "GET", "POST", "GET", "GET"))
+                assertThat(seen.poll(5, TimeUnit.SECONDS)).isEqualTo(expected + " Bearer cle");
+        } finally {
+            sender.stop();
+            other.stop(0);
+        }
     }
 
     private static Object one(String json, String list, String id, String field) {

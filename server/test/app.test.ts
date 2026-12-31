@@ -36,6 +36,7 @@ async function freshD1(): Promise<Db> {
     'reminder',
     'proof',
     'certificate',
+    'start',
     'log',
     'app',
   ];
@@ -111,6 +112,52 @@ describe.each([
     const [a] = await view();
     expect(a).toMatchObject({ status: 'ok', report: REPORT, reportAt: new Date(NOW).toISOString(), versions: [{ version: '1.0.0' }] });
     expect(a!.activity!.hours.at(-1)).toBe(3);
+  });
+
+  it('ne demande des nouvelles à une appli que si le propriétaire en veut', async () => {
+    const { key } = await add();
+    const wanted = async (k = key) => {
+      const r = await app.request('/ingest/report', { headers: { Authorization: `Bearer ${k}` } });
+      return r.status === 200 ? r.json<unknown>() : r.status;
+    };
+    await send(key);
+    now += MIN;
+    expect(await wanted()).toEqual({ send: false });
+    expect(await wanted('vigie_inconnue')).toBe(401);
+    expect((await call('POST', '/api/refresh', undefined, {})).status).toBe(403);
+    expect((await call('POST', '/api/refresh')).status).toBe(204);
+    expect(await wanted()).toEqual({ send: true });
+    now += 1000;
+    expect((await send(key)).status).toBe(204);
+    expect(await wanted()).toEqual({ send: false });
+    // Un rapport vient d'arriver : le suivant serait refusé, l'appli attend.
+    now += 1000;
+    await call('POST', '/api/refresh');
+    expect(await wanted()).toEqual({ send: false });
+    now += MIN;
+    expect(await wanted()).toEqual({ send: true });
+  });
+
+  it('compte les redémarrages, sans les mises en ligne ni les copies d’une même appli', async () => {
+    const { key } = await add();
+    const start = async (startedAt: number, version = '1.0.0') => {
+      now += 5 * MIN;
+      expect((await send(key, { v: 1, version, startedAt: new Date(startedAt).toISOString() })).status).toBe(204);
+      return (await view())[0]!;
+    };
+    expect((await start(NOW)).restarts).toBe(0);
+    expect((await start(NOW + MIN, '1.1.0')).restarts).toBe(0);
+    for (let i = 0; i < 3; i++) {
+      await start(NOW + 2 * MIN, '1.1.0');
+      expect((await start(NOW + 3 * MIN, '1.1.0')).restarts).toBe(2);
+    }
+    expect((await view())[0]!.points).toEqual([]);
+    const often = await start(NOW + 4 * MIN, '1.1.0');
+    expect(often.points).toMatchObject([{ rubric: 'health', key: 'restarts', weight: 2, title: 'Redémarre souvent' }]);
+    await start(NOW + 5 * MIN, '1.1.0');
+    expect((await journal()).filter((l) => l === 'Appli redémarrée')).toHaveLength(3);
+    now += 7 * 60 * MIN;
+    expect((await view())[0]).toMatchObject({ restarts: 0 });
   });
 
   it('garde les versions et les pannes d’une appli même si une autre en a beaucoup', async () => {

@@ -41,6 +41,13 @@ export class Home {
   protected readonly refresh = new Reload(this.store);
   /** Ce que le titre couvre, et de quand datent les nouvelles. */
   protected readonly scope = computed(() => {
+    const asked = this.store.asked();
+    if (asked?.step === 'waiting') return 'Nouvelles demandées à tes applis. Réponse en moins d’une minute.';
+    if (asked?.step === 'failed') return 'La demande n’est pas partie. Réessaie dans un instant.';
+    if (asked?.total)
+      return asked.answered === asked.total
+        ? 'Toutes tes applis sont à jour.'
+        : `${plural(asked.answered, 'appli', 'applis')} sur ${asked.total} à jour. Les autres envoient leur rapport toutes les 5 minutes.`;
     const apps = this.store.apps();
     const latest = apps
       .flatMap((a) => a.reportAt ?? [])
@@ -51,6 +58,11 @@ export class Home {
     const where = touched ? `${touched} ${touched > 1 ? 'applis concernées' : 'appli concernée'} sur ${apps.length}. ` : '';
     return `${where}Dernier rapport ${this.store.since(latest)}.`;
   });
+  protected ask(): void {
+    this.refresh.ask();
+    void this.store.askNews();
+  }
+
   protected readonly urgent = computed(() => this.store.points().slice(0, SHOWN));
   protected readonly more = computed(() => {
     const n = this.store.points().length;

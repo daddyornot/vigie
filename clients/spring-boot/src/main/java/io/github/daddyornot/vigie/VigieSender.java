@@ -14,14 +14,20 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 
 /**
- * Envoie le rapport toutes les 5 minutes, sur son propre fil. Rien de ce qui se passe ici ne doit gêner l'appli : délais
- * courts, erreurs journalisées une fois, pas de nouvelle tentative.
+ * Envoie le rapport toutes les 5 minutes, sur son propre fil, ou plus tôt si le propriétaire appuie sur « Actualiser » dans
+ * Vigie. Rien de ce qui se passe ici ne doit gêner l'appli : délais courts, erreurs journalisées une fois, pas de nouvelle
+ * tentative.
+ *
+ * <p>C'est toujours l'appli qui appelle Vigie, jamais l'inverse : rien à ouvrir sur le serveur. De la réponse, seul un « oui »
+ * est lu, et il ne peut que faire partir ce même rapport.
  */
 final class VigieSender implements SmartLifecycle {
 
     private static final Logger LOG = LoggerFactory.getLogger(VigieSender.class);
     private static final Duration FIRST = Duration.ofSeconds(10);
     private static final Duration EVERY = Duration.ofMinutes(5);
+    private static final Duration ASK_EVERY = Duration.ofSeconds(30);
+    private static final String WANTED = "{\"send\":true}";
     private static final Set<String> LOCAL = Set.of("localhost", "127.0.0.1", "[::1]");
 
     private final String url;
@@ -29,20 +35,23 @@ final class VigieSender implements SmartLifecycle {
     private final ReportWriter writer;
     private final Duration first;
     private final Duration every;
+    private final Duration askEvery;
+    private long sentAt;
     private volatile ScheduledExecutorService executor;
     private HttpClient http;
     private String lastProblem = "";
 
     VigieSender(VigieProperties properties, ReportWriter writer) {
-        this(properties, writer, FIRST, EVERY);
+        this(properties, writer, FIRST, EVERY, ASK_EVERY);
     }
 
-    VigieSender(VigieProperties properties, ReportWriter writer, Duration first, Duration every) {
+    VigieSender(VigieProperties properties, ReportWriter writer, Duration first, Duration every, Duration askEvery) {
         this.url = properties.url();
         this.key = properties.key() == null ? "" : properties.key().strip();
         this.writer = writer;
         this.first = first;
         this.every = every;
+        this.askEvery = askEvery;
     }
 
     @Override
@@ -59,7 +68,9 @@ final class VigieSender implements SmartLifecycle {
         http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         // Interne et non déclaré à Spring : un planificateur de plus pourrait être pris pour celui de l'appli.
         executor = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().name("vigie").daemon().factory());
-        executor.scheduleWithFixedDelay(() -> send(target), first.toMillis(), every.toMillis(), TimeUnit.MILLISECONDS);
+        executor.scheduleWithFixedDelay(() -> regular(target), first.toMillis(), every.toMillis(), TimeUnit.MILLISECONDS);
+        var firstAsk = first.plus(askEvery);
+        executor.scheduleWithFixedDelay(() -> onDemand(target), firstAsk.toMillis(), askEvery.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     @Override
@@ -88,12 +99,32 @@ final class VigieSender implements SmartLifecycle {
         }
     }
 
+    /** Un rapport vient de partir à la demande : le suivant attend son tour, Vigie le refuserait. */
+    private void regular(URI target) {
+        if (sentAt == 0 || System.nanoTime() - sentAt > every.toNanos() / 2) send(target);
+    }
+
+    /** Une Vigie plus ancienne ne connaît pas cette question. Sans « oui » clair, rien ne part et rien n'est journalisé. */
+    private void onDemand(URI target) {
+        try {
+            var response = http.send(request(target).GET().build(), BodyHandlers.ofString());
+            if (response.statusCode() == 200 && WANTED.equals(response.body().strip())) send(target);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable e) {
+            LOG.debug("Vigie : demande de nouvelles illisible", e);
+        }
+    }
+
+    private HttpRequest.Builder request(URI target) {
+        return HttpRequest.newBuilder(target).timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + key);
+    }
+
     /** Attrape tout : une exception arrêterait les envois pour de bon. */
     private void send(URI target) {
+        sentAt = System.nanoTime();
         try {
-            var request = HttpRequest.newBuilder(target)
-                    .timeout(Duration.ofSeconds(10))
-                    .header("Authorization", "Bearer " + key)
+            var request = request(target)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(writer.write()))
                     .build();

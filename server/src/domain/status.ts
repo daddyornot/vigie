@@ -13,8 +13,23 @@ export const PROBE_STALE_AFTER = 20 * MIN;
 
 type Facts = Pick<
   AppView,
-  'id' | 'name' | 'healthUrl' | 'report' | 'reportAt' | 'refusal' | 'ignored' | 'probe' | 'scripts' | 'places' | 'reminders' | 'certificate'
+  | 'id'
+  | 'name'
+  | 'healthUrl'
+  | 'report'
+  | 'reportAt'
+  | 'refusal'
+  | 'ignored'
+  | 'probe'
+  | 'scripts'
+  | 'places'
+  | 'reminders'
+  | 'certificate'
+  | 'restarts'
 >;
+
+/** Assez pour ne pas confondre avec une ou deux relances à la main. */
+export const MANY_RESTARTS = 3;
 
 /** Plein d'ici là : à régler vite, puis seulement à surveiller. */
 const FULL_SOON = 7;
@@ -112,6 +127,8 @@ export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Poi
 
   const r = a.report;
   if (r) {
+    if (a.restarts >= MANY_RESTARTS)
+      add(2, 'health', 'restarts', 'Redémarre souvent', `${a.restarts} redémarrages en 6 h, sans nouvelle version.`);
     const b = r.backup;
     if (b) {
       if (!b.lastAt) add(2, 'health', 'backup', 'Aucune sauvegarde', 'L’appli n’a signalé aucune sauvegarde réussie.');

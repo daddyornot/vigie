@@ -159,7 +159,7 @@ class VigieReportTest {
     @Test
     void compteLesRequetesDepuisLeRapportPrecedent() {
         var registry = new SimpleMeterRegistry();
-        var source = new RequestSource(() -> registry);
+        var source = new TrafficSource(() -> registry, java.time.Clock.systemUTC());
         assertThat(written(source)).as("appli sans page web").doesNotContainKey("activity");
         registry.timer("http.server.requests", "uri", "/api/clubs").record(Duration.ofMillis(5));
         registry.timer("http.server.requests", "uri", "/api/clubs").record(Duration.ofMillis(5));

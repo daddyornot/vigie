@@ -29,7 +29,9 @@
 
 ## Publier le starter
 
-1. Monter la version dans `clients/spring-boot/pom.xml` et dans `docs/spring-boot.md`, et la décrire dans `clients/spring-boot/CHANGELOG.md`.
+Le nombre de publications par mois est limité : regrouper les changements dans la prochaine version, déjà ouverte dans `pom.xml` et `CHANGELOG.md`.
+
+1. Relire la section de la version dans `clients/spring-boot/CHANGELOG.md`, et la mettre dans `docs/spring-boot.md`.
 2. Une fois dans `main` : **Actions, Publier le starter Spring Boot, Run workflow**.
 3. Relire et valider sur <https://central.sonatype.com/publishing/deployments>. **C'est définitif** : une version publiée ne se remplace ni ne se retire.
 4. Publier le brouillon préparé dans les **Releases** du dépôt : Dependabot y lit ce qui change.

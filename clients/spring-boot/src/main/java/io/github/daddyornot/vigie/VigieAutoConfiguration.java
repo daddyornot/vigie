@@ -1,6 +1,7 @@
 package io.github.daddyornot.vigie;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -37,6 +38,7 @@ public class VigieAutoConfiguration {
             ObjectProvider<BuildProperties> build,
             ConfigurableApplicationContext context) {
         var fixed = new ArrayList<VigieReporter>();
+        fixed.add(new MemorySource());
         found.stream().map(Found::part).forEach(fixed::add);
         fixed.add(new ScheduledSource(tasks::stream, () -> batches.stream().flatMap(BatchNames::get)));
         var annotated = new AnnotatedSource(context.getBeanFactory());
@@ -73,11 +75,11 @@ public class VigieAutoConfiguration {
 
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(MeterRegistry.class)
-    static class RequestConfiguration {
+    static class TrafficConfiguration {
 
         @Bean
-        Found vigieRequests(ObjectProvider<MeterRegistry> registry) {
-            return new Found(new RequestSource(registry::getIfUnique));
+        Found vigieTraffic(ObjectProvider<MeterRegistry> registry) {
+            return new Found(new TrafficSource(registry::getIfUnique, Clock.systemUTC()));
         }
     }
 

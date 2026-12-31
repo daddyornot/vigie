@@ -253,6 +253,29 @@ test('annonce ce qui change entre deux actualisations, et l’œil suit', async 
   await expect(page.locator('.ring.unknown').first()).toBeVisible();
 });
 
+test('« Actualiser » demande des nouvelles aux applis, et dit qui est à jour', async ({ page }) => {
+  // Des rapports d'il y a deux minutes : sinon ils seraient déjà assez frais.
+  let asked = false;
+  await page.route('/api/refresh', (route) => ((asked = true), route.fulfill({ status: 204 })));
+  await page.route('/api/state', async (route) => {
+    const state = (await (await route.fetch()).json()) as State;
+    const at = Date.parse(state.now) - (asked ? 0 : 120_000);
+    for (const [i, a] of state.apps.filter((x) => x.reportAt).entries())
+      a.reportAt = new Date(i === 0 ? at : Date.parse(state.now) - 120_000).toISOString();
+    await route.fulfill({ json: state });
+  });
+  await page.reload();
+  const scope = page.locator('.scope');
+  await expect(scope).toContainText('Dernier rapport il y a 2 min');
+  await page.clock.install();
+  await page.getByRole('button', { name: 'Actualiser' }).click();
+  await expect(scope).toContainText('Nouvelles demandées à tes applis');
+  await page.clock.runFor(48_000);
+  await expect(scope).toContainText(/1 appli sur \d+ à jour\. Les autres envoient leur rapport toutes les 5 minutes/);
+  await page.clock.runFor(15_000);
+  await expect(scope).toContainText('Dernier rapport');
+});
+
 test('une carte repliée n’est plus atteignable au clavier', async ({ page }) => {
   const card = page.locator('.card').first();
   await expect(card.locator('.rubric').first()).toBeHidden();

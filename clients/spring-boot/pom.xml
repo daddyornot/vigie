@@ -5,7 +5,7 @@
 
     <groupId>io.github.daddyornot</groupId>
     <artifactId>vigie-spring-boot-starter</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
     <name>Vigie, starter Spring Boot</name>
     <description>Envoie à Vigie l'état d'une appli Spring Boot, sans rien écrire à la main.</description>
     <url>https://github.com/daddyornot/vigie</url>

@@ -86,6 +86,8 @@ export interface Metric {
 export interface Report {
   v: 1;
   version: string;
+  /** Quand l'appli a démarré. Vigie y voit les redémarrages. */
+  startedAt?: string;
   checks?: Check[];
   backup?: Backup;
   jobs?: Job[];
@@ -218,6 +220,8 @@ export interface AppView extends AppInput {
   probe: { at: string; ok: boolean; ms: number } | null;
   /** Dates du certificat de l'adresse principale, `null` si Vigie n'a pas pu les lire. */
   certificate: { from: string; to: string } | null;
+  /** Redémarrages des 6 dernières heures, sans compter ceux d'une nouvelle version. */
+  restarts: number;
   /** Part des contrôles réussis sur 30 jours, entre 0 et 1. */
   uptime: number | null;
   outages: { from: string; to: string | null }[];

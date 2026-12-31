@@ -145,6 +145,17 @@ export function createApp(deps: Deps): Hono {
     return c.body(null, 204);
   });
 
+  /**
+   * L'appli demande si Vigie veut des nouvelles tout de suite. La réponse est oui ou non, rien d'autre : Vigie ne peut
+   * rien lui faire faire que d'envoyer son propre rapport, et n'a jamais besoin de la joindre.
+   */
+  app.get('/ingest/report', async (c) => {
+    const key = keyFrom(c.req.header('Authorization'));
+    const sender = key && (await store.sender(await hashKey(key)));
+    if (!sender) return c.json({ error: 'Clé inconnue ou révoquée.' }, 401);
+    return c.json({ send: sender.askedAt > sender.lastAt && now() - sender.lastAt >= MIN_GAP });
+  });
+
   // ---------- Écran : réservé au propriétaire ----------
 
   app.use('/api/*', async (c, next) => {
@@ -155,6 +166,11 @@ export function createApp(deps: Deps): Hono {
   });
 
   app.get('/api/state', async (c) => c.json(await store.state(now())));
+  /** Demande des nouvelles à toutes les applis. Chacune répond quand elle vient voir. */
+  app.post('/api/refresh', async (c) => {
+    await store.ask(now());
+    return c.body(null, 204);
+  });
   app.get('/api/journal', async (c) => c.json(await store.journal(c.req.query('appli'))));
 
   app.get('/api/apps/:id/history', async (c) => {
