@@ -1,10 +1,11 @@
 # Notifications
 
-Vigie prévient quand un problème apparaît, puis quand il est réglé. Jamais de répétition entre les deux.
+Vigie prévient quand un problème apparaît, puis quand il est réglé. Pas de répétition entre les deux, sauf un redémarrage nécessaire.
 
 - Un problème doit être vu à **deux passages de suite** : le message arrive 5 à 10 minutes après le début. Un redémarrage ne réveille personne. Un accès nouveau au serveur, lui, est annoncé au premier passage.
 - Appli qui ne répond plus : urgent. Autre adresse qui ne répond plus, tâche en échec ou en retard, sauvegarde en retard, rappel à faire, plus de nouvelles : normal. Problème réglé : discret.
-- Un point mineur (à surveiller) reste dans Vigie, sans message.
+- Un point mineur (à surveiller) reste dans Vigie, sans message. Deux exceptions pour un serveur : un redémarrage nécessaire, répété **chaque semaine**, et une nouvelle version du script, dite une seule fois pour tous les serveurs.
+- Un serveur qui redémarre n'envoie qu'un message, une fois le délai passé : tout est reparti, ou ce qui bloque. [Le détail](serveur.md#redémarrer-le-serveur)
 - Un rappel repoussé, changé ou retiré ne fait pas partir « réglé » : seul **C'est fait** le dit.
 - Un seul message par appli et par passage, même avec plusieurs problèmes.
 

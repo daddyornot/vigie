@@ -128,6 +128,31 @@
       }
     </fieldset>
 
+    @if (app()?.server) {
+      <fieldset>
+        <legend>Redémarrage du serveur</legend>
+        <div>
+          <label for="steps">Marche à suivre (facultatif)</label>
+          <textarea id="steps" rows="4" aria-describedby="steps-help steps-error" [formField]="fields.rebootSteps"></textarea>
+          <p id="steps-help" class="muted">Reprise dans la notification quand un redémarrage est nécessaire. Aucun mot de passe ici.</p>
+          <p id="steps-error" class="error">
+            @if (fields.rebootSteps().touched()) {
+              {{ fields.rebootSteps().errors()[0]?.message }}
+            }
+          </p>
+        </div>
+        <div>
+          <label for="delay">Temps laissé pour repartir</label>
+          <select id="delay" aria-describedby="delay-help" [formField]="fields.bootMinutes">
+            @for (d of delays(); track d) {
+              <option [value]="d">{{ d }} minutes</option>
+            }
+          </select>
+          <p id="delay-help" class="muted">Ensuite, Vigie dit si tout est reparti, ou ce qui bloque.</p>
+        </div>
+      </fieldset>
+    }
+
     <div class="actions">
       <app-action-button
         type="submit"

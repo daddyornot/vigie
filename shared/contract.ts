@@ -89,7 +89,9 @@ export interface Report {
   /** Quand l'appli a démarré. Vigie y voit les redémarrages. */
   startedAt?: string;
   /** Ce qui fait tourner l'appli. Vigie prévient avant la fin des mises à jour de sécurité. */
-  runtime?: { java?: string; springBoot?: string };
+  runtime?: { java?: string; springBoot?: string; starter?: string };
+  /** Envoyé par `vigie server`. `expected` : combien de conteneurs et d'adresses internes doivent tourner. */
+  server?: { script?: string; expected?: number };
   checks?: Check[];
   backup?: Backup;
   jobs?: Job[];
@@ -133,6 +135,29 @@ export interface AppInput {
   env?: Env;
   /** Les autres adresses, dans l'ordre. Absent : inchangées. */
   places?: PlaceInput[];
+  /** Pour un serveur : ce qu'il faut faire avant et après l'avoir redémarré. Absent : inchangé. */
+  rebootSteps?: string | null;
+  /** Pour un serveur : minutes laissées à ses conteneurs pour repartir. Absent : inchangé. */
+  bootMinutes?: number;
+}
+
+/** Une version plus récente du script « vigie ». Vigie donne la commande, elle ne la lance jamais. */
+export interface ScriptUpdate {
+  version: string;
+  /** Une faille est corrigée depuis la version du serveur. */
+  security: boolean;
+  command: string;
+  notes: string;
+}
+
+export interface ServerView {
+  /** `null` : un script d'avant les numéros de version. */
+  script: string | null;
+  update: ScriptUpdate | null;
+  /** Vigie n'arrive plus à savoir quelle est la dernière version. */
+  unsure: boolean;
+  /** Un redémarrage pas encore annoncé. `over` : le délai est passé et un rapport est arrivé depuis. */
+  boot: { at: string; until: string; over: boolean } | null;
 }
 
 /** Une autre adresse de l'appli : espace d'exploitation, administration… */
@@ -235,6 +260,10 @@ export interface AppView extends AppInput {
   certificate: { from: string; to: string } | null;
   /** Redémarrages des 6 dernières heures, sans compter ceux d'une nouvelle version. */
   restarts: number;
+  rebootSteps: string | null;
+  bootMinutes: number;
+  /** `null` si ce n'est pas un serveur suivi par `vigie server`. */
+  server: ServerView | null;
   /** Part des contrôles réussis sur 30 jours, entre 0 et 1. */
   uptime: number | null;
   outages: { from: string; to: string | null }[];

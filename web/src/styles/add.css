@@ -30,6 +30,21 @@
   border-radius: 27px;
   background: var(--surface);
 }
+.form :is(textarea, select) {
+  width: 100%;
+  min-height: 54px;
+  padding: 12px 20px;
+  border: 2px solid var(--field-line);
+  border-radius: 27px;
+  background: var(--surface);
+}
+.form textarea {
+  display: block;
+  resize: vertical;
+}
+.form fieldset > div + div {
+  margin-top: 18px;
+}
 .form p {
   padding-top: 8px;
 }

@@ -5,6 +5,7 @@ import { d1 } from '../src/cloudflare/d1.ts';
 import type { Validity } from '../src/domain/certificate.ts';
 import { announce } from '../src/domain/alerts.ts';
 import { probeAll, readCertificates, type Fetch } from '../src/domain/probe.ts';
+import { readRelease } from '../src/domain/release.ts';
 import { createApp } from '../src/http/app.ts';
 import { migrations, sqlite } from '../src/node/sqlite.ts';
 import { NotificationCenter } from '../src/notify/center.ts';
@@ -39,6 +40,7 @@ async function freshD1(): Promise<Db> {
     'certificate',
     'start',
     'log',
+    'script_release',
     'app',
   ];
   await proxy.env.DB.batch(tables.map((t) => proxy.env.DB.prepare(`DROP TABLE IF EXISTS ${t}`)));
@@ -666,6 +668,314 @@ describe.each([
         { channel: 'essai', error: null },
         { channel: 'cassé', error: 'réponse 401' },
       ]);
+    });
+  });
+
+  describe('serveur suivi par le script', () => {
+    let sent: Message[], broken: boolean, key: string, id: string, startedAt: string;
+    type Checks = { id: string; label: string; level: string; value: string; facts?: { label: string; value: string }[] }[];
+    const alive = { id: 'uptime', label: 'En marche', level: 'ok', value: 'Depuis 2 jours sans redémarrer' };
+    const load = { id: 'load', label: 'Charge', level: 'ok', value: '1 %' };
+    const containers = (level: string, value: string) => ({ id: 'containers', label: 'Conteneurs', level, value });
+    const GOOD = containers('ok', '2 sur 2 en marche depuis le redémarrage');
+    const BAD = containers('bad', 'Pas repartis : base');
+    const needed = {
+      id: 'reboot',
+      label: 'Redémarrage',
+      level: 'warn',
+      value: 'Attendu après une mise à jour du système',
+      facts: [{ label: 'Paquets', value: 'libc6' }],
+    };
+    const channel: Notifier = {
+      name: 'essai',
+      send: async (m) => {
+        if (broken) throw new Error('réponse 500');
+        sent.push(m);
+      },
+    };
+    const tell = async () => {
+      sent = [];
+      await announce(store, [channel], now);
+    };
+    const pass = async (checks: Checks = [], server: object = { script: '1.0.0', expected: 2 }) => {
+      now += 5 * MIN;
+      await send(key, { v: 1, version: '6.1.0', startedAt, server, checks: [alive, load, ...checks] });
+      await tell();
+    };
+    const reboot = () => (startedAt = new Date(now + 4 * MIN).toISOString());
+    const one = async () => (await view())[0]!;
+    beforeEach(async () => {
+      broken = false;
+      startedAt = new Date(now - 2 * DAY).toISOString();
+      ({ id, key } = await add({ name: 'Phare', healthUrl: null }));
+    });
+
+    it('prévient qu’un redémarrage est nécessaire, avec la marche à suivre, puis une fois par semaine', async () => {
+      await call('PUT', `/api/apps/${id}`, { ...INPUT, name: 'Phare', healthUrl: null, rebootSteps: 'Prévenir le club, puis relancer.' });
+      await pass([needed]);
+      expect(sent).toEqual([]);
+      await pass([needed]);
+      const message = {
+        title: 'Phare : redémarrage nécessaire',
+        body: 'Attendu après une mise à jour du système\nPaquets : libc6\nMarche à suivre : Prévenir le club, puis relancer.',
+        priority: 'normal',
+      };
+      expect(sent).toEqual([message]);
+      now += 7 * DAY - 10 * MIN;
+      await pass([needed]);
+      expect(sent).toEqual([]);
+      await pass([needed]);
+      expect(sent).toEqual([message]);
+      await pass([needed]);
+      expect(sent).toEqual([]);
+      // Fait autrement que par un redémarrage : réglé, comme le reste.
+      await pass();
+      expect(sent).toMatchObject([{ title: 'Phare : réglé' }]);
+    });
+
+    it('garde la marche à suivre et le délai si l’écran ne les dit pas, et refuse une donnée personnelle', async () => {
+      const input = { ...INPUT, name: 'Phare', healthUrl: null };
+      await pass();
+      expect(await one()).toMatchObject({ rebootSteps: null, bootMinutes: 10, server: { script: '1.0.0', update: null, boot: null } });
+      await call('PUT', `/api/apps/${id}`, { ...input, rebootSteps: 'Prévenir le club.', bootMinutes: 20 });
+      await call('PUT', `/api/apps/${id}`, input);
+      expect(await one()).toMatchObject({ rebootSteps: 'Prévenir le club.', bootMinutes: 20 });
+      const no = await call('PUT', `/api/apps/${id}`, { ...input, rebootSteps: 'écrire à lea@exemple.fr' });
+      expect([no.status, (await no.json<{ error: string }>()).error]).toEqual([400, expect.stringContaining('marche à suivre')]);
+      expect((await call('PUT', `/api/apps/${id}`, { ...input, bootMinutes: 1 })).status).toBe(400);
+      await call('PUT', `/api/apps/${id}`, { ...input, rebootSteps: null });
+      expect((await one()).rebootSteps).toBeNull();
+    });
+
+    it('après un redémarrage, attend puis dit une seule fois que tout est reparti', async () => {
+      await pass([GOOD, needed]);
+      await pass([GOOD, needed]);
+      expect(sent).toHaveLength(1);
+      now += 30 * MIN;
+      await tell();
+      await tell();
+      expect(sent).toMatchObject([{ body: expect.stringContaining('Dernier rapport') as string }]);
+
+      reboot();
+      await pass([BAD]);
+      expect(sent).toEqual([]);
+      const a = await one();
+      expect(a.server!.boot).toEqual({ at: new Date(now).toISOString(), until: new Date(now + 10 * MIN).toISOString(), over: false });
+      expect(a.points).toMatchObject([{ key: 'check:containers', weight: 1 }]);
+      expect((await journal())[0]).toContain('Serveur redémarré');
+      await pass([BAD]);
+      expect(sent).toEqual([]);
+      await pass([GOOD]);
+      expect(sent).toEqual([
+        { title: 'Phare : redémarré, tout est reparti', body: 'Conteneurs : 2 sur 2 en marche depuis le redémarrage.', priority: 'normal' },
+      ]);
+      await pass([GOOD]);
+      expect(sent).toEqual([]);
+      expect((await one()).server!.boot).toBeNull();
+      expect(await store.alerts()).toEqual([]);
+    });
+
+    it('dit ce qui bloque après le délai, une fois, puis « rétabli »', async () => {
+      await pass([GOOD]);
+      reboot();
+      for (let i = 0; i < 2; i++) {
+        await pass([BAD]);
+        expect(sent).toEqual([]);
+      }
+      // Un envoi raté se retente.
+      broken = true;
+      await pass([BAD]);
+      broken = false;
+      await pass([BAD]);
+      expect(sent).toEqual([
+        { title: 'Phare : problème après le redémarrage', body: '• Conteneurs. Pas repartis : base', priority: 'normal' },
+      ]);
+      await pass([BAD]);
+      expect(sent).toEqual([]);
+      await pass([GOOD]);
+      expect(sent).toMatchObject([{ title: 'Phare : rétabli', body: expect.stringMatching(/^Conteneurs, après/) as string }]);
+      await pass([GOOD]);
+      expect(sent).toEqual([]);
+    });
+
+    it('sans rien à contrôler, ne dit pas que tout est reparti', async () => {
+      const nothing = { script: '1.0.0', expected: 0 };
+      await pass([], nothing);
+      reboot();
+      for (let i = 0; i < 3; i++) await pass([], nothing);
+      expect(sent).toMatchObject([{ title: 'Phare : redémarré', body: expect.stringContaining('Rien d’autre') as string }]);
+    });
+
+    it('« à vérifier » quand le script ne sait pas quoi attendre, même avec une adresse interne qui répond', async () => {
+      const internal = { id: 'internal', label: 'Adresses internes', level: 'ok', value: '1 sur 1 en marche' };
+      await pass([GOOD]);
+      reboot();
+      for (const expected of [1, 1, 0])
+        await pass([containers('warn', '0 en marche. Pas encore connu'), internal], { script: '1.0.0', expected });
+      expect(sent).toMatchObject([{ title: 'Phare : redémarré, à vérifier', body: expect.stringContaining('0 en marche') as string }]);
+    });
+
+    it('un seul contrôle extérieur raté repousse le bilan d’un passage, sans crier au problème', async () => {
+      await call('PUT', `/api/apps/${id}`, { ...INPUT, name: 'Phare' });
+      const probe = (down: boolean) => store.probed({ id, name: 'Phare', down }, !down, 1, now + 5 * MIN);
+      await pass([GOOD]);
+      reboot();
+      for (let i = 0; i < 2; i++) await pass([GOOD]);
+      await probe(true);
+      await pass([GOOD]);
+      expect(sent).toEqual([]);
+      await probe(false);
+      await pass([GOOD]);
+      expect(sent).toMatchObject([{ title: 'Phare : redémarré, tout est reparti' }]);
+
+      reboot();
+      for (let i = 0; i < 2; i++) await pass([GOOD]);
+      for (let i = 0; i < 2; i++) {
+        await probe(true);
+        await pass([GOOD]);
+      }
+      expect(sent).toMatchObject([{ title: 'Phare : problème après le redémarrage', priority: 'high' }]);
+    });
+
+    it('un second redémarrage reçu pendant l’envoi du bilan est annoncé à son tour', async () => {
+      await pass([GOOD]);
+      reboot();
+      for (let i = 0; i < 2; i++) await pass([GOOD]);
+      const during: Notifier = {
+        name: 'essai',
+        send: async () => {
+          now += MIN;
+          startedAt = new Date(now + 5 * MIN).toISOString();
+          await send(key, { v: 1, version: '6.1.0', startedAt, server: { script: '1.0.0', expected: 2 }, checks: [alive, load, BAD] });
+        },
+      };
+      now += 5 * MIN;
+      await send(key, { v: 1, version: '6.1.0', startedAt, server: { script: '1.0.0', expected: 2 }, checks: [alive, load, GOOD] });
+      await announce(store, [during], now);
+      expect((await one()).server!.boot).toMatchObject({ over: false });
+      for (let i = 0; i < 2; i++) await pass([BAD]);
+      expect(sent).toMatchObject([{ title: 'Phare : problème après le redémarrage' }]);
+    });
+
+    it('redit qu’il faut redémarrer si le besoin revient juste après un redémarrage', async () => {
+      for (let i = 0; i < 2; i++) await pass([GOOD, needed]);
+      reboot();
+      await pass([GOOD]);
+      const titles: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        await pass([GOOD, needed]);
+        titles.push(...sent.map((m) => m.title));
+      }
+      expect(titles).toEqual(['Phare : redémarré, tout est reparti', 'Phare : redémarrage nécessaire']);
+    });
+
+    it('un serveur qui ne revient pas, ou se tait de nouveau, reste signalé', async () => {
+      await pass([GOOD]);
+      reboot();
+      await pass([BAD]);
+      now += 16 * MIN;
+      await tell();
+      await tell();
+      expect(sent).toMatchObject([{ title: 'Phare : Plus de nouvelles' }]);
+      now += 5 * MIN;
+      reboot();
+      await pass([GOOD]);
+      expect(sent).toEqual([]);
+      await pass([GOOD]);
+      await pass([GOOD]);
+      expect(sent).toMatchObject([{ title: 'Phare : redémarré, tout est reparti' }]);
+    });
+
+    it('un serveur qui redémarre en boucle ne retient pas ses alertes plus d’une heure', async () => {
+      await pass([GOOD]);
+      const titles: string[] = [];
+      for (let i = 0; i < 16; i++) {
+        reboot();
+        await pass([BAD]);
+        titles.push(...sent.map((m) => m.title));
+      }
+      expect(titles).toContain('Phare : Redémarre souvent');
+      expect(titles).toContain('Phare : problème après le redémarrage');
+      expect((await journal()).filter((l) => l.includes('Serveur redémarré'))).toHaveLength(3);
+    });
+
+    it('n’annonce pas un vieux redémarrage quand un canal arrive plus tard, et retient le dernier démarrage', async () => {
+      await pass([GOOD]);
+      reboot();
+      now += 5 * MIN;
+      await send(key, { v: 1, version: '6.2.0', startedAt, server: { script: '1.0.0', expected: 2 }, checks: [alive, load, GOOD] });
+      now += 40 * DAY;
+      await store.tidy(now);
+      await pass([GOOD]);
+      expect(sent).toEqual([]);
+      reboot();
+      await pass([GOOD]);
+      expect((await one()).server!.boot).not.toBeNull();
+    });
+
+    describe('version du script', () => {
+      const sha256 = 'a'.repeat(64);
+      const read = async (body: unknown, status = 200) => {
+        const fetch = vi.fn<Fetch>(async () => new Response(JSON.stringify(body), { status }));
+        await readRelease(store, fetch, now);
+        return fetch.mock.calls.length;
+      };
+
+      it('annonce une version une seule fois pour tous les serveurs, avec la commande à coller', async () => {
+        expect(await read({ version: '1.1.0', sha256, security: null })).toBe(0);
+        now += MIN;
+        const other = await add({ name: 'Digue', healthUrl: null });
+        await send(other.key, { v: 1, version: '6.1.0', checks: [alive, load] });
+        await pass();
+        expect(await read({ version: '1.1.0', sha256, security: null })).toBe(1);
+        expect(await read({ version: '1.1.0', sha256, security: null })).toBe(0);
+        await tell();
+        expect(sent).toEqual([
+          {
+            title: 'Script vigie : version 1.1.0',
+            body: 'À mettre à jour : Phare, Digue.\nLa commande est dans la fiche du serveur.',
+            priority: 'normal',
+          },
+        ]);
+        await tell();
+        expect(sent).toEqual([]);
+        const [phare, digue] = await view();
+        expect(phare!.points).toMatchObject([{ key: 'script', weight: 1, why: 'Version 1.0.0. La 1.1.0 est sortie.' }]);
+        expect(digue!.points).toMatchObject([{ key: 'script', why: 'Version sans numéro, donc ancienne. La 1.1.0 est sortie.' }]);
+        const { command, security } = phare!.server!.update!;
+        expect(security).toBe(false);
+        expect(command).toContain(
+          '/vigie-script-1.1.0/vigie -o vigie-1.1.0 && echo "' + sha256 + '  vigie-1.1.0" | sha256sum -c - && sudo install',
+        );
+        await pass([], { script: '1.1.0', expected: 0 });
+        expect(sent).toEqual([]);
+        expect((await one()).points).toEqual([]);
+      });
+
+      it('presse pour un correctif de sécurité, même s’il date d’une version sautée', async () => {
+        await pass();
+        await read({ version: '1.3.0', sha256, security: '1.2.0' });
+        await tell();
+        expect(sent).toMatchObject([{ title: 'Script vigie : correctif de sécurité 1.3.0', priority: 'high' }]);
+        expect((await one()).points).toMatchObject([{ key: 'script', weight: 2 }]);
+        await pass([], { script: '1.2.0' });
+        expect((await one()).points).toMatchObject([{ key: 'script', weight: 1 }]);
+      });
+
+      it('refuse une fiche douteuse, et dit au bout d’une semaine qu’elle ne sait plus', async () => {
+        await pass();
+        await read({ version: '1.1.0; rm -rf /', sha256, security: null });
+        expect((await one()).server).toMatchObject({ update: null, unsure: false });
+        for (let d = 0; d < 7; d++) {
+          now += DAY;
+          expect(await read({}, 404)).toBe(1);
+        }
+        expect((await one()).server).toMatchObject({ update: null, unsure: true });
+        now += 2 * 60 * MIN;
+        await read({ version: '1.0.0', sha256, security: null });
+        expect((await one()).server).toMatchObject({ update: null, unsure: false });
+        await read({}, 404);
+      });
     });
   });
 

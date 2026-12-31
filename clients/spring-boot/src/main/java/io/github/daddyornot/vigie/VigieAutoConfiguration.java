@@ -43,9 +43,11 @@ public class VigieAutoConfiguration {
             ObjectProvider<ScheduledTaskHolder> tasks,
             ObjectProvider<BuildProperties> build,
             ConfigurableApplicationContext context) {
+        // Absente hors du jar publié, comme dans les tests.
+        var starter = VigieAutoConfiguration.class.getPackage().getImplementationVersion();
         var fixed = new ArrayList<VigieReporter>();
         fixed.add(new MemorySource());
-        fixed.add(r -> r.runtime(Runtime.version().feature(), SpringBootVersion.getVersion()));
+        fixed.add(r -> r.runtime(Runtime.version().feature(), SpringBootVersion.getVersion(), starter));
         found.stream().map(Found::part).forEach(fixed::add);
         var scheduled = new ScheduledSource(tasks::stream, () -> batches.stream().flatMap(BatchNames::get));
         fixed.add(scheduled);

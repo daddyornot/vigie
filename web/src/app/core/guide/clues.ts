@@ -49,7 +49,7 @@ export function cluesOf(app: AppView, point: Pick<Point, 'rubric' | 'key'>, apps
 
   const started = app.report?.startedAt;
   if (started && near(started) && !updates.some((v) => Math.abs(Date.parse(v.since) - Date.parse(started)) < 2 * AFTER))
-    out.push({ at: started, text: 'L’appli a redémarré' });
+    out.push({ at: started, text: app.server ? 'Le serveur a redémarré' : 'L’appli a redémarré' });
 
   for (const c of app.changes) {
     if (c.item === point.key || !near(c.at)) continue;

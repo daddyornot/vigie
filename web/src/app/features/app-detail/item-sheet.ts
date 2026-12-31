@@ -4,12 +4,13 @@ import type { Rubric } from '@contract';
 import { formatNumber } from '../../core/reading/format';
 import type { Link } from '../../core/reading/links';
 import type { Item } from '../../core/reading/rubrics';
+import { Command } from '../../shared/command';
 import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';
 
 @Component({
   selector: 'app-item-sheet',
-  imports: [Icon, RouterLink, StatusLine],
+  imports: [Command, Icon, RouterLink, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="panel sheet" aria-labelledby="sheet-title">
@@ -35,6 +36,17 @@ import { StatusLine } from '../../shared/status-line';
         <a class="button start" [href]="l.url" target="_blank" rel="noreferrer"
           ><app-icon name="open" />Ouvrir : {{ l.name }}<span class="sr-only"> (nouvel onglet)</span></a
         >
+      }
+      @if (item().steps; as steps) {
+        <h3>Marche à suivre</h3>
+        <p class="steps">{{ steps }}</p>
+      }
+      @if (item().commands; as commands) {
+        <h3>À lancer sur le serveur</h3>
+        <p class="muted">Rien ne s’installe si le fichier reçu n’est pas exactement celui publié. La seconde commande vérifie.</p>
+        @for (c of commands; track c) {
+          <app-command [text]="c" />
+        }
       }
       @for (g of item().gauges ?? []; track g.label) {
         <div class="gauge" [class.over]="g.used > g.max">

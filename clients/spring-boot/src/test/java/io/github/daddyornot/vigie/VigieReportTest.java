@@ -53,7 +53,7 @@ class VigieReportTest {
         r.clientsLabel("Clubs").client("lac", "Club du Lac", Level.WARN, "Formule dépassée")
                 .note("7 équipes pour 6 incluses.").gauge("Équipes", 7, 6).fact("Formule", "Moyenne");
         r.activity("pages vues", 12);
-        r.runtime(25, "4.1.2");
+        r.runtime(25, "4.1.2", "0.4.0");
         r.page(Page.JOBS, "/exploitation/taches").page(Page.CLIENTS, "/exploitation/clubs?tri=nom");
     }
 

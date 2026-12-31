@@ -13,6 +13,8 @@ Dépôt public. Tableau de bord personnel, en lecture seule sur les applis. Vue 
 - Un fournisseur de notification = un fichier dans `server/src/notify` et son nom dans `PROVIDERS`. Il ne décide jamais quand prévenir : c'est `domain/alerts.ts`. Aucune adresse ni aucun jeton dans une erreur.
 - Format des rapports, API et base : évolutions additives, compatibles avec la version précédente.
 - Une migration déjà appliquée en ligne ne se modifie plus : en ajouter une.
+- Tout changement visible par qui met à jour va dans le bon changelog (`CHANGELOG.md`, `clients/script`, `clients/spring-boot`), avec « ### À faire » : ce qui casse, les étapes, comment vérifier.
+- Vigie ne redémarre jamais un serveur, n'y lance rien et n'y met rien à jour : elle donne une commande à coller.
 
 - `clients/spring-boot` n'impose rien à l'appli : dépendances `provided` ou facultatives, et aucune erreur ne remonte. Un changement du format passe par `server/test/rapport-spring-boot.json`, vérifié des deux côtés.
 

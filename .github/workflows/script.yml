@@ -1,0 +1,64 @@
+name: Publier le script du serveur
+
+# À la main seulement. Une version publiée ne se remplace pas : changer d'abord VERSION dans clients/script/vigie et la
+# décrire dans CHANGELOG.md. Relancer après une erreur est sans risque.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: script
+
+jobs:
+  verifier:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: shellcheck clients/script/vigie clients/script/release.sh
+      - run: pnpm --filter ./server exec vitest run test/script.test.ts test/release.test.ts
+
+  # À part : ce travail peut écrire dans le dépôt, mais n'installe rien.
+  publier:
+    needs: verifier
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Préparer les notes et la fiche
+        run: |
+          version="$(clients/script/release.sh "$RUNNER_TEMP/publication")"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Publier la version
+        run: |
+          tag="vigie-script-$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release download "$tag" --pattern vigie --dir "$RUNNER_TEMP/publiee"
+            cmp clients/script/vigie "$RUNNER_TEMP/publiee/vigie" || { echo "::error::La version $VERSION est déjà publiée, avec un autre contenu. Changer de numéro."; exit 1; }
+          else
+            gh release create "$tag" clients/script/vigie --target "$GITHUB_SHA" --latest=false \
+              --title "Script du serveur $VERSION" --notes-file "$RUNNER_TEMP/publication/notes.md"
+          fi
+      # En dernier : Vigie n'annonce une version qu'une fois téléchargeable. Une branche à part, que rien d'autre n'écrit.
+      - name: L'annoncer à Vigie
+        run: |
+          if git fetch origin publications; then git checkout -B publications FETCH_HEAD; else git checkout --orphan publications && git rm -rfq .; fi
+          cp "$RUNNER_TEMP"/publication/page/* .
+          git add script.json README.md
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Script $VERSION"
+          git push origin publications

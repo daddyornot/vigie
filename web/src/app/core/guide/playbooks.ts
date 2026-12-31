@@ -292,6 +292,58 @@ function silent(c: Context): Node {
   };
 }
 
+const reboot = (c: Context): Node => ({
+  question: 'Est-ce un bon moment pour couper ce serveur ?',
+  hint: 'Tout ce qui tourne dessus est coupé une à deux minutes. Vérifie aussi que la dernière sauvegarde a réussi.',
+  yes: {
+    advice: c.app.rebootSteps
+      ? `Suis ta marche à suivre : ${c.app.rebootSteps}`
+      : 'Redémarre-le. Vigie te dira si tout est reparti. Tu peux écrire ta marche à suivre dans « Modifier ».',
+    commands: ['sudo reboot'],
+    careful: 'Un conteneur ne repart seul que s’il a été lancé avec « restart: unless-stopped » ou « always ».',
+  },
+  no: { advice: 'Choisis une heure calme. Vigie te le rappellera chaque semaine.' },
+});
+
+const BOTH = ['docker ps -a --format "{{.Names}}: {{.Status}}"'];
+
+const containers = (c: Context): Node => ({
+  question: 'Le serveur vient-il de redémarrer ?',
+  known: /pas repartis|disparus/i.test(c.point.why) ? { answer: true, because: c.point.why.replace(/\.?$/, '.') } : null,
+  yes: {
+    question: 'Son arrêt ou sa disparition sont-ils voulus ?',
+    commands: BOTH,
+    yes: { advice: 'Dis-le au serveur : il ne l’attendra plus.', commands: ['sudo vigie containers'] },
+    no: {
+      advice: 'Relance-le depuis le dossier de son appli. S’il s’arrête encore, ses derniers messages disent pourquoi.',
+      commands: ['docker compose up -d', ...LOGS],
+      careful: 'Pour qu’il reparte seul la prochaine fois : « restart: unless-stopped » dans son fichier Compose.',
+    },
+  },
+  no: afterUpdate(c, { advice: 'Ses derniers messages disent presque toujours pourquoi il s’est arrêté.', commands: [...BOTH, ...LOGS] }),
+});
+
+const internal = (c: Context): Node => ({
+  question: 'L’adresse est-elle refusée ?',
+  hint: 'Un refus porte le code 401, 403 ou 429.',
+  known: { answer: /refusé/.test(c.point.why), because: c.point.why.replace(/\.?$/, '.') },
+  yes: {
+    advice:
+      'Quelque chose bloque devant l’appli : Cloudflare, un pare-feu ou une connexion demandée. Dans VIGIE_INTERNAL, mets l’adresse directe, comme http://127.0.0.1:8080/health.',
+  },
+  no: { advice: 'Regarde si le service tourne, puis lis ses derniers messages.', commands: [...BOTH, ...LOGS] },
+});
+
+function script(c: Context): Node {
+  const update = c.app.server?.update;
+  return {
+    advice: update
+      ? 'Lis d’abord ce qui change, surtout « À faire ». Colle ensuite la commande : rien ne s’installe si le contrôle échoue.'
+      : 'Le script est à jour.',
+    ...(update ? { commands: [update.command, 'vigie version'], link: { name: 'ce qui change', url: update.notes } } : {}),
+  };
+}
+
 /** Rien de prévu pour ce cas : dire simplement où regarder. */
 const other = (c: Context): Node =>
   afterUpdate(c, {
@@ -318,6 +370,14 @@ export function playbookOf(c: Context): Node {
     case 'access':
     case 'outgoing':
       return access();
+    case 'reboot':
+      return reboot(c);
+    case 'containers':
+      return containers(c);
+    case 'internal':
+      return internal(c);
+    case 'script':
+      return script(c);
     case 'suspicious':
       return suspicious(c);
     default:

@@ -23,10 +23,18 @@ import { Icon } from './icon';
 import { StatusLine } from './status-line';
 
 /** Tout ce que l'écran sait d'une appli, sauf sa clé. */
-type Draft = AppInput & { healthUrl: string; env: Env; places: PlaceInput[] };
+type Draft = Omit<AppInput, 'rebootSteps' | 'bootMinutes'> & {
+  healthUrl: string;
+  env: Env;
+  places: PlaceInput[];
+  rebootSteps: string;
+  bootMinutes: string;
+};
 
 /** Comme le serveur. */
 const MAX_PLACES = 10;
+const MAX_STEPS = 500;
+const BOOT_MINUTES = [5, 10, 15, 20, 30, 60];
 const HTTPS = /^https:\/\/[^\s/]+\.[^\s]+$/;
 const NOT_HTTPS = { message: 'L’adresse doit commencer par https://' };
 
@@ -63,6 +71,8 @@ export class AppForm {
     pattern(app.name, /\S/, { message: 'Donne un nom à l’appli.' });
     maxLength(app.name, 40, { message: '40 caractères au plus.' });
     pattern(app.healthUrl, HTTPS, NOT_HTTPS);
+    maxLength(app.rebootSteps, MAX_STEPS, { message: `${MAX_STEPS} caractères au plus.` });
+    pattern(app.rebootSteps, /^(?![^]*\S@\S+\.\S)/, { message: 'Pas d’adresse e-mail ni de « compte@serveur ».' });
     applyEach(app.places, (place) => {
       required(place.name, { message: 'Donne un nom à cette adresse.' });
       pattern(place.name, /\S/, { message: 'Donne un nom à cette adresse.' });
@@ -93,10 +103,16 @@ export class AppForm {
           healthUrl: app.healthUrl ?? '',
           env: app.env,
           places: app.places.map(({ name, url, watched, ops }) => ({ name, url, watched, ops })),
+          rebootSteps: app.rebootSteps ?? '',
+          bootMinutes: String(app.bootMinutes),
         }
-      : { name: '', ...lookFor(this.store.apps()), healthUrl: '', env: 'production', places: [] };
+      : { name: '', ...lookFor(this.store.apps()), healthUrl: '', env: 'production', places: [], rebootSteps: '', bootMinutes: '10' };
   }
 
+  /** Les choix proposés, plus celui déjà réglé s'il est autre. */
+  protected readonly delays = computed(() =>
+    [...new Set([...BOOT_MINUTES, this.app()?.bootMinutes ?? 10])].sort((a, b) => a - b).map(String),
+  );
   protected readonly canAdd = computed(() => this.model().places.length < MAX_PLACES);
 
   /** La première est le plus souvent l'espace d'exploitation : elle est déjà remplie comme telle. */
@@ -127,13 +143,14 @@ export class AppForm {
     this.refusal.set('À corriger');
     this.kept = await this.sending.run(async () => {
       await submit(this.fields, async () => {
-        const m = this.model();
+        const { rebootSteps, bootMinutes, ...m } = this.model();
         try {
           await this.save()({
             ...m,
             name: m.name.trim(),
             healthUrl: m.healthUrl.trim() || null,
             places: m.places.map((p) => ({ ...p, name: p.name.trim(), url: p.url.trim() })),
+            ...(this.app()?.server ? { rebootSteps: rebootSteps.trim() || null, bootMinutes: Number(bootMinutes) } : {}),
           });
           this.refusal.set('');
         } catch {

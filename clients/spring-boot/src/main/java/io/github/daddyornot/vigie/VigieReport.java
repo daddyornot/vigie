@@ -430,8 +430,9 @@ public final class VigieReport {
     }
 
     /** Ce qui fait tourner l'appli : Vigie sait quand ces versions ne sont plus corrigées. */
-    void runtime(int java, String springBoot) {
-        runtime = fields("java", String.valueOf(java), "springBoot", optional(springBoot, 40));
+    void runtime(int java, String springBoot, String starter) {
+        runtime = fields(
+                "java", String.valueOf(java), "springBoot", optional(springBoot, 40), "starter", optional(starter, 40));
     }
 
     void hide(Set<String> ids) {

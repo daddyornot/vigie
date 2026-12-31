@@ -39,7 +39,8 @@ const reportSchema = z.strictObject({
   v: z.literal(1),
   version: text(40),
   startedAt: date.optional(),
-  runtime: z.strictObject({ java: version, springBoot: version }).partial().optional(),
+  runtime: z.strictObject({ java: version, springBoot: version, starter: version }).partial().optional(),
+  server: z.strictObject({ script: version, expected: count }).partial().optional(),
   checks: listOf(
     z.strictObject({
       id,

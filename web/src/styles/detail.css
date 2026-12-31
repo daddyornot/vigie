@@ -176,6 +176,9 @@
   text-align: right;
   overflow-wrap: anywhere;
 }
+.sheet .steps {
+  white-space: pre-line;
+}
 .sheet h3 {
   margin: 0;
   font-size: 17px;

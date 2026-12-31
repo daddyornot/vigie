@@ -1,6 +1,7 @@
 import { announce } from '../domain/alerts.ts';
 import { certificateReader } from '../domain/certificate.ts';
 import { probeAll, readCertificates } from '../domain/probe.ts';
+import { readRelease } from '../domain/release.ts';
 import { createApp } from '../http/app.ts';
 import { NotificationCenter } from '../notify/center.ts';
 import type { Settings } from '../notify/notifier.ts';
@@ -38,7 +39,11 @@ export default {
   async scheduled(event, env) {
     const store = new Store(d1(env.DB));
     const notifications = new NotificationCenter({ store, now: Date.now, fetch: send, env });
-    await Promise.all([probeAll(store, send, Date.now), readCertificates(store, certificate, Date.now)]);
+    await Promise.all([
+      probeAll(store, send, Date.now),
+      readCertificates(store, certificate, Date.now),
+      readRelease(store, send, Date.now()),
+    ]);
     const at = new Date(event.scheduledTime);
     if (at.getUTCHours() === 3 && at.getUTCMinutes() < 5) await store.tidy(event.scheduledTime);
     const told = await announce(store, await notifications.channels(), Date.now());

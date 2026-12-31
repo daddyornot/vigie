@@ -1,6 +1,18 @@
 import { serve } from '@hono/node-server';
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  chownSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +46,7 @@ describe('script vigie', () => {
     // Jamais les vrais outils de la machine : lents, et différents d'un poste à l'autre.
     tools = mkdtempSync(join(tmpdir(), 'vigie-outils-'));
     for (const name of ['apt-get', 'ss', 'docker', 'systemctl', 'journalctl', 'sshd']) fake(name, 'exit 1', tools);
+    fake('id', 'echo 0', tools);
     writeFileSync(join(dir, '.env'), `AUTRE=$(touch pirate)\nVIGIE_URL="${url}"\nVIGIE_KEY=${key}\r\n`);
   });
   afterEach(() => {
@@ -61,6 +74,7 @@ describe('script vigie', () => {
             VIGIE_APT_DIR: dir,
             VIGIE_ACCOUNTS_DIR: join(dir, 'comptes'),
             VIGIE_NET_DIR: join(dir, 'reseau'),
+            VIGIE_REBOOT_FILE: join(dir, 'reboot-required'),
             ...env,
           },
         },
@@ -199,7 +213,7 @@ describe('script vigie', () => {
     await vigie(['server'], { VIGIE_URL: url, VIGIE_KEY: key });
     const after = (await phare()).report!.checks!;
     expect(after.find((c) => c.id === 'forgotten')).toBeUndefined();
-    expect(after.find((c) => c.id === 'containers')!.facts!.at(-1)).toEqual({ label: 'Autres conteneurs', value: '9' });
+    expect(after.find((c) => c.id === 'containers')!.facts!.at(-1)).toEqual({ label: 'Autres conteneurs', value: '10' });
   });
 
   it('signale un nouveau port jusqu’à ce qu’il soit accepté', { timeout: 20_000 }, async () => {
@@ -298,6 +312,199 @@ describe('script vigie', () => {
     });
     expect(parseScript('{')).toMatchObject({ ok: false });
     expect(parseScript(JSON.stringify({ ...run, everyMinutes: 1 }))).toMatchObject({ ok: false });
+  });
+
+  describe('redémarrage', () => {
+    const env = () => ({ VIGIE_URL: url, VIGIE_KEY: key, VIGIE_PROC_DIR: join(dir, 'proc') });
+    const clock = (seconds: number, id: string) => {
+      mkdirSync(join(dir, 'proc/sys/kernel/random'), { recursive: true });
+      writeFileSync(join(dir, 'proc/uptime'), `${seconds}.12 9.9\n`);
+      writeFileSync(join(dir, 'proc/sys/kernel/random/boot_id'), `${id}\n`);
+    };
+    const docker = (...lines: string[]) => fake('docker', `cat <<'FIN'\n${lines.join('\n')}\nFIN`);
+    const pass = async (more: Record<string, string> = {}) => {
+      now += 5 * MIN;
+      expect(await vigie(['server'], { ...env(), ...more })).toMatchObject({ code: 0, err: '' });
+      return (await phare()).report!;
+    };
+    const check = (r: Awaited<ReturnType<typeof pass>>, id: string) => r.checks!.find((c) => c.id === id);
+
+    it('dit depuis quand un redémarrage est attendu, et pour quels paquets', async () => {
+      clock(9000, 'a');
+      const file = join(dir, 'reboot-required');
+      expect(check(await pass(), 'reboot')).toBeUndefined();
+      writeFileSync(file, '');
+      writeFileSync(`${file}.pkgs`, 'linux-base\nlibc6\nlinux-base\n');
+      const old = Date.now() / 1000 - 3 * 86_400 - 60;
+      utimesSync(file, old, old);
+      expect(check(await pass(), 'reboot')).toMatchObject({
+        level: 'warn',
+        value: 'Attendu depuis 3 jours, après une mise à jour du système',
+        facts: [{ label: 'Attendu depuis le' }, { label: 'Paquets', value: 'libc6, linux-base' }],
+      });
+    });
+
+    it('garde le même démarrage si l’horloge change, et en voit un nouveau sinon', { timeout: 20_000 }, async () => {
+      clock(9000, 'a');
+      const first = (await pass()).startedAt!;
+      expect(Math.abs(Date.parse(first) - (Date.now() - 9_000_000))).toBeLessThan(5000);
+      clock(500_000, 'a');
+      expect((await pass()).startedAt).toBe(first);
+      clock(120, 'b');
+      expect((await pass()).startedAt).not.toBe(first);
+      // Sans identifiant du noyau, une durée plus courte suffit.
+      clock(60, 'b');
+      const { startedAt, server: sent } = await pass();
+      expect(Date.parse(startedAt!)).toBeGreaterThan(Date.now() - 65_000);
+      expect(sent).toEqual({ script: '1.0.0', expected: 0 });
+    });
+
+    it('attend après le redémarrage les conteneurs qui tournaient avant', { timeout: 30_000 }, async () => {
+      clock(900_000, 'a');
+      const up = ['web|running|Up 2 days', 'base|running|Up About an hour (healthy)'];
+      docker(...up, 'essai|running|Up 5 minutes', 'ancien|exited|Exited (0) 3 weeks ago', 'parti|running|Up 3 hours');
+      const before = await pass();
+      expect([check(before, 'containers')!.value, before.server!.expected]).toEqual(['4 en marche', 3]);
+
+      clock(60, 'b');
+      docker(
+        'web|exited|Exited (143) 1 minute ago',
+        'base|running|Up 5 seconds (health: starting)',
+        'essai|exited|Exited (0) 1 minute ago',
+      );
+      const after = await pass();
+      expect(after.server!.expected).toBe(3);
+      expect(check(after, 'containers')).toMatchObject({
+        level: 'bad',
+        value: 'Pas repartis : web, base. Disparus depuis le redémarrage : parti',
+      });
+      expect(check(after, 'containers')!.facts).toContainEqual({ label: 'base', value: 'Démarre' });
+
+      clock(360, 'b');
+      docker('web|running|Up 4 minutes', 'base|running|Up 5 minutes (healthy)');
+      // Supprimé exprès ou perdu : le script ne peut pas le savoir, et ne rassure pas.
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'warn', value: 'Disparus depuis le redémarrage : parti' });
+      docker('web|running|Up 4 minutes', 'base|running|Up 5 minutes (healthy)', 'parti|running|Up 1 minute');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'ok', value: '3 sur 3 en marche depuis le redémarrage' });
+      // Reparti puis arrêté sans erreur, dans la première heure : toujours attendu.
+      clock(660, 'b');
+      docker('web|exited|Exited (0) 1 minute ago', 'base|running|Up 10 minutes (healthy)', 'parti|running|Up 6 minutes');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'bad', value: 'Pas repartis : web' });
+      expect((await vigie(['containers'], env())).out).toContain('base');
+      clock(960, 'b');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'ok', value: '2 en marche' });
+
+      // Docker ne répond plus alors que des conteneurs tournaient.
+      fake('docker', 'exit 1');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'bad', value: 'Docker ne répond plus. Attendus : 2' });
+      expect(check(await pass({ VIGIE_DOCKER: 'Non' }), 'containers')).toBeUndefined();
+    });
+
+    it('ne rassure pas s’il ne savait pas quels conteneurs attendre', { timeout: 20_000 }, async () => {
+      clock(900_000, 'a');
+      docker('web|running|Up 5 minutes');
+      await pass();
+      clock(60, 'b');
+      docker('web|exited|Exited (0) 1 minute ago');
+      const r = await pass();
+      expect(r.server!.expected).toBe(0);
+      expect(check(r, 'containers')).toMatchObject({ level: 'warn', value: expect.stringContaining('pas encore connu') as string });
+      clock(3700, 'b');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'ok', value: '0 en marche' });
+    });
+
+    it('attend ses conteneurs même si une coupure a vidé la date du démarrage', { timeout: 20_000 }, async () => {
+      clock(900_000, 'a');
+      docker('web|running|Up 2 days');
+      await pass();
+      writeFileSync(join(dir, 'etat/boot'), '');
+      clock(60, 'b');
+      docker('web|exited|Exited (0) 1 minute ago');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'bad', value: 'Pas repartis : web' });
+    });
+
+    // Donner un dossier à un autre compte demande d'être root.
+    it.skipIf(process.getuid?.() !== 0)('avec sudo, reprend le compte du minuteur sans perdre la liste de Docker', async () => {
+      clock(900_000, 'a');
+      const state = join(dir, 'etat');
+      mkdirSync(state);
+      chownSync(state, 65534, 65534);
+      chmodSync(dir, 0o755);
+      chmodSync(tools, 0o755);
+      // Lisible par root seulement, comme sans le groupe « docker ».
+      fake('docker', '[ "$(/usr/bin/id -u)" = 0 ] || exit 1\necho "web|running|Up 2 days"');
+      expect(await vigie(['containers'], env())).toMatchObject({ code: 0, out: expect.stringContaining('web') as string });
+      expect(statSync(join(state, 'containers')).uid).toBe(65534);
+      // Sans les groupes du service, un rapport dirait à tort que Docker ne répond plus.
+      expect(await vigie(['server'], env())).toMatchObject({ code: 1, err: expect.stringContaining('systemctl start') as string });
+      expect((await phare()).report).toBeNull();
+    });
+
+    it('n’oublie rien pendant que le serveur s’arrête', { timeout: 20_000 }, async () => {
+      clock(900_000, 'a');
+      docker('web|running|Up 2 days');
+      await pass();
+      fake('systemctl', 'echo stopping');
+      docker('web|exited|Exited (143) 1 second ago');
+      await pass();
+      fake('systemctl', 'exit 1');
+      clock(60, 'b');
+      expect(check(await pass(), 'containers')).toMatchObject({ level: 'bad', value: 'Pas repartis : web' });
+    });
+
+    it(
+      'contrôle les adresses internes sans jamais envoyer leur adresse, ni prendre un refus pour une réussite',
+      { timeout: 30_000 },
+      async () => {
+        clock(9000, 'a');
+        const site = createServer((req, res) => {
+          res.writeHead(Number(req.url!.slice(1, 4)), { Location: '/200' }).end();
+        });
+        await new Promise<void>((done) => site.listen(0, '127.0.0.1', done));
+        const at = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+        try {
+          const asked = (...list: string[]) => pass({ VIGIE_INTERNAL: list.join('; ') });
+          const good = await asked(`Site public 200 ${at}/200?jeton=secret`, `Accueil 302 ${at}/302`);
+          expect(check(good, 'internal')).toEqual({
+            id: 'internal',
+            label: 'Adresses internes',
+            level: 'ok',
+            value: '2 sur 2 en marche',
+            facts: [
+              { label: 'Site public', value: 'Répond (200)' },
+              { label: 'Accueil', value: 'Répond (302)' },
+            ],
+          });
+          expect(good.server!.expected).toBe(2);
+          expect(JSON.stringify(good)).not.toMatch(/127\.0\.0\.1|secret/);
+          const refused = await asked(`API 200 ${at}/403`, `Site 200 ${at}/302`);
+          expect(check(refused, 'internal')).toMatchObject({ level: 'bad', value: 'API, refusé (403). Et 1 de plus' });
+          expect(check(refused, 'internal')!.facts![1]!.value).toBe('répond 302 au lieu de 200');
+          expect(check(await asked('API 200 http://127.0.0.1:1/'), 'internal')).toMatchObject({ value: 'API, ne répond pas' });
+          for (const bad of [`API 403 ${at}/403`, `200 ${at}/200`, `API 200 ftp://x`, `API 200 ${at}/"x`])
+            expect(check(await asked(bad), 'internal'), bad).toMatchObject({
+              level: 'bad',
+              value: expect.stringContaining('incompris') as string,
+            });
+          // Dans le fichier, comme avec cron.
+          writeFileSync(join(dir, 'serveur.env'), `VIGIE_INTERNAL="Site 200 ${at}/200"\n`);
+          expect(check(await pass({ VIGIE_ENV_FILE: join(dir, 'serveur.env') }), 'internal')!.level).toBe('ok');
+        } finally {
+          site.close();
+        }
+      },
+    );
+
+    it('sans root, dit ce qu’il ne peut pas voir', async () => {
+      clock(9000, 'a');
+      fake('id', 'echo 1000');
+      expect(check(await pass(), 'access')).toMatchObject({ level: 'ok', value: expect.stringContaining('Sans root') as string });
+      writeFileSync(join(dir, 'fichier'), '');
+      const lost = await pass({ VIGIE_STATE_DIR: join(dir, 'fichier') });
+      expect(lost.startedAt).toBeUndefined();
+      expect(check(lost, 'uptime')!.facts![0]!.value).toContain('Non suivis');
+      expect(existsSync(join(dir, 'etat/boot'))).toBe(true);
+    });
   });
 
   describe('attaques', () => {
