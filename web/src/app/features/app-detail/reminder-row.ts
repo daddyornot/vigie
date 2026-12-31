@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import type { AppView, ReminderView } from '@contract';
 import { ProofDialog } from './proof-dialog';
-import { Action } from '../../core/action';
-import { DashboardStore } from '../../core/dashboard-store';
-import { formatDay } from '../../core/format';
-import { noonOf, rhythmName } from '../../core/reminders';
+import { Action } from '../../core/state/action';
+import { DashboardStore } from '../../core/state/dashboard-store';
+import { formatDay } from '../../core/reading/format';
+import { noonOf, rhythmName } from '../../core/reading/reminders';
 import { ActionButton } from '../../shared/action-button';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { StatusLine } from '../../shared/status-line';

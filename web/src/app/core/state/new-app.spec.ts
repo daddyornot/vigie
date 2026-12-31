@@ -1,4 +1,4 @@
-import { appView } from '../testing';
+import { appView } from '../../testing';
 import { addressOf, envOf, lookFor } from './new-app';
 
 describe('nouvelle appli', () => {

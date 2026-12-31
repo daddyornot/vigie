@@ -3,12 +3,12 @@ import { httpResource } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, ApplicationRef, effect, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AppView, LogEntry } from '@contract';
-import { Reload } from '../../core/action';
-import { DashboardStore } from '../../core/dashboard-store';
-import { labelOf } from '../../core/env';
-import { Kept } from '../../core/kept';
-import { morph } from '../../core/transitions';
-import { formatDayName, formatTime } from '../../core/format';
+import { Reload } from '../../core/state/action';
+import { DashboardStore } from '../../core/state/dashboard-store';
+import { labelOf } from '../../core/reading/env';
+import { Kept } from '../../core/state/kept';
+import { morph } from '../../core/device/transitions';
+import { formatDayName, formatTime } from '../../core/reading/format';
 import { ActionButton } from '../../shared/action-button';
 import { AppDisc } from '../../shared/app-disc';
 

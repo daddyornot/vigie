@@ -1,5 +1,5 @@
 import type { DayView } from '@contract';
-import { appView, NOW } from '../testing';
+import { appView, NOW } from '../../testing';
 import { linePath, trendsOf } from './trends';
 
 const now = Date.parse(NOW);

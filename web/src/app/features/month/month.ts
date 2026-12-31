@@ -3,9 +3,9 @@ import { ChangeDetectionStrategy, Component, computed, DOCUMENT, effect, inject,
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
 import type { MonthView } from '@contract';
-import { Action } from '../../core/action';
-import { DashboardStore } from '../../core/dashboard-store';
-import { billOf, billText, isMonth, monthOf, nameOfMonth, shiftMonth, usualMonth } from '../../core/month';
+import { Action } from '../../core/state/action';
+import { DashboardStore } from '../../core/state/dashboard-store';
+import { billOf, billText, isMonth, monthOf, nameOfMonth, shiftMonth, usualMonth } from '../../core/reading/month';
 import { ActionButton } from '../../shared/action-button';
 import { AppDisc } from '../../shared/app-disc';
 import { Icon } from '../../shared/icon';

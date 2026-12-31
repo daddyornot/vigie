@@ -1,5 +1,5 @@
 import type { AppView, MonthView } from '@contract';
-import type { Glyph } from '../shared/icon';
+import type { Glyph } from '../../shared/icon';
 import { formatDay, formatDuration, formatNumber, formatUptime, formatWhen, plural } from './format';
 import { labelOf } from './env';
 

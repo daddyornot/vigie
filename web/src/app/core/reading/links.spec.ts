@@ -1,4 +1,4 @@
-import { appView } from '../testing';
+import { appView } from '../../testing';
 import { fixLinkOf, linksOf } from './links';
 
 describe('liens', () => {

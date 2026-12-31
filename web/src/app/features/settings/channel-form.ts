@@ -14,7 +14,7 @@ import {
 import { form, FormField } from '@angular/forms/signals';
 import type { ChannelSetup, Connection } from '@contract';
 import { firstValueFrom } from 'rxjs';
-import { Action } from '../../core/action';
+import { Action } from '../../core/state/action';
 import { ActionButton } from '../../shared/action-button';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { Fold } from '../../shared/fold';

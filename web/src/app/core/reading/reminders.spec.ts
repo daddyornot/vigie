@@ -1,4 +1,4 @@
-import { appView } from '../testing';
+import { appView } from '../../testing';
 import { upcomingOf } from './reminders';
 
 it('annonce les rappels du mois, sauf ceux déjà à régler', () => {

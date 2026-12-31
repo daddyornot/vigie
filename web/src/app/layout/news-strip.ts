@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AppView } from '@contract';
-import { DashboardStore } from '../core/dashboard-store';
-import { labelOf } from '../core/env';
-import { newsBetween, type News } from '../core/news';
+import { DashboardStore } from '../core/state/dashboard-store';
+import { labelOf } from '../core/reading/env';
+import { newsBetween, type News } from '../core/reading/news';
 import { AppDisc } from '../shared/app-disc';
 import { Icon } from '../shared/icon';
 

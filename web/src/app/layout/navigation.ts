@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, viewChild } from '@angular/core';
 import { isActive, Router, RouterLink } from '@angular/router';
-import { DashboardStore } from '../core/dashboard-store';
+import { DashboardStore } from '../core/state/dashboard-store';
 import { AppDisc } from '../shared/app-disc';
 import { EnvTag } from '../shared/env-tag';
 import { Icon } from '../shared/icon';

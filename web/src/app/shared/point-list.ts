@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { Point } from '@contract';
-import { DashboardStore } from '../core/dashboard-store';
-import { labelOf } from '../core/env';
+import { DashboardStore } from '../core/state/dashboard-store';
+import { labelOf } from '../core/reading/env';
 import { AppDisc } from './app-disc';
 import { Icon } from './icon';
 

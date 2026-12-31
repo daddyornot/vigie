@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import type { AppInput } from '@contract';
-import { DashboardStore } from '../../core/dashboard-store';
-import { labelOf } from '../../core/env';
+import { DashboardStore } from '../../core/state/dashboard-store';
+import { labelOf } from '../../core/reading/env';
 import { AppForm } from '../../shared/app-form';
 
 @Component({

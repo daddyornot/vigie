@@ -1,5 +1,5 @@
 import type { AppView, Job, Point } from '@contract';
-import { appView, NOW } from '../testing';
+import { appView, NOW } from '../../testing';
 import { labelOf, twinOf } from './env';
 import { rhythmOf } from './rhythm';
 import { headline, itemsOf, rubricsOf, sectionsOf, statusLine, summaryOf } from './rubrics';

@@ -1,5 +1,5 @@
 import type { AppView, Check, Client, Feature, Job, Level, Metric, PlaceView, Rubric, StateChange } from '@contract';
-import type { Glyph } from '../shared/icon';
+import type { Glyph } from '../../shared/icon';
 import { formatAgo, formatDay, formatDecimal, formatDuration, formatNumber, formatSize, formatUptime, formatWhen, plural } from './format';
 import { labelOf } from './env';
 import type { Link } from './links';

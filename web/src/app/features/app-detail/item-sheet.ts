@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { formatNumber } from '../../core/format';
-import type { Link } from '../../core/links';
-import type { Item } from '../../core/rubrics';
+import { formatNumber } from '../../core/reading/format';
+import type { Link } from '../../core/reading/links';
+import type { Item } from '../../core/reading/rubrics';
 import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';
 

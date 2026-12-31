@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ENVS, type AppStatus } from '@contract';
-import { Reload } from '../../core/action';
-import { DashboardStore } from '../../core/dashboard-store';
-import { ENV_NAME, labelOf } from '../../core/env';
-import { plural } from '../../core/format';
-import { upcomingOf } from '../../core/reminders';
-import { headline } from '../../core/rubrics';
+import { Reload } from '../../core/state/action';
+import { DashboardStore } from '../../core/state/dashboard-store';
+import { ENV_NAME, labelOf } from '../../core/reading/env';
+import { plural } from '../../core/reading/format';
+import { upcomingOf } from '../../core/reading/reminders';
+import { headline } from '../../core/reading/rubrics';
 import { ActionButton } from '../../shared/action-button';
 import { AppDisc } from '../../shared/app-disc';
 import { Eye, type Look } from '../../shared/eye';

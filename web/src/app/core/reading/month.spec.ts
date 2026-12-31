@@ -1,5 +1,5 @@
 import type { MonthView } from '@contract';
-import { appView } from '../testing';
+import { appView } from '../../testing';
 import { billOf, billText, shiftMonth, usualMonth } from './month';
 
 describe('bilan du mois', () => {

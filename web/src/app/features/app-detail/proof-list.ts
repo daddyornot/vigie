@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import type { AppView } from '@contract';
-import { DashboardStore } from '../../core/dashboard-store';
-import { formatDay } from '../../core/format';
+import { DashboardStore } from '../../core/state/dashboard-store';
+import { formatDay } from '../../core/reading/format';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 
 /** Ce qui a été fait, avec la date et la note : la preuve qu'on s'en occupe. */

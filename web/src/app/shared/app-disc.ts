@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal } from '@angular/core';
 import type { AppView, Color, Env, IconName } from '@contract';
-import { DashboardStore } from '../core/dashboard-store';
+import { DashboardStore } from '../core/state/dashboard-store';
 import { Icon } from './icon';
 
 /** Au bout de ce délai sans rapport, Vigie dit « Plus de nouvelles » (server/src/domain/status.ts). */

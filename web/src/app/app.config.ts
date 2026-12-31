@@ -4,8 +4,8 @@ import localeFr from '@angular/common/locales/fr';
 import { ApplicationConfig, LOCALE_ID, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { provideRouter, withComponentInputBinding, PreloadAllModules, withPreloading, withViewTransitions } from '@angular/router';
 import { routes } from './app.routes';
-import { onNavigation } from './core/transitions';
-import { askForPlainRefusal } from './core/session';
+import { onNavigation } from './core/device/transitions';
+import { askForPlainRefusal } from './core/state/session';
 
 registerLocaleData(localeFr);
 

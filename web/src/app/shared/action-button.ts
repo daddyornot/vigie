@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
-import type { Step } from '../core/action';
+import type { Step } from '../core/state/action';
 import { Icon, type Glyph } from './icon';
 
 /**

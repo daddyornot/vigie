@@ -2,7 +2,7 @@ import { HttpClient, httpResource } from '@angular/common/http';
 import { computed, DestroyRef, inject, linkedSignal, Service, signal } from '@angular/core';
 import type { AppInput, AppView, Look, Point, ReminderInput, State } from '@contract';
 import { firstValueFrom, tap } from 'rxjs';
-import { formatAgo, formatWhen } from './format';
+import { formatAgo, formatWhen } from '../reading/format';
 
 /** Une appli vient voir toutes les 30 secondes si on lui demande des nouvelles. */
 const ANSWER_WITHIN = 45_000;
