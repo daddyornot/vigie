@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { Look } from '@contract';
-import { Action, seen } from '../../core/action';
-import { DashboardStore, NewKey } from '../../core/dashboard-store';
-import { formatDay, formatNumber } from '../../core/format';
-import { addressOf, envOf, lookFor } from '../../core/new-app';
+import { Action, seen } from '../../core/state/action';
+import { DashboardStore, NewKey } from '../../core/state/dashboard-store';
+import { formatDay, formatNumber } from '../../core/reading/format';
+import { addressOf, envOf, lookFor } from '../../core/state/new-app';
 import { ActionButton } from '../../shared/action-button';
 import { KeyNotice } from '../../shared/key-notice';
 import { StatusLine } from '../../shared/status-line';

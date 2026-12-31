@@ -58,6 +58,7 @@ public final class VigieReport {
     private String clientsLabel;
     private Backup backup;
     private Map<String, Object> activity;
+    private Map<String, Object> runtime;
 
     VigieReport() {}
 
@@ -218,6 +219,8 @@ public final class VigieReport {
 
     public static final class Job {
 
+        private static final Duration EARLY = Duration.ofSeconds(30);
+
         private final Map<String, Object> fields = new LinkedHashMap<>();
         /** Rend le passage qui doit suivre un instant donné. */
         private UnaryOperator<Instant> expected;
@@ -301,6 +304,13 @@ public final class VigieReport {
             return set("failedStep", text(step, 100));
         }
 
+        /** Le type de l'erreur, jamais son message : il peut citer une personne. */
+        Job cause(String type) {
+            if (type == null || type.isEmpty()) return this;
+            var where = fields.get("failedStep");
+            return detail((where == null ? "La dernière exécution a échoué" : "Arrêt à l’étape « " + where + " »") + " : " + type);
+        }
+
         Job runs(List<Map<String, Object>> runs) {
             return set("runs", runs);
         }
@@ -320,12 +330,25 @@ public final class VigieReport {
             var out = fields("id", id, "label", text(id, 80), "state", name(JobState.UNKNOWN));
             out.putAll(fields);
             if (expected != null && (!fromJournal || fields.containsKey("state"))) {
-                var next = date(expected.apply(fields.get("lastAt") instanceof String at ? Instant.parse(at) : startedAt));
+                var next = date(fields.get("lastAt") instanceof String at ? following(Instant.parse(at)) : expected.apply(startedAt));
                 if (next == null) out.remove("nextAt");
                 else out.put("nextAt", next);
             }
             if (name(JobState.SUSPENDED).equals(out.get("state"))) out.remove("nextAt");
             return out;
+        }
+
+        /**
+         * Spring part parfois un peu avant l'heure : 09:59:59 pour 10:00. Ce passage est celui de 10:00, qui n'est donc plus
+         * attendu. L'avance reste petite devant le rythme, sinon une tâche très fréquente semblerait toujours en avance.
+         */
+        private Instant following(Instant last) {
+            var next = expected.apply(last);
+            if (next == null) return null;
+            var early = Duration.between(last, next);
+            if (early.compareTo(EARLY) > 0) return next;
+            var after = expected.apply(next);
+            return after != null && early.multipliedBy(10).compareTo(Duration.between(next, after)) <= 0 ? after : next;
         }
     }
 
@@ -403,16 +426,23 @@ public final class VigieReport {
         if (part.clientsLabel != null) clientsLabel = part.clientsLabel;
         if (part.backup != null) backup = part.backup;
         if (part.activity != null) activity = part.activity;
+        if (part.runtime != null) runtime = part.runtime;
+    }
+
+    /** Ce qui fait tourner l'appli : Vigie sait quand ces versions ne sont plus corrigées. */
+    void runtime(int java, String springBoot) {
+        runtime = fields("java", String.valueOf(java), "springBoot", optional(springBoot, 40));
     }
 
     void hide(Set<String> ids) {
         checks.keySet().removeAll(ids);
         jobs.keySet().removeAll(ids);
+        metrics.keySet().removeAll(ids);
     }
 
     /** @param missing parties qui n'ont pas pu être lues */
     Map<String, Object> write(String version, Instant startedAt, List<String> missing) {
-        var out = fields("v", 1, "version", text(version, 40));
+        var out = fields("v", 1, "version", text(version, 40), "startedAt", date(startedAt), "runtime", runtime);
         var allChecks = new ArrayList<Object>(checks.values());
         if (!missing.isEmpty())
             allChecks.add(fields(

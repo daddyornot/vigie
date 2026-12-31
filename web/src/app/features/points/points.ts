@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { DashboardStore } from '../../core/dashboard-store';
+import { DashboardStore } from '../../core/state/dashboard-store';
 import { PointList } from '../../shared/point-list';
 import { StatusLine } from '../../shared/status-line';
 

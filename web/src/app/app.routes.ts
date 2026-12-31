@@ -45,5 +45,9 @@ export const routes: Routes = [
     path: 'applis/:id/:rubric',
     loadComponent: () => import('./features/app-detail/app-detail').then((m) => m.AppDetail),
   },
+  {
+    path: 'applis/:id/:rubric/regler',
+    loadComponent: () => import('./features/guide/guide').then((m) => m.Guide),
+  },
   { path: '**', redirectTo: '' },
 ];

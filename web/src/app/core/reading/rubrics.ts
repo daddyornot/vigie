@@ -1,5 +1,5 @@
 import type { AppView, Check, Client, Feature, Job, Level, Metric, PlaceView, Rubric, StateChange } from '@contract';
-import type { Glyph } from '../shared/icon';
+import type { Glyph } from '../../shared/icon';
 import { formatAgo, formatDay, formatDecimal, formatDuration, formatNumber, formatSize, formatUptime, formatWhen, plural } from './format';
 import { labelOf } from './env';
 import type { Link } from './links';
@@ -104,7 +104,7 @@ export function rubricsOf(app: AppView, now: number): RubricView[] {
   const jobs = jobsOf(app);
   if (r?.jobs || jobs.length) {
     const failed = jobs.filter((j) => j.state === 'failed').length;
-    const late = jobs.filter((j) => isLate(app, j)).length;
+    const late = jobs.filter((j) => isLate(app, j, now)).length;
     const unknown = jobs.filter((j) => j.state === 'unknown').length;
     out.push({
       id: 'jobs',
@@ -264,7 +264,8 @@ const RUN_TONE = { ok: 'good', failed: 'bad', running: 'none' } as const;
 const UNKNOWN_JOB = 'L’appli ne sait pas quand cette tâche est passée. C’est normal juste après un redémarrage.';
 
 /** Vigie attend un passage qui ne vient pas : c'est le serveur qui en juge. */
-const isLate = (app: AppView, j: Job) => j.state !== 'failed' && isBad(app, 'jobs', j.id);
+const isLate = (app: AppView, j: Job, now: number) =>
+  j.state !== 'failed' && j.state !== 'running' && Date.parse(j.nextAt ?? '') < now && isBad(app, 'jobs', j.id);
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -290,11 +291,11 @@ function jobItems(app: AppView, now: number): Item[] {
 }
 
 function jobItem(app: AppView, j: Job, rhythm: string | undefined, group: string, now: number): Item {
-  const late = isLate(app, j);
-  const bad = late || j.state === 'failed';
+  const late = isLate(app, j, now);
+  const bad = j.state === 'failed' || isBad(app, 'jobs', j.id);
   const point = app.points.find((p) => p.rubric === 'jobs' && p.key === j.id);
   const message = point?.why ?? j.detail ?? (j.state === 'unknown' ? UNKNOWN_JOB : undefined);
-  const state = late ? 'En retard' : JOB_STATE[j.state];
+  const state = late ? 'En retard' : bad && j.state !== 'failed' ? 'Trop longue' : JOB_STATE[j.state];
   // « Terminée » est le cas normal : répété sur chaque ligne, il cacherait les autres.
   const told = j.state === 'suspended' && j.detail;
   const sub = [bad || j.state !== 'ok' || !(rhythm ?? j.detail) ? (told ? '' : state) : '', told ? '' : rhythm, j.detail]
@@ -592,6 +593,40 @@ function healthItems(app: AppView, now: number): Item[] {
             ]
           : [{ label: 'Restauration testée', value: 'Pas indiqué' }]),
       ],
+    });
+  }
+  const startedAt = app.report?.startedAt;
+  if (startedAt) {
+    const bad = isBad(app, 'health', 'restarts');
+    out.push({
+      key: 'restarts',
+      title: 'Dernier démarrage',
+      sub: '',
+      value: capital(formatAgo(startedAt, now)),
+      bad,
+      about: 'Une appli qui redémarre sans raison manque souvent de mémoire, ou plante.',
+      ...(bad ? { message: whyOf(app, 'health', 'restarts') } : {}),
+      facts: [
+        { label: 'Démarrée', value: formatWhen(startedAt, now) },
+        { label: 'Redémarrages en 6 h', value: app.restarts ? String(app.restarts) : 'Aucun' },
+      ],
+    });
+  }
+  for (const [key, title, version] of [
+    ['java', 'Java', app.report?.runtime?.java],
+    ['springBoot', 'Spring Boot', app.report?.runtime?.springBoot],
+  ] as const) {
+    if (!version) continue;
+    const bad = isBad(app, 'health', `support:${key}`);
+    out.push({
+      key: `support:${key}`,
+      title,
+      sub: '',
+      value: version,
+      bad,
+      about: 'La version qui fait tourner l’appli. Vigie prévient avant la fin de ses mises à jour de sécurité.',
+      ...(bad ? { message: whyOf(app, 'health', `support:${key}`) } : {}),
+      facts: [{ label: 'Version', value: version }],
     });
   }
   return [...out, ...(app.report?.checks ?? []).map((c) => checkItem(app, c, now))];

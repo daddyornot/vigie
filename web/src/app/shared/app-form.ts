@@ -12,10 +12,10 @@ import {
 } from '@angular/core';
 import { applyEach, form, FormField, maxLength, pattern, required, submit, validate } from '@angular/forms/signals';
 import { COLORS, ENVS, ICONS, type AppInput, type AppView, type Color, type Env, type PlaceInput } from '@contract';
-import { Action, seen } from '../core/action';
-import { DashboardStore } from '../core/dashboard-store';
-import { ENV_NAME } from '../core/env';
-import { lookFor } from '../core/new-app';
+import { Action, seen } from '../core/state/action';
+import { DashboardStore } from '../core/state/dashboard-store';
+import { ENV_NAME } from '../core/reading/env';
+import { lookFor } from '../core/state/new-app';
 import { ActionButton } from './action-button';
 import { AppDisc } from './app-disc';
 import { EnvTag } from './env-tag';

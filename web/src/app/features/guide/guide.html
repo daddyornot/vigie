@@ -1,0 +1,167 @@
+@if (app()) {
+  <div class="stage"></div>
+}
+<div class="page">
+  @if (app(); as a) {
+    @if (point(); as p) {
+      <a class="text-link start" [routerLink]="['/applis', a.id, p.rubric]" [queryParams]="p.rubric === 'link' ? {} : { voir: p.key }"
+        >Revenir au détail</a
+      >
+      <div class="app-title">
+        <app-disc [app]="a" [live]="a" />
+        <div class="stack">
+          <h1>{{ p.title }}</h1>
+          <p class="muted">{{ name() }}</p>
+        </div>
+        <app-env-tag [env]="a.env" />
+      </div>
+
+      <div class="guide">
+        <section class="panel" aria-labelledby="guide-what">
+          <h2 id="guide-what">Ce qui se passe</h2>
+          <p>{{ p.why }}</p>
+          @if (begun()) {
+            <p class="muted">{{ begun() }}</p>
+          }
+          @if (clues().length) {
+            <h3>Juste avant</h3>
+            <ul class="clues">
+              @for (c of clues(); track $index) {
+                <li>
+                  <span>{{ c.text }}</span><small>{{ c.when }}</small>
+                </li>
+              }
+            </ul>
+            <p class="muted">Le moment correspond. Cela ne prouve pas que c’est la cause.</p>
+          }
+        </section>
+
+        @if (notes().length) {
+          <section class="panel" aria-labelledby="guide-notes">
+            <h2 id="guide-notes">La dernière fois</h2>
+            <ul class="clues">
+              @for (n of notes(); track n.id) {
+                <li>
+                  <span>{{ n.text }}</span><small>{{ n.when }}</small>
+                  <button type="button" class="button" (click)="forget(n.id)">
+                    Retirer<span class="sr-only"> la note : {{ n.text }}</span>
+                  </button>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+
+        @if (!solved()) {
+          <section class="panel" aria-labelledby="guide-how">
+            <h2 id="guide-how">Trouver la cause</h2>
+            @if (way().passed.length) {
+              <ol class="passed">
+                @for (s of way().passed; track s.step.question) {
+                  <li>
+                    <app-icon [name]="s.because ? 'eye' : 'check'" />
+                    <span class="stack">
+                      <span
+                        >{{ s.step.question }} <strong>{{ s.answer ? 'Oui' : 'Non' }}</strong></span
+                      >
+                      <small>{{ s.because ? 'Vu par Vigie. ' + s.because : 'Ta réponse.' }}</small>
+                    </span>
+                    <button type="button" class="button" (click)="correct(s)">
+                      Changer<span class="sr-only"> la réponse : {{ s.step.question }}</span>
+                    </button>
+                  </li>
+                }
+              </ol>
+            }
+            <div class="now" aria-live="polite">
+              @if (way().step; as s) {
+                <h3>{{ s.question }}</h3>
+                @if (s.hint) {
+                  <p>{{ s.hint }}</p>
+                }
+                <ng-container [ngTemplateOutlet]="help" [ngTemplateOutletContext]="{ $implicit: s }" />
+                <div class="actions">
+                  <button type="button" class="button primary" (click)="answer(s, true)">Oui</button>
+                  <button type="button" class="button primary" (click)="answer(s, false)">Non</button>
+                </div>
+              }
+              @if (way().advice; as s) {
+                <h3>À faire</h3>
+                <p>{{ s.advice }}</p>
+                <ng-container [ngTemplateOutlet]="help" [ngTemplateOutletContext]="{ $implicit: s }" />
+                @if (s.careful) {
+                  <p class="careful"><app-icon name="alert" />{{ s.careful }}</p>
+                }
+              }
+            </div>
+          </section>
+        }
+
+        <section class="panel" aria-labelledby="guide-done">
+          <h2 id="guide-done">C’est réglé ?</h2>
+          <p role="status">
+            @if (solved()) {
+              <app-status-line tone="good" text="Réglé : Vigie ne voit plus ce problème." />
+            } @else {
+              {{ verdict() }}
+            }
+          </p>
+          @if (!solved()) {
+            @if (server()) {
+              <p>Ce serveur envoie son état toutes les 5 minutes. Pour ne pas attendre :</p>
+              <app-command text="sudo vigie server" />
+            }
+            <app-action-button
+              class="start"
+              icon="refresh"
+              label="Vérifier maintenant"
+              busy="Nouvelles demandées…"
+              done="Vérifié"
+              [state]="checking.step()"
+              (click)="check()"
+            />
+          }
+          <form class="form" novalidate (submit)="save($event)">
+            <div>
+              <label for="guide-note">Ce qui a marché</label>
+              <input
+                #field
+                id="guide-note"
+                type="text"
+                autocomplete="off"
+                maxlength="300"
+                aria-describedby="guide-note-help"
+                [value]="note()"
+                (input)="note.set(field.value)"
+              />
+              <p id="guide-note-help">Pour toi, si cela revient. Sans nom ni mot de passe.</p>
+            </div>
+            <app-action-button type="submit" icon="check" label="Garder la note" done="Gardée" [state]="saving.step()" />
+            @if (failure()) {
+              <p role="alert">{{ failure() }}</p>
+            }
+          </form>
+        </section>
+      </div>
+    } @else {
+      <h1>Rien à régler ici</h1>
+      <p>Ce problème n’existe plus.</p>
+      <a class="button start" [routerLink]="['/applis', a.id]">Voir {{ a.name }}</a>
+    }
+  } @else {
+    <h1>Appli introuvable</h1>
+    <p>Elle a peut-être été retirée.</p>
+    <a class="button start" routerLink="/">Revenir à l’accueil</a>
+  }
+</div>
+
+<ng-template #help let-h>
+  @for (c of h.commands ?? []; track c) {
+    <app-command [text]="c" />
+  }
+  @if (h.link; as l) {
+    <a class="button start" [href]="l.url" target="_blank" rel="noreferrer"
+      ><app-icon name="open" />Ouvrir : {{ l.name }}<span class="sr-only"> (nouvel onglet)</span></a
+    >
+  }
+</ng-template>

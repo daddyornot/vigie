@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AppView } from '@contract';
-import { DashboardStore } from '../../core/dashboard-store';
-import { formatHour, formatNumber } from '../../core/format';
-import { activityLine } from '../../core/pace';
-import { newsLine, rubricsOf, statusLine, statusTone } from '../../core/rubrics';
+import { DashboardStore } from '../../core/state/dashboard-store';
+import { formatHour, formatNumber } from '../../core/reading/format';
+import { activityLine } from '../../core/reading/pace';
+import { newsLine, rubricsOf, statusLine, statusTone } from '../../core/reading/rubrics';
 import { AppDisc } from '../../shared/app-disc';
 import { AppLinks } from '../../shared/app-links';
 import { EnvTag } from '../../shared/env-tag';

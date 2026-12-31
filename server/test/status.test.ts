@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppView, Report } from '../../shared/contract.ts';
-import { pointsOf, statusOf } from '../src/domain/status.ts';
+import { pointsOf, statusOf, tooLong } from '../src/domain/status.ts';
+import { endings } from '../src/domain/support.ts';
 import { MIN, NOW } from './helpers.ts';
 
 const ago = (min: number) => new Date(NOW - min * MIN).toISOString();
@@ -18,6 +19,7 @@ function look(over: Partial<AppView> = {}, report: Partial<Report> = {}) {
     places: [],
     reminders: [],
     certificate: null,
+    restarts: 0,
     probe: { at: ago(1), ok: true, ms: 80 },
     report: { v: 1 as const, version: '1', ...report },
     ...over,
@@ -144,5 +146,31 @@ describe('état d’une appli', () => {
     expect(
       look({}, { features: [{ id: 'f', label: 'F', state: 'off' }], jobs: [{ id: 'j', label: 'J', state: 'suspended' }] }).status,
     ).toBe('ok');
+  });
+
+  it('remarque une tâche bien plus longue que d’habitude, en cours ou finie', () => {
+    const run = (min: number, durationMin?: number) => ({
+      at: ago(min),
+      state: 'ok' as const,
+      ...(durationMin === undefined ? {} : { durationMs: durationMin * MIN }),
+    });
+    const usual = [run(1500, 4), run(3000, 5), run(4500, 4)];
+    const job = (state: 'ok' | 'running', last: number, took?: number, before = usual) =>
+      tooLong({ id: 'j', label: 'J', state, runs: [{ ...run(last, took), state }, ...before] }, NOW);
+    expect(job('running', 10)).toBeNull();
+    expect(job('running', 60)).toBe('En cours depuis 1 h, contre 4 min d’habitude.');
+    expect(job('ok', 60, 12)).toBeNull();
+    expect(job('ok', 60, 40)).toBe('Le dernier passage a duré 40 min, contre 4 min d’habitude.');
+    expect(job('ok', 60, 40, usual.slice(1))).toBeNull();
+  });
+
+  it('prévient avant la fin des mises à jour d’une version, et se tait sur une version inconnue', () => {
+    const at = (day: string, runtime: Report['runtime']) => endings(runtime, Date.parse(day)).map((e) => [e.title, e.over]);
+    expect(at('2027-04-01', { springBoot: '4.1.2', java: '25' })).toEqual([]);
+    expect(at('2027-06-01', { springBoot: '4.1.2' })).toEqual([['Spring Boot 4.1 : bientôt plus de mises à jour', false]]);
+    expect(at('2027-07-31', { springBoot: '4.1.2' })).toMatchObject([[expect.anything(), false]]);
+    expect(at('2027-08-01', { springBoot: '4.1.2' })).toEqual([['Spring Boot 4.1 n’est plus mis à jour', true]]);
+    expect(at('2050-01-01', { springBoot: '9.9.0', java: '99' })).toEqual([]);
+    expect(at('2050-01-01', undefined)).toEqual([]);
   });
 });

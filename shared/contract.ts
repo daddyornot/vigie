@@ -86,6 +86,10 @@ export interface Metric {
 export interface Report {
   v: 1;
   version: string;
+  /** Quand l'appli a démarré. Vigie y voit les redémarrages. */
+  startedAt?: string;
+  /** Ce qui fait tourner l'appli. Vigie prévient avant la fin des mises à jour de sécurité. */
+  runtime?: { java?: string; springBoot?: string };
   checks?: Check[];
   backup?: Backup;
   jobs?: Job[];
@@ -169,6 +173,15 @@ export interface ProofView {
   note: string | null;
 }
 
+/** Ce qui a réglé un problème, gardé pour la prochaine fois. */
+export interface NoteView {
+  id: number;
+  /** La rubrique puis la clé du point, par exemple « jobs/factures ». */
+  item: string;
+  at: string;
+  text: string;
+}
+
 /** Ce que Vigie voit d'une adresse avant de la surveiller. */
 export type Look = { ok: true; url: string; name: string; ms: number; certificateTo: string | null } | { ok: false; why: string };
 
@@ -204,6 +217,8 @@ export interface AppView extends AppInput {
   reminders: ReminderView[];
   /** Ce qui a été fait, du plus récent au plus ancien. */
   proofs: ProofView[];
+  /** Ce qui a déjà réglé un problème, du plus récent au plus ancien. */
+  notes: NoteView[];
   status: AppStatus;
   points: Point[];
   report: Report | null;
@@ -218,6 +233,8 @@ export interface AppView extends AppInput {
   probe: { at: string; ok: boolean; ms: number } | null;
   /** Dates du certificat de l'adresse principale, `null` si Vigie n'a pas pu les lire. */
   certificate: { from: string; to: string } | null;
+  /** Redémarrages des 6 dernières heures, sans compter ceux d'une nouvelle version. */
+  restarts: number;
   /** Part des contrôles réussis sur 30 jours, entre 0 et 1. */
   uptime: number | null;
   outages: { from: string; to: string | null }[];

@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { Params, Router, RouterLink } from '@angular/router';
 import { Icon } from '../shared/icon';
-import { DashboardStore } from '../core/dashboard-store';
-import { labelOf } from '../core/env';
-import { fold } from '../core/format';
-import { linksOf } from '../core/links';
-import { itemsOf, rubricsOf } from '../core/rubrics';
+import { DashboardStore } from '../core/state/dashboard-store';
+import { labelOf } from '../core/reading/env';
+import { fold } from '../core/reading/format';
+import { linksOf } from '../core/reading/links';
+import { itemsOf, rubricsOf } from '../core/reading/rubrics';
 
 interface Hit {
   title: string;

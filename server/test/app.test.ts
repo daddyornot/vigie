@@ -35,7 +35,9 @@ async function freshD1(): Promise<Db> {
     'place',
     'reminder',
     'proof',
+    'note',
     'certificate',
+    'start',
     'log',
     'app',
   ];
@@ -111,6 +113,52 @@ describe.each([
     const [a] = await view();
     expect(a).toMatchObject({ status: 'ok', report: REPORT, reportAt: new Date(NOW).toISOString(), versions: [{ version: '1.0.0' }] });
     expect(a!.activity!.hours.at(-1)).toBe(3);
+  });
+
+  it('ne demande des nouvelles à une appli que si le propriétaire en veut', async () => {
+    const { key } = await add();
+    const wanted = async (k = key) => {
+      const r = await app.request('/ingest/report', { headers: { Authorization: `Bearer ${k}` } });
+      return r.status === 200 ? r.json<unknown>() : r.status;
+    };
+    await send(key);
+    now += MIN;
+    expect(await wanted()).toEqual({ send: false });
+    expect(await wanted('vigie_inconnue')).toBe(401);
+    expect((await call('POST', '/api/refresh', undefined, {})).status).toBe(403);
+    expect((await call('POST', '/api/refresh')).status).toBe(204);
+    expect(await wanted()).toEqual({ send: true });
+    now += 1000;
+    expect((await send(key)).status).toBe(204);
+    expect(await wanted()).toEqual({ send: false });
+    // Un rapport vient d'arriver : le suivant serait refusé, l'appli attend.
+    now += 1000;
+    await call('POST', '/api/refresh');
+    expect(await wanted()).toEqual({ send: false });
+    now += MIN;
+    expect(await wanted()).toEqual({ send: true });
+  });
+
+  it('compte les redémarrages, sans les mises en ligne ni les copies d’une même appli', async () => {
+    const { key } = await add();
+    const start = async (startedAt: number, version = '1.0.0') => {
+      now += 5 * MIN;
+      expect((await send(key, { v: 1, version, startedAt: new Date(startedAt).toISOString() })).status).toBe(204);
+      return (await view())[0]!;
+    };
+    expect((await start(NOW)).restarts).toBe(0);
+    expect((await start(NOW + MIN, '1.1.0')).restarts).toBe(0);
+    for (let i = 0; i < 3; i++) {
+      await start(NOW + 2 * MIN, '1.1.0');
+      expect((await start(NOW + 3 * MIN, '1.1.0')).restarts).toBe(2);
+    }
+    expect((await view())[0]!.points).toEqual([]);
+    const often = await start(NOW + 4 * MIN, '1.1.0');
+    expect(often.points).toMatchObject([{ rubric: 'health', key: 'restarts', weight: 2, title: 'Redémarre souvent' }]);
+    await start(NOW + 5 * MIN, '1.1.0');
+    expect((await journal()).filter((l) => l === 'Appli redémarrée')).toHaveLength(3);
+    now += 7 * 60 * MIN;
+    expect((await view())[0]).toMatchObject({ restarts: 0 });
   });
 
   it('garde les versions et les pannes d’une appli même si une autre en a beaucoup', async () => {
@@ -232,6 +280,19 @@ describe.each([
     expect((await send(key)).status).toBe(429);
     now += 5 * MIN;
     expect((await send(key, 'x'.repeat(200_000))).status).toBe(422);
+  });
+
+  it('ne dit pas en retard une tâche partie juste avant l’heure, mais le dit si elle s’arrête ensuite', async () => {
+    const { key } = await add();
+    const ago = (min: number) => new Date(NOW - min * MIN - 60).toISOString();
+    const job = { id: 'j', label: 'Purge', state: 'ok', lastAt: ago(0), nextAt: new Date(NOW).toISOString() };
+    const jobs = [{ ...job, runs: [0, 30, 60].map((min) => ({ at: ago(min), state: 'ok' })) }];
+    now += 27 * MIN;
+    await send(key, { ...REPORT, jobs });
+    expect((await view())[0]!.points).toEqual([]);
+    now += 20 * MIN;
+    await send(key, { ...REPORT, jobs });
+    expect((await view())[0]!.points.map((p) => p.title)).toEqual(['Purge']);
   });
 
   it('additionne l’activité par heure et retient les changements de version', async () => {
@@ -423,6 +484,30 @@ describe.each([
     expect((await view())[0]).toMatchObject({ status: 'waiting', probe: null, outages: [{ to: new Date(now).toISOString() }] });
   });
 
+  it('garde ce qui a marché, 5 notes par problème, et refuse une donnée personnelle', async () => {
+    const { id } = await add();
+    const path = `/api/apps/${id}/notes`;
+    for (let n = 1; n <= 6; n++) {
+      now += MIN;
+      expect((await call('POST', path, { item: 'jobs/factures', text: `Essai ${n}` })).status).toBe(201);
+    }
+    await call('POST', path, { item: 'health/check:disk', text: 'Images retirées' });
+    const notes = async () => (await view())[0]!.notes;
+    expect((await notes()).map((n) => n.text)).toEqual(['Images retirées', 'Essai 6', 'Essai 5', 'Essai 4', 'Essai 3', 'Essai 2']);
+    for (const bad of [
+      { item: 'jobs/factures', text: 'demander à lea@exemple.fr' },
+      { item: 'jobs/<b>', text: 'x' },
+      { item: 'jobs/factures', text: 'x'.repeat(301) },
+    ])
+      expect((await call('POST', path, bad)).status).toBe(400);
+    expect((await journal()).join()).not.toContain('Essai');
+    const first = (await notes())[0]!.id;
+    expect((await call('DELETE', `${path}/${first}`)).status).toBe(204);
+    expect((await call('DELETE', `${path}/${first}`)).status).toBe(404);
+    expect(await notes()).toHaveLength(5);
+    expect((await call('DELETE', `/api/apps/${id}`)).status).toBe(204);
+  });
+
   describe('notifications', () => {
     let sent: Message[], broken: boolean, channel: Notifier, key: string, id: string;
     const failing = { ...REPORT, jobs: [{ id: 'j', label: 'Factures', state: 'failed', failedStep: 'envoi' }] };
@@ -489,6 +574,36 @@ describe.each([
       expect(sent).toEqual([{ title: 'L’Étoile : réglé', body: 'Factures, après 15 min.', priority: 'low' }]);
       await pass();
       expect(sent).toEqual([]);
+    });
+
+    it('prévient tout de suite d’une tâche rare qui a raté, et une seule fois', async () => {
+      const job = (every: number) => ({
+        ...REPORT,
+        jobs: [
+          { id: 'j', label: 'Factures', state: 'failed', lastAt: new Date(now).toISOString(), nextAt: new Date(now + every).toISOString() },
+        ],
+      });
+      await pass(job(5 * MIN));
+      expect(sent).toEqual([]);
+      await pass();
+      const nightly = job(DAY);
+      await pass(nightly);
+      expect(sent).toMatchObject([{ title: 'L’Étoile : Factures' }]);
+      await pass(nightly);
+      expect(sent).toEqual([]);
+      await pass();
+      expect(sent).toMatchObject([{ title: 'L’Étoile : réglé' }]);
+    });
+
+    it('prévient dès le premier passage d’un accès nouveau au serveur, même s’il est effacé ensuite', async () => {
+      const access = (level: 'ok' | 'bad', value: string) => ({
+        ...REPORT,
+        checks: [{ id: 'access', label: 'Accès au serveur', level, value }],
+      });
+      await pass(access('bad', '1 nouvelle clé SSH'));
+      expect(sent).toMatchObject([{ title: 'L’Étoile : Accès au serveur' }]);
+      await pass(access('ok', 'Rien de nouveau'));
+      expect(sent).toMatchObject([{ title: 'L’Étoile : réglé' }]);
     });
 
     it('ne dit rien d’un problème passager ni d’un point mineur', async () => {

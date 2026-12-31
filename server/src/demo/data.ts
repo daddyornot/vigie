@@ -8,6 +8,8 @@ import type { Store } from '../store/store.ts';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+/** Le même pour tous les rapports : un démarrage qui change serait un redémarrage. */
+const STARTED = new Date(Date.now() - 9 * DAY).toISOString();
 
 /** Une tâche d'une longue liste : son rythme, ses 5 derniers passages et une durée qui varie un peu. */
 const routine = (now: number, id: string, label: string, every: number, ago: number, durationMs: number): Job => {
@@ -32,6 +34,7 @@ const boutique = (now: number): Report => {
   return {
     v: 1,
     version: '1.13.0',
+    startedAt: STARTED,
     activity: { label: 'pages vues', count: 6 },
     backup: {
       lastAt: at(47 * MIN),
@@ -328,6 +331,14 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
       await deliver(store, hash, { ...report, activity: { label: 'pages vues', count: visits(new Date(at).getUTCHours() + 1) } }, at);
     }
   }
+  const shop = alive.find((a) => a.report === boutique);
+  if (shop)
+    await store.addNote(
+      shop,
+      'jobs/reminders',
+      'La messagerie refusait trop d’envois à la fois. Relancée une heure après.',
+      now - 26 * DAY,
+    );
   const [first] = alive;
   if (first)
     for (let d = 3; d >= 0; d--) {

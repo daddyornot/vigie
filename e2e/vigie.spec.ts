@@ -27,6 +27,7 @@ test('aucun écran ne déborde en largeur', async ({ page }) => {
     '/applis/smash/reminders',
     '/applis/smash/health?voir=place:espace-d-exploitation',
     '/applis/la-boutique/jobs?voir=reminders',
+    '/applis/la-boutique/jobs/regler?voir=reminders',
     '/applis/la-boutique-2/jobs',
     '/applis/la-boutique-2/health?voir=check:disk',
   ]) {
@@ -253,6 +254,29 @@ test('annonce ce qui change entre deux actualisations, et l’œil suit', async 
   await expect(page.locator('.ring.unknown').first()).toBeVisible();
 });
 
+test('« Actualiser » demande des nouvelles aux applis, et dit qui est à jour', async ({ page }) => {
+  // Des rapports d'il y a deux minutes : sinon ils seraient déjà assez frais.
+  let asked = false;
+  await page.route('/api/refresh', (route) => ((asked = true), route.fulfill({ status: 204 })));
+  await page.route('/api/state', async (route) => {
+    const state = (await (await route.fetch()).json()) as State;
+    const at = Date.parse(state.now) - (asked ? 0 : 120_000);
+    for (const [i, a] of state.apps.filter((x) => x.reportAt).entries())
+      a.reportAt = new Date(i === 0 ? at : Date.parse(state.now) - 120_000).toISOString();
+    await route.fulfill({ json: state });
+  });
+  await page.reload();
+  const scope = page.locator('.scope');
+  await expect(scope).toContainText('Dernier rapport il y a 2 min');
+  await page.clock.install();
+  await page.getByRole('button', { name: 'Actualiser' }).click();
+  await expect(scope).toContainText('Nouvelles demandées à tes applis');
+  await page.clock.runFor(48_000);
+  await expect(scope).toContainText(/1 appli sur \d+ à jour\. Pas encore de réponse des autres/);
+  await page.clock.runFor(15_000);
+  await expect(scope).toContainText('Dernier rapport');
+});
+
 test('une carte repliée n’est plus atteignable au clavier', async ({ page }) => {
   const card = page.locator('.card').first();
   await expect(card.locator('.rubric').first()).toBeHidden();
@@ -418,4 +442,25 @@ test('une longue liste de tâches se range par rythme et se filtre', async ({ pa
   await expect(page.getByText('Rien ne correspond.')).toBeVisible();
   await page.getByLabel('Rubriques').getByRole('link', { name: 'Santé' }).click();
   await expect(page.locator('.row').first()).toBeVisible();
+});
+
+test('un guide mène du problème à la note gardée pour la prochaine fois', async ({ page }) => {
+  await page.goto('/applis/la-boutique/jobs?voir=reminders');
+  await page.getByRole('link', { name: 'Comprendre et régler' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Rappels de rendez-vous');
+  await expect(page.locator('.clues > li > span').filter({ hasText: 'La messagerie refusait' })).toBeVisible();
+  await expect(page.getByText('Vu par Vigie. Le passage d’avant avait réussi.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Peut-on la relancer sans risque ?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Oui', exact: true }).click();
+  await expect(page.getByText('Relance-la maintenant')).toBeVisible();
+  await page.getByRole('button', { name: 'Changer la réponse : Peut-on la relancer sans risque ?' }).click();
+  await page.getByRole('button', { name: 'Non', exact: true }).click();
+  await expect(page.getByText('Attends son prochain passage')).toBeVisible();
+
+  const text = `Relancée le soir, projet ${test.info().project.name}`;
+  await page.getByLabel('Ce qui a marché').fill(text);
+  await page.getByRole('button', { name: 'Garder la note' }).click();
+  await expect(page.locator('.clues > li > span').filter({ hasText: text })).toBeVisible();
+  await page.getByRole('button', { name: `Retirer la note : ${text}` }).click();
+  await expect(page.locator('.clues > li > span').filter({ hasText: text })).toBeHidden();
 });

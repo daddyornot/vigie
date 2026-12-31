@@ -47,6 +47,7 @@ const MAX_PLACES = 10;
 const BAD_INPUT = 'Vérifie les noms et les adresses : une adresse commence par https:// et ne sert qu’une fois.';
 const BAD_REMINDER = 'Vérifie le rappel : un titre sans donnée personnelle, un rythme et une date.';
 const BAD_NOTE = 'La note ne doit contenir aucune donnée personnelle, et tenir en 200 caractères.';
+const BAD_SOLUTION = 'La note ne doit contenir aucune donnée personnelle, et tenir en 300 caractères.';
 const address = z.url({ protocol: /^https$/ }).max(300);
 const appInput: z.ZodType<AppInput> = z.strictObject({
   name: z.string().trim().min(1).max(40),
@@ -74,6 +75,8 @@ const deviceInput = z.strictObject({
   auth: z.string().regex(/^[\w-]{22}$/),
 });
 const lookInput = z.strictObject({ url: address });
+/** « rubrique/clé » du point : la clé vient d'un identifiant de rapport, parfois précédé de « check: ». */
+const noteInput = z.strictObject({ item: z.string().regex(/^[a-z]{1,20}\/[a-zA-Z0-9_.:-]{1,100}$/), text: text(300) });
 const doneInput = z.strictObject({ note: text(200).nullable() });
 
 function parsed(body: string): unknown {
@@ -145,6 +148,17 @@ export function createApp(deps: Deps): Hono {
     return c.body(null, 204);
   });
 
+  /**
+   * L'appli demande si Vigie veut des nouvelles tout de suite. La réponse est oui ou non, rien d'autre : Vigie ne peut
+   * rien lui faire faire que d'envoyer son propre rapport, et n'a jamais besoin de la joindre.
+   */
+  app.get('/ingest/report', async (c) => {
+    const key = keyFrom(c.req.header('Authorization'));
+    const sender = key && (await store.sender(await hashKey(key)));
+    if (!sender) return c.json({ error: 'Clé inconnue ou révoquée.' }, 401);
+    return c.json({ send: sender.askedAt > sender.lastAt && now() - sender.lastAt >= MIN_GAP });
+  });
+
   // ---------- Écran : réservé au propriétaire ----------
 
   app.use('/api/*', async (c, next) => {
@@ -155,6 +169,11 @@ export function createApp(deps: Deps): Hono {
   });
 
   app.get('/api/state', async (c) => c.json(await store.state(now())));
+  /** Demande des nouvelles à toutes les applis. Chacune répond quand elle vient voir. */
+  app.post('/api/refresh', async (c) => {
+    await store.ask(now());
+    return c.body(null, 204);
+  });
   app.get('/api/journal', async (c) => c.json(await store.journal(c.req.query('appli'))));
 
   app.get('/api/apps/:id/history', async (c) => {
@@ -277,6 +296,21 @@ export function createApp(deps: Deps): Hono {
     const found = await store.find(c.req.param('id'));
     const id = Number(c.req.param('proof'));
     return found && Number.isSafeInteger(id) && (await store.removeProof(found, id, now())) ? c.body(null, 204) : c.notFound();
+  });
+
+  app.post('/api/apps/:id/notes', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    const input = noteInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_SOLUTION }, 400);
+    await store.addNote(found, input.data.item, input.data.text, now());
+    return c.body(null, 201);
+  });
+
+  app.delete('/api/apps/:id/notes/:note', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    const id = Number(c.req.param('note'));
+    return found && Number.isSafeInteger(id) && (await store.removeNote(found.id, id)) ? c.body(null, 204) : c.notFound();
   });
 
   app.post('/api/apps/:id/reminders/:reminder/later', async (c) => {

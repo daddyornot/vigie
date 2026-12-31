@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
@@ -24,6 +25,8 @@ import io.github.daddyornot.vigie.VigieReport.JobState;
 final class BatchSource implements Part {
 
     private static final int RUNS = 5;
+    /** Spring Batch garde l'erreur entière : seul son type en sort, jamais son message. */
+    private static final Pattern CAUSE = Pattern.compile("(?:[\\w$]+\\.)*(\\w+)(?=[:\\s]|$)");
 
     private final Supplier<JobRepository> repository;
     /** Chaque batch de l'appli, avec le nom choisi pour lui ou {@code null}. */
@@ -91,7 +94,11 @@ final class BatchSource implements Part {
             steps.stream()
                     .filter(s -> s.getStatus() != BatchStatus.COMPLETED)
                     .max(Comparator.comparing(StepExecution::getId))
-                    .ifPresent(s -> job.failedStep(s.getStepName()));
+                    .ifPresent(s -> {
+                        job.failedStep(s.getStepName());
+                        var cause = CAUSE.matcher(s.getExitStatus().getExitDescription());
+                        if (last.getStatus() == BatchStatus.FAILED && cause.lookingAt()) job.cause(cause.group(1));
+                    });
         }
         job.runs(executions.stream().map(e -> VigieReport.run(instant(begin(e)), state(e), duration(e))).toList());
     }

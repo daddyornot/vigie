@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import type { AppView } from '@contract';
-import { linksOf } from '../core/links';
+import { linksOf } from '../core/reading/links';
 import { Icon } from './icon';
 
 /** Un bouton par adresse de l'appli : son site, son espace d'exploitation… */

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, linkedSignal } from '@angular/core';
-import { linePath, type Trend } from '../../core/trends';
+import { linePath, type Trend } from '../../core/reading/trends';
 
 @Component({
   selector: 'app-trend-chart',

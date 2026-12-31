@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
-import { DashboardStore } from '../../core/dashboard-store';
-import { ENV_NAME, labelOf, twinOf } from '../../core/env';
-import { fold } from '../../core/format';
-import { Kept } from '../../core/kept';
-import { itemsOf, newsLine, rubricsOf, sectionsOf, statusLine, statusTone, summaryOf } from '../../core/rubrics';
-import { fixLinkOf } from '../../core/links';
+import { DashboardStore } from '../../core/state/dashboard-store';
+import { ENV_NAME, labelOf, twinOf } from '../../core/reading/env';
+import { fold } from '../../core/reading/format';
+import { Kept } from '../../core/state/kept';
+import { itemsOf, newsLine, rubricsOf, sectionsOf, statusLine, statusTone, summaryOf } from '../../core/reading/rubrics';
+import { fixLinkOf } from '../../core/reading/links';
 import { AppDisc } from '../../shared/app-disc';
 import { AppLinks } from '../../shared/app-links';
 import { EnvTag } from '../../shared/env-tag';

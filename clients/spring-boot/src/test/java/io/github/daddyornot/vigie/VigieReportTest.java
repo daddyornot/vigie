@@ -53,6 +53,7 @@ class VigieReportTest {
         r.clientsLabel("Clubs").client("lac", "Club du Lac", Level.WARN, "Formule dépassée")
                 .note("7 équipes pour 6 incluses.").gauge("Équipes", 7, 6).fact("Formule", "Moyenne");
         r.activity("pages vues", 12);
+        r.runtime(25, "4.1.2");
         r.page(Page.JOBS, "/exploitation/taches").page(Page.CLIENTS, "/exploitation/clubs?tri=nom");
     }
 
@@ -123,6 +124,18 @@ class VigieReportTest {
     }
 
     @Test
+    void unPassagePartiUnPeuEnAvanceCompte() {
+        assertThat(next("2026-12-24T09:59:59.940Z", "0 */30 * * * *")).isEqualTo("2026-12-24T10:30:00Z");
+        assertThat(next("2026-12-24T10:00:00.010Z", "0 */30 * * * *")).isEqualTo("2026-12-24T10:30:00Z");
+        assertThat(next("2026-12-24T09:55:00Z", "0 */30 * * * *")).as("lancé à la main").isEqualTo("2026-12-24T10:00:00Z");
+        assertThat(next("2026-12-24T09:59:50Z", "*/10 * * * * *")).as("très fréquente").isEqualTo("2026-12-24T10:00:00Z");
+    }
+
+    private static Object next(String lastAt, String cron) {
+        return job(r -> r.job("a").state(JobState.OK).lastAt(Instant.parse(lastAt)).cron(cron, ZoneOffset.UTC)).get("nextAt");
+    }
+
+    @Test
     void uneTacheDontOnNeSaitRienEstInconnue() {
         assertThat(job(r -> r.job("a").label("Purge"))).containsEntry("state", "unknown");
     }
@@ -159,7 +172,7 @@ class VigieReportTest {
     @Test
     void compteLesRequetesDepuisLeRapportPrecedent() {
         var registry = new SimpleMeterRegistry();
-        var source = new RequestSource(() -> registry);
+        var source = new TrafficSource(() -> registry, new VigieProperties(null, null, null, null, null, null, null, null, null, null), java.time.Clock.systemUTC());
         assertThat(written(source)).as("appli sans page web").doesNotContainKey("activity");
         registry.timer("http.server.requests", "uri", "/api/clubs").record(Duration.ofMillis(5));
         registry.timer("http.server.requests", "uri", "/api/clubs").record(Duration.ofMillis(5));

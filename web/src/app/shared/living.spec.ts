@@ -1,8 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Action } from '../core/action';
-import { DashboardStore } from '../core/dashboard-store';
+import { Action } from '../core/state/action';
+import { DashboardStore } from '../core/state/dashboard-store';
 import { appView, NOW } from '../testing';
 import { ActionButton } from './action-button';
 import { AppDisc } from './app-disc';

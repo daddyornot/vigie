@@ -24,6 +24,18 @@ function message(app: AppView, one: string | undefined, many: string, lines: str
   };
 }
 
+/** En dessous, une tâche repasse vite : un raté isolé se corrige souvent seul, et l'annoncer à chaque fois lasserait. */
+const RARE = 55 * 60_000;
+
+/** Un intrus peut effacer ses traces avant le passage suivant. Le message, lui, est déjà parti. */
+const INTRUSION = 'check:access';
+
+function isFact(app: AppView, p: Point): boolean {
+  if (p.rubric === 'health' && p.key === INTRUSION) return true;
+  const job = p.rubric === 'jobs' ? [...(app.report?.jobs ?? []), ...app.scripts].find((j) => j.id === p.key) : undefined;
+  return job?.state === 'failed' && !!job.lastAt && !!job.nextAt && Date.parse(job.nextAt) - Date.parse(job.lastAt) >= RARE;
+}
+
 const raised = (app: AppView, points: Point[]): Message =>
   message(
     app,
@@ -44,7 +56,8 @@ const solved = (app: AppView, alerts: Alert[], now: number): Message =>
 
 /**
  * Prévient une fois quand un point apparaît, une fois quand il est réglé. Un point doit être vu à deux passages de suite :
- * un redémarrage ou une coupure de quelques secondes ne réveille personne. Un seul message par appli et par passage.
+ * un redémarrage ou une coupure de quelques secondes ne réveille personne. Une tâche rare qui a raté ou un accès
+ * nouveau au serveur, eux, sont des faits : le passage suivant ne dirait rien de plus. Un seul message par appli et par passage.
  *
  * Rend `false` si un message n'est parti sur aucun canal. Il sera retenté au passage suivant.
  */
@@ -65,7 +78,18 @@ export async function announce(store: Store, channels: readonly Notifier[], now:
     const current = new Map(app.points.filter((p) => p.weight >= MIN_WEIGHT).map((p) => [keyOf(p), p]));
     const known = alerts.filter((a) => a.appId === app.id);
 
-    const confirmed = known.flatMap((a) => (a.announced ? [] : (current.get(a.key) ?? []))).sort((x, y) => y.weight - x.weight);
+    const seen = new Set(known.map((a) => a.key));
+    const fresh = [...current].filter(([key]) => !seen.has(key));
+    await store.watch(
+      app.id,
+      fresh.map(([key, p]) => ({ key, title: p.title })),
+      now,
+    );
+
+    const confirmed = [
+      ...known.flatMap((a) => (a.announced ? [] : (current.get(a.key) ?? []))),
+      ...fresh.flatMap(([, p]) => (isFact(app, p) ? p : [])),
+    ].sort((x, y) => y.weight - x.weight);
     if (confirmed.length && (await sent(raised(app, confirmed)))) await store.announced(app.id, confirmed.map(keyOf), now);
 
     const gone = known.filter((a) => !current.has(a.key));
@@ -74,13 +98,6 @@ export async function announce(store: Store, channels: readonly Notifier[], now:
     await store.forget(
       app.id,
       (told ? gone : gone.filter((a) => !a.announced)).map((a) => a.key),
-    );
-
-    const seen = new Set(known.map((a) => a.key));
-    await store.watch(
-      app.id,
-      [...current].filter(([key]) => !seen.has(key)).map(([key, p]) => ({ key, title: p.title })),
-      now,
     );
   }
   return allSent;

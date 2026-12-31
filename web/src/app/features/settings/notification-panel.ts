@@ -2,7 +2,7 @@ import { HttpClient, httpResource } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import type { Delivery, Notifications } from '@contract';
 import { firstValueFrom } from 'rxjs';
-import { Action } from '../../core/action';
+import { Action } from '../../core/state/action';
 import { ActionButton } from '../../shared/action-button';
 import { StatusLine } from '../../shared/status-line';
 import { DevicePanel } from './device-panel';

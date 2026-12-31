@@ -1,8 +1,8 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DOCUMENT, inject, input, isDevMode, output, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { Action } from '../../core/action';
-import { Installed } from '../../core/installed';
+import { Action } from '../../core/state/action';
+import { Installed } from '../../core/device/installed';
 import { ActionButton } from '../../shared/action-button';
 import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';

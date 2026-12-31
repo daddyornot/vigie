@@ -1,5 +1,5 @@
 import type { Point } from '@contract';
-import { appView } from '../testing';
+import { appView } from '../../testing';
 import { newsBetween } from './news';
 
 const point = (title: string): Point => ({ appId: 'phare', rubric: 'health', key: title, title, why: '', weight: 1 });

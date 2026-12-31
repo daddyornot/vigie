@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { Action } from '../core/action';
+import { Action } from '../core/state/action';
 import { ActionButton } from './action-button';
 
 /** Montre une nouvelle clé, une seule fois, prête à coller. Elle n'est enregistrée nulle part ici. */

@@ -5,9 +5,9 @@ import { provideRouter, Router, withComponentInputBinding } from '@angular/route
 import type { AppView, MonthView } from '@contract';
 import { App } from './app';
 import { routes } from './app.routes';
-import { DashboardStore } from './core/dashboard-store';
-import { formatTime } from './core/format';
-import { askForPlainRefusal } from './core/session';
+import { DashboardStore } from './core/state/dashboard-store';
+import { formatTime } from './core/reading/format';
+import { askForPlainRefusal } from './core/state/session';
 import { appView, NOW } from './testing';
 
 describe('Vigie', () => {

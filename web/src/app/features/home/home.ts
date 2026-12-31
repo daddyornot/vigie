@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ENVS, type AppStatus } from '@contract';
-import { Reload } from '../../core/action';
-import { DashboardStore } from '../../core/dashboard-store';
-import { ENV_NAME, labelOf } from '../../core/env';
-import { plural } from '../../core/format';
-import { upcomingOf } from '../../core/reminders';
-import { headline } from '../../core/rubrics';
+import { Reload } from '../../core/state/action';
+import { DashboardStore } from '../../core/state/dashboard-store';
+import { ENV_NAME, labelOf } from '../../core/reading/env';
+import { plural } from '../../core/reading/format';
+import { upcomingOf } from '../../core/reading/reminders';
+import { headline } from '../../core/reading/rubrics';
 import { ActionButton } from '../../shared/action-button';
 import { AppDisc } from '../../shared/app-disc';
 import { Eye, type Look } from '../../shared/eye';
@@ -41,6 +41,13 @@ export class Home {
   protected readonly refresh = new Reload(this.store);
   /** Ce que le titre couvre, et de quand datent les nouvelles. */
   protected readonly scope = computed(() => {
+    const asked = this.store.asked();
+    if (asked?.step === 'waiting') return 'Nouvelles demandées à tes applis. Réponse en moins d’une minute.';
+    if (asked?.step === 'failed') return 'La demande n’est pas partie. Réessaie dans un instant.';
+    if (asked?.total)
+      return asked.answered === asked.total
+        ? 'Toutes tes applis sont à jour.'
+        : `${plural(asked.answered, 'appli', 'applis')} sur ${asked.total} à jour. Pas encore de réponse des autres.`;
     const apps = this.store.apps();
     const latest = apps
       .flatMap((a) => a.reportAt ?? [])
@@ -51,6 +58,11 @@ export class Home {
     const where = touched ? `${touched} ${touched > 1 ? 'applis concernées' : 'appli concernée'} sur ${apps.length}. ` : '';
     return `${where}Dernier rapport ${this.store.since(latest)}.`;
   });
+  protected ask(): void {
+    this.refresh.ask();
+    void this.store.askNews();
+  }
+
   protected readonly urgent = computed(() => this.store.points().slice(0, SHOWN));
   protected readonly more = computed(() => {
     const n = this.store.points().length;

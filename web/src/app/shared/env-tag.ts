@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import type { Env } from '@contract';
-import { ENV_NAME } from '../core/env';
+import { ENV_NAME } from '../core/reading/env';
 import { Icon } from './icon';
 
 /** L'environnement d'une appli, en toutes lettres. */

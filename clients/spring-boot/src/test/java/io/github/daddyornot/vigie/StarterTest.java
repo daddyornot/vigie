@@ -98,6 +98,8 @@ class StarterTest {
         repository.update(abandoned);
         waitFor(() -> app.getBean(Taches.class).nettoyages > 0 && app.getBean(Taches.class).casses > 0);
 
+        assertThat(app.getBean(BatchFailures.class).names()).as("noté sans relire la base").containsExactly("rappels");
+
         // Le premier envoi a lieu 10 secondes après le démarrage.
         var sent = RECEIVED.poll(20, TimeUnit.SECONDS);
         assertThat(sent).isNotNull();
@@ -132,12 +134,36 @@ class StarterTest {
         assertThat(one(json, "checks", "db", "label")).isEqualTo("Base de données");
         assertThat(one(json, "checks", "partenaire", "level")).isEqualTo("bad");
         assertThat(one(json, "metrics", "disk", "unit")).isEqualTo("percent");
+        assertThat(JsonPath.<String>read(json, "$.startedAt")).isNotNull();
+        assertThat(one(json, "checks", "connections", "value").toString()).as("lu sur la vraie base").matches("\\d+ prises? sur 10");
+        assertThat(((Number) one(json, "metrics", "log-errors", "value")).intValue()).as("les tâches en échec").isPositive();
         assertThat(((Number) one(json, "metrics", "Clubs.count", "value")).intValue()).as("repository").isEqualTo(1);
         assertThat(((Number) one(json, "metrics", "equipes", "value")).intValue()).isEqualTo(4);
         assertThat(one(json, "features", "Metier.tournois", "state")).isEqualTo("off");
         assertThat(one(json, "checks", "Metier.paiements", "level")).as("une exception vaut non").isEqualTo("bad");
         assertThat(one(json, "checks", "vigie:report", "value")).isEqualTo("Partie illisible : Metier.impossible");
-        assertThat(json).as("aucun message d'erreur brut").doesNotContain("Léa", "Exception");
+        assertThat(json).as("aucun message d'erreur brut").doesNotContain("Léa", "refusé pour");
+        assertThat(one(json, "jobs", "rappels", "detail")).isEqualTo("Arrêt à l’étape « envoi » : IllegalStateException");
+        assertThat(one(json, "jobs", "Taches.casser", "detail")).isEqualTo("La dernière exécution a échoué : IllegalStateException");
+        assertThat(JsonPath.<String>read(json, "$.runtime.springBoot")).matches("\\d+\\.\\d+\\.\\d+.*");
+        assertThat(one(json, "checks", "background", "value")).isEqualTo("Rien en attente");
+        assertThat(json).as("pas de connexion vue : ne pas dire « 0 refus »").doesNotContain("Connexions refusées");
+    }
+
+    @Test
+    void compteLesMotsDePasseRefusesMaisPasLesJetonsPerimes() {
+        var refused = new RefusedPasswords();
+        var who = new org.springframework.security.authentication.TestingAuthenticationToken("lea", "x");
+        class InvalidBearerTokenException extends org.springframework.security.core.AuthenticationException {
+            InvalidBearerTokenException() {
+                super("périmé");
+            }
+        }
+        refused.onApplicationEvent(new org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent(
+                who, new org.springframework.security.authentication.BadCredentialsException("non")));
+        refused.onApplicationEvent(new org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent(
+                who, new InvalidBearerTokenException()));
+        assertThat(refused.count()).isEqualTo(1);
     }
 
     @Test
@@ -159,11 +185,11 @@ class StarterTest {
     @Test
     void sansCleNiHttpsRienNePart() {
         for (var properties : List.of(
-                new VigieProperties("https://vigie.example", " ", null, null, null, null, null),
-                new VigieProperties("http://vigie.example", "cle", null, null, null, null, null),
-                new VigieProperties(null, "cle", null, null, null, null, null),
-                new VigieProperties("pas une adresse", "cle", null, null, null, null, null))) {
-            var sender = new VigieSender(properties, null);
+                new VigieProperties("https://vigie.example", " ", null, null, null, null, null, null, null, null),
+                new VigieProperties("http://vigie.example", "cle", null, null, null, null, null, null, null, null),
+                new VigieProperties(null, "cle", null, null, null, null, null, null, null, null),
+                new VigieProperties("pas une adresse", "cle", null, null, null, null, null, null, null, null))) {
+            var sender = new VigieSender(properties, null, Set::of);
             sender.start();
             assertThat(sender.isRunning()).isFalse();
         }
@@ -179,9 +205,9 @@ class StarterTest {
             e.close();
         });
         other.start();
-        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null);
+        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null, null, null, null);
         var writer = new ReportWriter("1", java.time.Instant.now(), List::of, java.util.Set.of());
-        var sender = new VigieSender(properties, writer, Duration.ZERO, Duration.ofMillis(50));
+        var sender = new VigieSender(properties, writer, Set::of, Duration.ZERO, Duration.ofMillis(50), Duration.ofHours(1));
         sender.start();
         try {
             for (int i = 0; i < 3; i++) assertThat(refusals.poll(5, TimeUnit.SECONDS)).isNotNull();
@@ -190,6 +216,60 @@ class StarterTest {
             other.stop(0);
         }
         assertThat(sender.isRunning()).isFalse();
+    }
+
+    @Test
+    void envoieToutDeSuiteQuandVigieLeDemande() throws Exception {
+        var asks = new LinkedBlockingQueue<String>(List.of("{\"send\":false}", "<html>", "{\"send\":true}"));
+        var seen = new LinkedBlockingQueue<String>();
+        var other = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        other.createContext("/", e -> {
+            seen.add(e.getRequestMethod() + " " + e.getRequestHeaders().getFirst("Authorization"));
+            var answer = "GET".equals(e.getRequestMethod()) ? asks.poll() : null;
+            var body = answer == null ? new byte[0] : answer.getBytes();
+            e.sendResponseHeaders(answer == null ? 404 : 200, body.length == 0 ? -1 : body.length);
+            e.getResponseBody().write(body);
+            e.close();
+        });
+        other.start();
+        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null, null, null, null);
+        var writer = new ReportWriter("1", Instant.now(), List::of, Set.of());
+        var sender = new VigieSender(properties, writer, Set::of, Duration.ZERO, Duration.ofHours(1), Duration.ofMillis(50));
+        sender.start();
+        try {
+            for (var expected : List.of("POST", "GET", "GET", "GET", "POST", "GET", "GET"))
+                assertThat(seen.poll(5, TimeUnit.SECONDS)).isEqualTo(expected + " Bearer cle");
+        } finally {
+            sender.stop();
+            other.stop(0);
+        }
+    }
+
+    @Test
+    void envoieToutDeSuiteQuandUneTacheEchoue() throws Exception {
+        var posts = new LinkedBlockingQueue<Integer>();
+        var other = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        other.createContext("/", e -> {
+            if ("POST".equals(e.getRequestMethod())) posts.add(1);
+            e.sendResponseHeaders(404, -1);
+            e.close();
+        });
+        other.start();
+        var failing = new java.util.concurrent.CopyOnWriteArraySet<String>(Set.of("ancienne"));
+        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null, null, null, null);
+        var writer = new ReportWriter("1", Instant.now(), List::of, Set.of());
+        var sender = new VigieSender(properties, writer, () -> failing, Duration.ZERO, Duration.ofHours(1), Duration.ofMillis(50));
+        sender.start();
+        try {
+            assertThat(posts.poll(5, TimeUnit.SECONDS)).as("premier rapport").isNotNull();
+            assertThat(posts.poll(400, TimeUnit.MILLISECONDS)).as("déjà dit").isNull();
+            failing.add("factures");
+            assertThat(posts.poll(5, TimeUnit.SECONDS)).isNotNull();
+            assertThat(posts.poll(400, TimeUnit.MILLISECONDS)).as("une seule fois").isNull();
+        } finally {
+            sender.stop();
+            other.stop(0);
+        }
     }
 
     private static Object one(String json, String list, String id, String field) {
