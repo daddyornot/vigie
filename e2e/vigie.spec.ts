@@ -257,6 +257,17 @@ test('une carte repliée n’est plus atteignable au clavier', async ({ page }) 
   await expect(card.locator('.fold')).toHaveAttribute('inert', '');
 });
 
+test('ouvrir une carte ne déplace ni son titre ni ses voisines sur le côté', async ({ page }) => {
+  const heads = page.locator('.card .card-top');
+  await expect(heads.first()).toBeVisible();
+  const places = () => heads.evaluateAll((all) => all.map((e) => [e.getBoundingClientRect().left, e.clientWidth, e.clientHeight]));
+  const before = await places();
+  expect(new Set(before.map(([left]) => left)).size).toBe(1);
+  await page.locator('.card-head').first().click();
+  await expect(page.locator('.card').first().locator('.rubric').first()).toBeVisible();
+  expect(await places()).toEqual(before);
+});
+
 test('un essai de notification montre l’envoi, puis la réussite ou l’échec', async ({ page }) => {
   await page.goto('/reglages');
   const button = page.locator('app-notification-panel app-action-button').first();

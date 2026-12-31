@@ -9,15 +9,20 @@
       <app-icon class="chevron" name="chevron" />
     </button>
   </h2>
+  <div class="card-state">
+    @if (app().env === 'staging') {
+      <app-env-tag env="staging" />
+    }
+    <app-status-line [tone]="tone()" [text]="status()" />
+    @if (app().status === 'waiting') {
+      <a class="text-link" [routerLink]="['/applis', app().id, 'link']">Brancher cette appli</a>
+    }
+  </div>
   @if (main(); as l) {
     <a class="button open-app" [href]="l.url" target="_blank" rel="noreferrer"
       ><app-icon name="open" />Ouvrir<span class="sr-only"> {{ app().name }}, {{ l.name }} (nouvel onglet)</span></a
     >
   }
-  @if (app().env === 'staging') {
-    <app-env-tag env="staging" />
-  }
-  <app-status-line [tone]="tone()" [text]="status()" />
 </div>
 
 <app-fold [open]="open()">
@@ -58,6 +63,3 @@
   </ul>
   <app-links [app]="app()" />
 </app-fold>
-@if (app().status === 'waiting') {
-  <a class="text-link" [routerLink]="['/applis', app().id, 'link']">Brancher cette appli</a>
-}

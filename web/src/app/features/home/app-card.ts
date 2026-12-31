@@ -57,7 +57,7 @@ export class AppCard {
         height: (h / top) * 100,
         text: `${i === last ? 'Heure en cours' : `Vers ${hourAt(i)}`} : ${formatNumber(h)} ${a.label}`,
       })),
-      ticks: [hourAt(0), hourAt(6), hourAt(12), hourAt(18), 'maintenant'],
+      ticks: [hourAt(0), hourAt(6), hourAt(12), hourAt(18)],
     };
   });
 }

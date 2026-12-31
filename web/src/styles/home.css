@@ -46,17 +46,13 @@
   line-height: 1.25;
 }
 
+/* Une appli par ligne : en ouvrir une pousse les suivantes, sans vide à côté ni rien qui change de place. */
 .cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
+  gap: 10px;
 }
 .card {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding: 18px 22px;
+  padding: 16px 22px;
   border-radius: 32px;
   background: var(--tint);
 }
@@ -83,45 +79,37 @@
   gap: 9px;
   padding: 0 8px;
 }
-.card.open {
-  padding: 26px 28px 20px;
-}
-.card:has(> .fold) {
-  gap: 0;
-}
-.card .fold-in > :first-child {
-  padding-top: 22px;
-}
 .card :is(app-links .button, .open-app) {
   background: var(--surface);
+}
+/* Ouverte : l'activité à gauche, les rubriques à droite sur deux colonnes, les adresses dessous. */
+.card .fold-in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0 40px;
+}
+.card .fold-in > :is(.chart, .rubrics) {
+  padding-top: 20px;
+}
+.card .fold-in > app-links,
+.card .rubrics:first-child {
+  grid-column: 1 / -1;
 }
 .card app-links:not(:empty) {
   padding: 14px 0 6px;
 }
-.card .rubrics {
-  padding-top: 18px;
-}
-.card .text-link {
-  align-self: flex-start;
-  margin: 0 0 -6px 90px;
-}
-/* Le nom et « Ouvrir » d'abord, l'état en dessous : le nom garde sa place. */
+/* Mêmes colonnes sur chaque ligne, avec ou sans « Ouvrir » : les états se lisent de haut en bas. */
 .card-top {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 114px;
   align-items: center;
   gap: 8px 14px;
 }
-.card-top .card-title {
-  flex: 1 0 calc(100% - 140px);
-  max-width: 100%;
-  min-width: 0;
-}
-.card-top > :is(.env-tag, .status) {
-  margin-left: 90px;
-}
-.card-top > .env-tag + .status {
-  margin-left: 0;
+.card-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
 }
 .card-top .card-head {
   align-items: center;
@@ -147,9 +135,6 @@
 .card-head strong {
   font-size: 20px;
   line-height: 1.15;
-}
-.card.open .card-head strong {
-  font-size: 26px;
 }
 .card-head .chevron {
   transition: transform 0.2s;
@@ -206,18 +191,15 @@
 .chart .axis span:nth-child(4) {
   grid-column: 19;
 }
-.chart .axis span:nth-child(5) {
-  grid-column: 20 / -1;
-  width: auto;
-  text-align: right;
-}
 .chart figcaption {
   padding-top: 6px;
 }
 
 .rubrics {
   display: grid;
-  gap: 2px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 2px 12px;
   margin: 0 -12px;
 }
 .rubric {
@@ -231,7 +213,17 @@
 .rubric .label {
   flex: 1;
 }
+/* La valeur reste entière ; c'est la précision qui se raccourcit. */
 .rubric small {
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rubric strong {
+  flex-shrink: 0;
+  max-width: 70%;
   text-align: right;
 }
 .rubric.alert {
@@ -248,9 +240,8 @@
   }
 }
 @media (max-width: 1100px) {
-  /* Pas la place à côté de « 18 h » : la barre en creux suffit. */
-  .chart .axis span:nth-child(5) {
-    display: none;
+  .card .fold-in {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 900px) {
@@ -262,45 +253,24 @@
   .urgent > .text-link {
     margin-left: 10px;
   }
-  .cards {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-  .card,
-  .card.open {
+  .card {
     padding: 16px 18px;
     border-radius: 26px;
   }
-  .card .text-link {
-    margin-left: 59px;
-  }
   .card-top {
-    display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
   }
-  .card-top > * {
-    grid-column: 1 / -1;
-  }
-  .card-top > .card-title {
-    grid-column: 1;
-  }
-  .card-top > .open-app {
-    grid-column: 2;
+  .card-state {
+    grid-area: 2 / 1 / auto / -1;
+    margin-left: 59px;
   }
   .card-top .chevron {
     order: 0;
   }
-  .card-top > :is(.env-tag, .status, .env-tag + .status) {
-    margin-left: 59px;
-  }
-  .card-top .env-tag {
-    align-self: flex-start;
+  .rubrics {
+    grid-template-columns: minmax(0, 1fr);
   }
   .rubric small {
     display: none;
-  }
-  .card.open .card-head strong {
-    font-size: 23px;
   }
 }
