@@ -1,4 +1,5 @@
 import { dueAt } from './reminder.ts';
+import { STARTING } from './server.ts';
 import { endings } from './support.ts';
 import type { Forecast } from './forecast.ts';
 import type { AppStatus, AppView, Backup, Job, Point } from '../../../shared/contract.ts';
@@ -27,6 +28,7 @@ type Facts = Pick<
   | 'reminders'
   | 'certificate'
   | 'restarts'
+  | 'server'
 >;
 
 /** Assez pour ne pas confondre avec une ou deux relances à la main. */
@@ -154,7 +156,16 @@ export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Poi
   const r = a.report;
   if (r) {
     if (a.restarts >= MANY_RESTARTS)
-      add(2, 'health', 'restarts', 'Redémarre souvent', `${a.restarts} redémarrages en 6 h, sans nouvelle version.`);
+      add(2, 'health', 'restarts', 'Redémarre souvent', `${a.restarts} redémarrages en 6 h${a.server ? '' : ', sans nouvelle version'}.`);
+    const update = a.server?.update;
+    if (update)
+      add(
+        update.security ? 2 : 1,
+        'health',
+        'script',
+        update.security ? 'Correctif de sécurité pour le script' : 'Script à mettre à jour',
+        `${a.server?.script ? `Version ${a.server.script}` : 'Version sans numéro, donc ancienne'}. La ${update.version} est sortie.`,
+      );
     for (const e of endings(r.runtime, now)) add(e.over ? 2 : 1, 'health', e.key, e.title, e.why);
     const b = r.backup;
     if (b) {
@@ -172,7 +183,12 @@ export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Poi
       if (b.restoreOk === false)
         add(2, 'health', 'backup', 'Test de restauration raté', 'La dernière sauvegarde testée n’a pas pu être restaurée.');
     }
-    for (const c of r.checks ?? []) if (c.level !== 'ok') add(c.level === 'bad' ? 2 : 1, 'health', `check:${c.id}`, c.label, c.value);
+    for (const c of r.checks ?? []) {
+      const key = `check:${c.id}`;
+      // Juste après un redémarrage, ce qui n'est pas encore reparti n'est pas une panne.
+      const starting = a.server?.boot && !a.server.boot.over && STARTING.includes(key);
+      if (c.level !== 'ok') add(c.level === 'bad' && !starting ? 2 : 1, 'health', key, c.label, c.value);
+    }
     for (const f of forecasts) {
       // Déjà presque plein : le contrôle le dit, une prévision n'apprendrait rien.
       if (f.days > FULL_LATER || r.checks?.some((c) => c.id === f.id && c.level === 'bad')) continue;

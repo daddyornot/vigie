@@ -4,13 +4,18 @@
 # Il ne faut que curl. Guide : https://github.com/daddyornot/vigie/blob/main/docs/serveur.md
 set -u
 
+# À changer avec CHANGELOG.md, juste à côté.
+VERSION=1.0.0
+
 ETC="${VIGIE_ENV_FILE:-/etc/vigie.env}"
 
-# Ce que le script retient d'un passage à l'autre : ports, accès et connexions connus, mises à jour en attente, données envoyées.
+# Ce que le script retient d'un passage à l'autre : ports, accès, connexions et conteneurs connus, dernier démarrage,
+# mises à jour en attente, données envoyées.
 STATE="${VIGIE_STATE_DIR:-/var/lib/vigie}"
 APT="${VIGIE_APT_DIR:-/var/lib/apt}"
 ACCOUNTS="${VIGIE_ACCOUNTS_DIR:-/etc}"
 NET="${VIGIE_NET_DIR:-/proc/net}"
+PROC="${VIGIE_PROC_DIR:-/proc}"
 
 usage() {
   cat <<'EOF'
@@ -19,9 +24,12 @@ vigie run "Nom" 24h commande...   lance la commande et dit à Vigie si elle a r�
 vigie server                      envoie l'état du serveur
 vigie ports                       accepte les ports ouverts en ce moment
 vigie access                      montre les accès nouveaux au serveur, et « vigie access ok » les accepte
+vigie containers                  n'attend plus les conteneurs arrêtés en ce moment
 vigie forget "Nom"                ne suit plus ce script
+vigie version                     donne la version de ce script
 
 VIGIE_URL et VIGIE_KEY : dans l'environnement, dans le .env du dossier courant, ou dans /etc/vigie.env.
+Réglages facultatifs de « vigie server », au même endroit : VIGIE_INTERNAL, VIGIE_DOCKER, VIGIE_REBOOT_FILE.
 EOF
 }
 
@@ -31,6 +39,13 @@ say() { echo "vigie : $*" >&2; }
 from_file() {
   [ -r "$2" ] || return 0
   sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$1=//p" "$2" | tail -n 1 | tr -d "\"'\r" | sed 's/[[:space:]]*$//'
+}
+
+# option <nom> : un réglage facultatif du serveur, dans l'environnement ou dans son fichier.
+option() {
+  given=''
+  eval "given=\"\${$1:-}\""
+  if [ -n "$given" ]; then printf '%s\n' "$given"; else from_file "$1" "$ETC"; fi
 }
 
 # settings [fichier...] : l'environnement d'abord, puis le premier fichier qui a la valeur.
@@ -104,7 +119,7 @@ run() {
   # Quoi qu'il arrive à l'envoi, le résultat rendu est celui de la commande.
   if settings ./.env "$ETC"; then
     if [ "$status" -eq 0 ]; then result='"ok":true'; else result="\"ok\":false,\"detail\":\"Arrêt avec le code $status.\""; fi
-    send '?type=script' "{\"v\":1,\"label\":$(json "$name"),\"everyMinutes\":$every,\"durationMs\":$((took * 1000)),$result}" || true
+    send '?type=script' "{\"v\":1,\"label\":$(json "$name"),\"everyMinutes\":$every,\"durationMs\":$((took * 1000)),\"script\":\"$VERSION\",$result}" || true
   fi
   exit "$status"
 }
@@ -176,6 +191,39 @@ forgotten() {
 }
 
 remembers() { mkdir -p "$STATE" 2>/dev/null && [ -w "$STATE" ]; }
+
+# Lancé avec sudo alors que le minuteur tourne sous un autre compte : reprendre ce compte. Sinon, ce qui est retenu ici
+# lui deviendrait illisible, et root écrirait dans un dossier qui n'est pas le sien.
+as_owner() {
+  # shellcheck disable=SC3067
+  [ "$(id -u)" = 0 ] && [ -d "$STATE/." ] && [ ! -O "$STATE/." ] && command -v runuser >/dev/null 2>&1 || return 0
+  # shellcheck disable=SC2012
+  owner="$(ls -nd "$STATE/." | awk '{ print $3 }')"
+  owner="$(awk -F: -v id="$owner" '$3 == id { print $1; exit }' /etc/passwd)"
+  [ -z "$owner" ] || exec runuser -u "$owner" -- sh "$0" "$@"
+}
+
+# Le démarrage du serveur. Reconnu à l'identifiant que lui donne le noyau : une horloge remise à l'heure n'en est pas un.
+booted=''
+seconds=0
+boot() {
+  seconds="$(awk '{ printf "%d", $1 }' "$PROC/uptime" 2>/dev/null)"
+  [ -n "$seconds" ] || { seconds=0; return 0; }
+  remembers || { fact "Redémarrages" "Non suivis : $STATE est interdit au script"; return 0; }
+  boot="$(cat "$PROC/sys/kernel/random/boot_id" 2>/dev/null)"
+  boot="${boot:-inconnu}"
+  old='' since='' last=0
+  [ ! -s "$STATE/boot" ] || read -r old since last <"$STATE/boot"
+  if [ "$old" != "$boot" ] || [ "$seconds" -lt "${last:-0}" ]; then
+    # Ce qui tournait avant est attendu après.
+    [ -z "$old" ] || [ ! -s "$STATE/containers" ] || cp "$STATE/containers" "$STATE/expected"
+    since=$(($(date +%s) - seconds))
+  fi
+  echo "$boot $since $seconds" >"$STATE/boot"
+  booted="$(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
+}
+
+lines() { if [ -r "$1" ]; then awk 'END { print NR }' "$1"; else echo 0; fi; }
 
 # Les mises à jour de sécurité qui attendent, avec la date où chacune a été vue. Rien n'est installé ni téléchargé.
 updates() {
@@ -331,7 +379,10 @@ access() {
     fact "Voir qui et d'où" "sudo vigie access"
     check access "Accès au serveur" bad "$found"
   else
-    check access "Accès au serveur" ok "Rien de nouveau"
+    # Sans root, les clés des autres comptes sont illisibles : ne pas laisser croire qu'elles sont vérifiées.
+    seen="Rien de nouveau"
+    [ "$(id -u)" = 0 ] || seen="Rien de nouveau dans ce que le script peut lire. Sans root, il ne voit pas toutes les clés SSH"
+    check access "Accès au serveur" ok "$seen"
   fi
   sshd="$(command -v sshd || echo /usr/sbin/sshd)"
   if "$sshd" -T 2>/dev/null | grep -qi '^passwordauthentication yes'; then
@@ -412,12 +463,70 @@ EOF
   esac
 }
 
+all_containers() { docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null; }
+
+# Retient les conteneurs qui tournent depuis plus d'une heure : après un redémarrage, ce sont eux qui doivent revenir.
+learn_containers() {
+  # Pendant l'arrêt du serveur, ils s'éteignent un à un.
+  [ "$(systemctl is-system-running 2>/dev/null)" != stopping ] || return 0
+  printf '%s\n' "$list" | awk -F'|' -v old="$STATE/containers" '
+    BEGIN { while ((getline name < old) > 0) known[name] = 1 }
+    $2 == "running" && ($1 in known || $3 ~ /(hour|day|week|month|year)/) { print $1 }' >"$STATE/containers.new" &&
+    mv "$STATE/containers.new" "$STATE/containers"
+}
+
+accept_containers() {
+  remembers || { say "à lancer avec sudo."; exit 1; }
+  list="$(all_containers)" || { say "Docker ne répond pas, ou n'est pas lisible."; exit 1; }
+  rm -f "$STATE/expected"
+  printf '%s\n' "$list" | awk -F'|' '$2 == "running" { print $1 }' >"$STATE/containers"
+  echo "Conteneurs attendus après un redémarrage :"
+  sed 's/^/  /' "$STATE/containers"
+}
+
+expected=0
 containers() {
-  command -v docker >/dev/null 2>&1 || return 0
-  list="$(docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null)" || {
-    check containers Conteneurs warn "Docker ne répond pas, ou « vigie » n'a pas le droit de le lire"
+  [ "$(option VIGIE_DOCKER)" != non ] && command -v docker >/dev/null 2>&1 || return 0
+  list="$(all_containers)" || {
+    # Figée depuis le redémarrage, tant que tout n'est pas revenu pour de bon.
+    awaited="$STATE/expected"
+    [ -e "$awaited" ] || awaited="$STATE/containers"
+    expected="$(lines "$awaited")"
+    if [ "$expected" -gt 0 ]; then
+      check containers Conteneurs bad "Docker ne répond plus. Attendus : $expected"
+    else
+      check containers Conteneurs warn "Docker ne répond pas, ou « vigie » n'a pas le droit de le lire"
+    fi
     return 0
   }
+  back='' missing=''
+  if [ -e "$STATE/expected" ]; then
+    # Un conteneur supprimé n'est plus attendu. Ceux en panne sont dits juste après.
+    result="$(printf '%s\n' "$list" | awk -F'|' -v old="$STATE/expected" '
+      { there[$1] = 1 }
+      $2 == "running" && $3 !~ /unhealthy|starting/ { up[$1] = 1 }
+      $2 == "restarting" || $2 == "dead" || $3 ~ /unhealthy/ || ($2 == "exited" && $3 !~ /^Exited \((0|130|143)\)/) { broken[$1] = 1 }
+      END {
+        while ((getline name < old) > 0) {
+          if (!(name in there)) continue
+          total++
+          if (name in up) back++
+          else if (!(name in broken)) names = names (names ? ", " : "") name
+        }
+        print total + 0 "|" back + 0 "|" names
+      }')"
+    IFS='|' read -r expected back missing <<EOF
+$result
+EOF
+    if [ "$back" -eq "$expected" ] && [ "$seconds" -ge 3600 ]; then
+      rm -f "$STATE/expected"
+      back=''
+    fi
+  fi
+  if [ ! -e "$STATE/expected" ] && remembers; then
+    learn_containers
+    expected="$(lines "$STATE/containers")"
+  fi
   # Les codes 0, 130 et 143 sont ceux d'un arrêt demandé.
   broken="$(printf '%s\n' "$list" | awk -F'|' '
     $2 == "restarting" || $2 == "dead" || $3 ~ /unhealthy/ || ($2 == "exited" && $3 !~ /^Exited \((0|130|143)\)/) {
@@ -434,22 +543,88 @@ containers() {
       else if ($2 == "exited" && $3 ~ /^Exited \((0|130|143)\)/) { rank = 3; state = "Arrêté" }
       else if ($2 == "dead" || $2 == "exited") { rank = 1; state = "Arrêté sur une erreur" }
       else if ($2 != "running") { rank = 3; state = "Pas en marche" }
+      else if ($3 ~ /starting/) state = "Démarre"
       print rank "|" substr($1, 1, 40) "|" state
     }' | sort)"
   while IFS='|' read -r _ name state; do
     [ -z "$name" ] || fact "$name" "$state"
   done <<EOF
-$(printf '%s\n' "$names" | head -n 11)
+$(printf '%s\n' "$names" | head -n 10)
 EOF
-  more=$(($(printf '%s\n' "$names" | wc -l) - 11))
+  more=$(($(printf '%s\n' "$names" | wc -l) - 10))
   [ "$more" -le 0 ] || fact "Autres conteneurs" "$more"
-  if [ -n "$broken" ]; then
+  if [ -n "$missing" ]; then
+    fact "Si l'arrêt est voulu" "sudo vigie containers"
+    check containers Conteneurs bad "$(printf '%s' "Pas repartis : $missing${broken:+. En panne : $broken}" | cut -c1-118)"
+  elif [ -n "$broken" ]; then
     check containers Conteneurs bad "En panne : $broken"
+  elif [ -n "$back" ] && [ "$expected" -gt 0 ]; then
+    check containers Conteneurs ok "$back sur $expected en marche depuis le redémarrage"
   else
     check containers Conteneurs ok "$(printf '%s\n' "$list" | awk -F'|' '$2 == "running" { n++ } END { print n + 0 }') en marche"
   fi
   lost="$(forgotten)"
   [ -z "$lost" ] || check forgotten "Conteneurs oubliés" warn "$lost en marche sans que Docker le sache. Redémarrer le serveur."
+}
+
+# Les adresses que seul le serveur peut ouvrir. Elles ne le quittent pas : Vigie reçoit leur nom et le code obtenu.
+# VIGIE_INTERNAL="Nom 200 http://127.0.0.1:8080/health; Autre nom 200 http://…"
+internal() {
+  asked="$(option VIGIE_INTERNAL)"
+  [ -n "$asked" ] || return 0
+  # « code|adresse|nom ». Un refus n'est jamais une réussite : 401, 403 et 429 ne peuvent pas être attendus.
+  parsed="$(printf '%s\n' "$asked" | tr ';' '\n' | awk '
+    NF == 0 { next }
+    {
+      name = $0; sub(/[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]*$/, "", name); sub(/^[[:space:]]+/, "", name)
+      if (NF < 3 || length(name) > 40 || $(NF - 1) !~ /^[23][0-9][0-9]$/ || $NF !~ /^https?:\/\/[^"\\|]+$/ || ++n > 10) exit 1
+      print $(NF - 1) "|" $NF "|" name
+    }')" || {
+    check internal "Adresses internes" bad "Réglage VIGIE_INTERNAL incompris : nom, code de 200 à 399, adresse. 10 au plus."
+    return 0
+  }
+  total=0 failed=0 first=''
+  while IFS='|' read -r want address name; do
+    [ -n "$want" ] || continue
+    total=$((total + 1))
+    # -q : jamais les réglages curl du compte. Un renvoi n'est pas suivi : c'est le code de cette adresse qui compte.
+    got="$(printf 'url = "%s"\n' "$address" |
+      curl -q -sS -K - -g -m 6 --noproxy '*' -o /dev/null -w '%{http_code}' 2>/dev/null)"
+    case "$got" in
+      "$want") fact "$name" "Répond ($got)"; continue ;;
+      000 | '') why="ne répond pas" ;;
+      401 | 403 | 429) why="refusé ($got)" ;;
+      *) why="répond $got au lieu de $want" ;;
+    esac
+    fact "$name" "$why"
+    failed=$((failed + 1))
+    [ -n "$first" ] || first="$name, $why"
+  done <<EOF
+$parsed
+EOF
+  expected=$((expected + total))
+  if [ "$failed" -eq 0 ]; then
+    check internal "Adresses internes" ok "$total sur $total en marche"
+  else
+    check internal "Adresses internes" bad "$first$([ "$failed" -lt 2 ] || echo ". Et $((failed - 1)) de plus")"
+  fi
+}
+
+# Le système demande à redémarrer. Debian et Ubuntu créent ce fichier ; ailleurs, VIGIE_REBOOT_FILE en désigne un autre.
+reboot_needed() {
+  asked="$(option VIGIE_REBOOT_FILE)"
+  asked="${asked:-/var/run/reboot-required}"
+  [ -e "$asked" ] || return 0
+  value="Attendu après une mise à jour du système"
+  since="$(date -r "$asked" +%s 2>/dev/null)"
+  if [ -n "$since" ]; then
+    late=$((($(date +%s) - since) / 86400))
+    [ "$late" -lt 1 ] || value="Attendu depuis $late jour$([ "$late" -lt 2 ] || echo s), après une mise à jour du système"
+    fact "Attendu depuis le" "$(date -r "$asked" '+%d/%m/%Y')"
+  fi
+  [ ! -r "$asked.pkgs" ] ||
+    fact Paquets "$(sort -u "$asked.pkgs" | awk 'NF { n++; if (n <= 4) all = all (n > 1 ? ", " : "") $1 } END { print substr(all (n > 4 ? "…" : ""), 1, 76) }')"
+  check reboot Redémarrage warn "$value"
 }
 
 server() {
@@ -504,28 +679,37 @@ EOF
     check load Charge "$(level "$used" 200 1000000)" "$used % du processeur sur 15 minutes"
     metric load Charge "$used"
   fi
+  boot
+  # Ce qu'il a à dire va avec « En marche », plus bas.
+  aside="$facts"
+  facts=''
   containers
+  internal
   updates
   ports
   access
   outgoing
-  up="$(awk '{ m = int($1 / 60); if (m >= 2880) printf "%d jours", m / 1440; else if (m >= 120) printf "%d heures", m / 60; else printf "%d min", m }' /proc/uptime 2>/dev/null)"
+  up="$(awk '{ m = int($1 / 60); if (m >= 2880) printf "%d jours", m / 1440; else if (m >= 120) printf "%d heures", m / 60; else printf "%d min", m }' "$PROC/uptime" 2>/dev/null)"
   if [ -n "$up" ]; then
+    facts="$aside"
     fact Noyau "$(uname -r | cut -c1-40)"
     check uptime "En marche" ok "Depuis $up sans redémarrer"
   fi
-  [ ! -e /var/run/reboot-required ] || check reboot Redémarrage warn "Attendu après une mise à jour du système"
-  send '' "{\"v\":1,\"version\":$(json "$(uname -r | cut -c1-40)"),\"checks\":[$checks],\"metrics\":[$metrics]}"
+  reboot_needed
+  send '' "{\"v\":1,\"version\":$(json "$(uname -r | cut -c1-40)")${booted:+,\"startedAt\":\"$booted\"},\"server\":{\"script\":\"$VERSION\",\"expected\":$expected},\"checks\":[$checks],\"metrics\":[$metrics]}"
 }
 
 command="${1:-}"
 [ $# -eq 0 ] || shift
+case "$command" in server | ports | access | containers) as_owner "$command" "$@" ;; esac
 case "$command" in
   run) run "$@" ;;
   server) server ;;
   ports) accept_ports ;;
   access) show_access "$@" ;;
+  containers) accept_containers ;;
   forget) forget "$@" ;;
+  version | --version) echo "$VERSION" ;;
   help | --help | -h) usage ;;
   *) usage >&2; exit 2 ;;
 esac

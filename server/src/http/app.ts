@@ -45,6 +45,7 @@ const MAX_DAYS = 366;
 const MAX_PLACES = 10;
 
 const BAD_INPUT = 'Vérifie les noms et les adresses : une adresse commence par https:// et ne sert qu’une fois.';
+const BAD_STEPS = 'La marche à suivre ne doit contenir aucune donnée personnelle, ni adresse e-mail, et tenir en 500 caractères.';
 const BAD_REMINDER = 'Vérifie le rappel : un titre sans donnée personnelle, un rythme et une date.';
 const BAD_NOTE = 'La note ne doit contenir aucune donnée personnelle, et tenir en 200 caractères.';
 const BAD_SOLUTION = 'La note ne doit contenir aucune donnée personnelle, et tenir en 300 caractères.';
@@ -61,6 +62,8 @@ const appInput: z.ZodType<AppInput> = z.strictObject({
     .refine((l) => new Set(l.map((p) => p.url)).size === l.length)
     .refine((l) => l.filter((p) => p.ops).length <= 1)
     .optional(),
+  rebootSteps: text(500).nullable().optional(),
+  bootMinutes: z.number().int().min(5).max(60).optional(),
 });
 const reminderInput: z.ZodType<ReminderInput> = z.strictObject({
   title: text(80),
@@ -233,7 +236,7 @@ export function createApp(deps: Deps): Hono {
 
   app.post('/api/apps', async (c) => {
     const input = appInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return c.json({ error: BAD_INPUT }, 400);
+    if (!input.success) return c.json({ error: input.error.issues[0]?.path[0] === 'rebootSteps' ? BAD_STEPS : BAD_INPUT }, 400);
     const key = newKey();
     const id = await store.addApp(input.data, await hashKey(key), now());
     return c.json({ id, key }, 201);
@@ -251,7 +254,7 @@ export function createApp(deps: Deps): Hono {
     const found = await store.find(c.req.param('id'));
     if (!found) return c.notFound();
     const input = appInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return c.json({ error: BAD_INPUT }, 400);
+    if (!input.success) return c.json({ error: input.error.issues[0]?.path[0] === 'rebootSteps' ? BAD_STEPS : BAD_INPUT }, 400);
     await store.updateApp(found, input.data, now());
     return c.body(null, 204);
   });
