@@ -200,8 +200,14 @@ test('la recherche s’ouvre au clavier et mène aux réglages d’une appli', a
 test('ouvre une appli d’un geste, depuis l’accueil ou la recherche', async ({ page, context }) => {
   // Ces adresses inventées n'existent pas : on leur répond ici.
   await context.route(/https:\/\/.*\.example/, (route) => route.fulfill({ body: 'ok' }));
-  const door = page.locator('.card[data-app=smash]').getByRole('link', { name: 'Ouvrir Smash, Espace d’exploitation' });
+  const links = page.locator('.card[data-app=smash] app-links a');
+  const door = links.filter({ hasText: 'Espace d’exploitation' });
+  await expect(door).toBeVisible();
   await expect(door).toHaveAttribute('href', 'https://smash.example/exploitation');
+  // Toutes les adresses sont au même endroit, carte fermée ou ouverte, une fois chacune.
+  await expect(links).toHaveText([/^Site/, /^Espace d’exploitation/, /^Espace des clubs/]);
+  await page.locator('.card[data-app=smash] .card-head').click();
+  await expect(links).toHaveCount(3);
   const search = page.getByRole('searchbox', { name: /^Chercher/ });
   await search.fill('exploitation smash');
   const [opened] = await Promise.all([context.waitForEvent('page'), search.press('Enter')]);
@@ -255,6 +261,17 @@ test('une carte repliée n’est plus atteignable au clavier', async ({ page }) 
   await card.locator('.card-head').click();
   await expect(card.locator('.rubric').first()).toBeHidden();
   await expect(card.locator('.fold')).toHaveAttribute('inert', '');
+});
+
+test('ouvrir une carte ne déplace ni son titre ni ses voisines sur le côté', async ({ page }) => {
+  const heads = page.locator('.card .card-top');
+  await expect(heads.first()).toBeVisible();
+  const places = () => heads.evaluateAll((all) => all.map((e) => [e.getBoundingClientRect().left, e.clientWidth, e.clientHeight]));
+  const before = await places();
+  expect(new Set(before.map(([left]) => left)).size).toBe(1);
+  await page.locator('.card-head').first().click();
+  await expect(page.locator('.card').first().locator('.rubric').first()).toBeVisible();
+  expect(await places()).toEqual(before);
 });
 
 test('un essai de notification montre l’envoi, puis la réussite ou l’échec', async ({ page }) => {
@@ -384,7 +401,6 @@ test('le retour arrière retrouve la page où elle était, sans la recharger', a
 test('le staging se range à part et mène à la même page en production', async ({ page }) => {
   const card = page.getByRole('region', { name: 'Staging' }).locator('.card');
   await expect(card).toHaveCount(1);
-  await expect(card).toContainText('Staging');
   await page.goto('/applis/la-boutique-2/features');
   await page.getByRole('link', { name: 'Voir en production' }).click();
   await expect(page).toHaveURL('/applis/la-boutique/features');

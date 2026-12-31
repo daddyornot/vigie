@@ -1,5 +1,5 @@
 <nav class="nav glide" aria-label="Navigation">
-  <a class="nav-item" routerLink="/" [class.on]="onHome()" [attr.aria-current]="onHome() ? 'page' : null">
+  <a class="nav-item" routerLink="/" [class.on]="onHome() || onPoints()" [attr.aria-current]="onHome() ? 'page' : null">
     <app-icon name="home" /><span>Accueil</span>
   </a>
   <button type="button" class="nav-item" popovertarget="apps-menu" [class.on]="onApps()">

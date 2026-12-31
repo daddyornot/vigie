@@ -46,17 +46,13 @@
   line-height: 1.25;
 }
 
+/* Une appli par ligne : en ouvrir une pousse les suivantes, sans vide à côté ni rien qui change de place. */
 .cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
+  gap: 10px;
 }
 .card {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding: 18px 22px;
+  padding: 16px 22px;
   border-radius: 32px;
   background: var(--tint);
 }
@@ -83,45 +79,40 @@
   gap: 9px;
   padding: 0 8px;
 }
-.card.open {
-  padding: 26px 28px 20px;
-}
-.card:has(> .fold) {
-  gap: 0;
-}
-.card .fold-in > :first-child {
-  padding-top: 22px;
-}
-.card :is(app-links .button, .open-app) {
+.card-links .button {
   background: var(--surface);
 }
-.card app-links:not(:empty) {
-  padding: 14px 0 6px;
+/* Ouverte : l'activité à gauche, les rubriques à droite sur deux colonnes. */
+.card .fold-in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0 40px;
 }
-.card .rubrics {
-  padding-top: 18px;
+.card .fold-in > :is(.chart, .rubrics) {
+  padding-top: 20px;
 }
-.card .text-link {
-  align-self: flex-start;
-  margin: 0 0 -6px 90px;
+.card .rubrics:first-child {
+  grid-column: 1 / -1;
 }
-/* Le nom et « Ouvrir » d'abord, l'état en dessous : le nom garde sa place. */
+/* Mêmes colonnes sur chaque ligne : les états se lisent de haut en bas, les adresses sont toutes à droite. */
 .card-top {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 6fr);
   align-items: center;
   gap: 8px 14px;
 }
-.card-top .card-title {
-  flex: 1 0 calc(100% - 140px);
-  max-width: 100%;
-  min-width: 0;
+.card-links,
+.card-links app-links:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
-.card-top > :is(.env-tag, .status) {
-  margin-left: 90px;
-}
-.card-top > .env-tag + .status {
-  margin-left: 0;
+.card-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
 }
 .card-top .card-head {
   align-items: center;
@@ -147,9 +138,6 @@
 .card-head strong {
   font-size: 20px;
   line-height: 1.15;
-}
-.card.open .card-head strong {
-  font-size: 26px;
 }
 .card-head .chevron {
   transition: transform 0.2s;
@@ -206,18 +194,20 @@
 .chart .axis span:nth-child(4) {
   grid-column: 19;
 }
-.chart .axis span:nth-child(5) {
-  grid-column: 20 / -1;
-  width: auto;
-  text-align: right;
-}
+/* Deux lignes, toujours : survoler une heure ne fait rien bouger dessous. */
 .chart figcaption {
+  min-height: 54px;
   padding-top: 6px;
+}
+.chart figcaption :is(strong, small) {
+  display: block;
 }
 
 .rubrics {
   display: grid;
-  gap: 2px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 2px 12px;
   margin: 0 -12px;
 }
 .rubric {
@@ -231,7 +221,17 @@
 .rubric .label {
   flex: 1;
 }
+/* La valeur reste entière ; c'est la précision qui se raccourcit. */
 .rubric small {
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rubric strong {
+  flex-shrink: 0;
+  max-width: 70%;
   text-align: right;
 }
 .rubric.alert {
@@ -248,9 +248,20 @@
   }
 }
 @media (max-width: 1100px) {
-  /* Pas la place à côté de « 18 h » : la barre en creux suffit. */
-  .chart .axis span:nth-child(5) {
-    display: none;
+  .card .fold-in {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Les adresses passent sous le nom, dépliée ou non. */
+  .card-top {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .card-links {
+    grid-column: 1 / -1;
+    margin-left: 90px;
+  }
+  .card-links,
+  .card-links app-links:not(:empty) {
+    justify-content: flex-start;
   }
 }
 @media (max-width: 900px) {
@@ -262,45 +273,26 @@
   .urgent > .text-link {
     margin-left: 10px;
   }
-  .cards {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-  .card,
-  .card.open {
+  .card {
     padding: 16px 18px;
     border-radius: 26px;
   }
-  .card .text-link {
+  .card-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card-state {
     margin-left: 59px;
   }
-  .card-top {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-  }
-  .card-top > * {
-    grid-column: 1 / -1;
-  }
-  .card-top > .card-title {
-    grid-column: 1;
-  }
-  .card-top > .open-app {
-    grid-column: 2;
+  .card-links {
+    margin-left: 0;
   }
   .card-top .chevron {
     order: 0;
   }
-  .card-top > :is(.env-tag, .status, .env-tag + .status) {
-    margin-left: 59px;
-  }
-  .card-top .env-tag {
-    align-self: flex-start;
+  .rubrics {
+    grid-template-columns: minmax(0, 1fr);
   }
   .rubric small {
     display: none;
-  }
-  .card.open .card-head strong {
-    font-size: 23px;
   }
 }

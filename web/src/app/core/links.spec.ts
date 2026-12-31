@@ -1,5 +1,5 @@
 import { appView } from '../testing';
-import { fixLinkOf, linksOf, mainLinkOf } from './links';
+import { fixLinkOf, linksOf } from './links';
 
 describe('liens', () => {
   const place = { id: 'ops', name: 'Exploitation', url: 'https://ops.example/accueil', watched: false, ops: true, probe: null };
@@ -11,12 +11,6 @@ describe('liens', () => {
       { name: 'Exploitation', url: 'https://ops.example/accueil' },
     ]);
     expect(linksOf(appView({ healthUrl: null }))).toEqual([]);
-  });
-
-  it('ouvre l’espace d’exploitation d’abord, sinon le site', () => {
-    expect(mainLinkOf(appView({ places: [place] }))?.url).toBe(place.url);
-    expect(mainLinkOf(appView({ places: [{ ...place, ops: false }] }))?.url).toBe('https://phare.example');
-    expect(mainLinkOf(appView({ healthUrl: null }))).toBeNull();
   });
 
   it('mène à la bonne page, et jamais sur un autre site', () => {
