@@ -19,5 +19,7 @@ import { Icon } from './icon';
 })
 export class AppLinks {
   readonly app = input.required<AppView>();
-  protected readonly links = computed(() => linksOf(this.app()));
+  /** Adresse déjà proposée à côté : elle n'est pas répétée. */
+  readonly except = input<string>();
+  protected readonly links = computed(() => linksOf(this.app()).filter((l) => l.url !== this.except()));
 }

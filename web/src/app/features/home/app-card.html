@@ -19,7 +19,7 @@
     }
   </div>
   @if (main(); as l) {
-    <a class="button open-app" [href]="l.url" target="_blank" rel="noreferrer"
+    <a class="button open-app" [href]="l.url" [title]="l.name" target="_blank" rel="noreferrer"
       ><app-icon name="open" />Ouvrir<span class="sr-only"> {{ app().name }}, {{ l.name }} (nouvel onglet)</span></a
     >
   }
@@ -61,5 +61,5 @@
       </li>
     }
   </ul>
-  <app-links [app]="app()" />
+  <app-links [app]="app()" [except]="main()?.url" />
 </app-fold>

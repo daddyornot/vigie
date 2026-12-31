@@ -202,6 +202,9 @@ test('ouvre une appli d’un geste, depuis l’accueil ou la recherche', async (
   await context.route(/https:\/\/.*\.example/, (route) => route.fulfill({ body: 'ok' }));
   const door = page.locator('.card[data-app=smash]').getByRole('link', { name: 'Ouvrir Smash, Espace d’exploitation' });
   await expect(door).toHaveAttribute('href', 'https://smash.example/exploitation');
+  // Carte ouverte, cette adresse n'est pas proposée une seconde fois.
+  await page.locator('.card[data-app=smash] .card-head').click();
+  await expect(page.locator('.card[data-app=smash] app-links a')).toHaveText([/^Site/, /^Espace des clubs/]);
   const search = page.getByRole('searchbox', { name: /^Chercher/ });
   await search.fill('exploitation smash');
   const [opened] = await Promise.all([context.waitForEvent('page'), search.press('Enter')]);
