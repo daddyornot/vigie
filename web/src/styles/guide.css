@@ -80,6 +80,8 @@ app-command code {
   flex: 1;
   min-width: 0;
   font-size: 15px;
+  /* Copiée à la main, une commande garde ses doubles espaces. */
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

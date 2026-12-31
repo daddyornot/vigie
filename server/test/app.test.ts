@@ -741,7 +741,7 @@ describe.each([
       await call('PUT', `/api/apps/${id}`, input);
       expect(await one()).toMatchObject({ rebootSteps: 'Prévenir le club.', bootMinutes: 20 });
       const no = await call('PUT', `/api/apps/${id}`, { ...input, rebootSteps: 'écrire à lea@exemple.fr' });
-      expect([no.status, ((await no.json()) as { error: string }).error]).toEqual([400, expect.stringContaining('marche à suivre')]);
+      expect([no.status, (await no.json<{ error: string }>()).error]).toEqual([400, expect.stringContaining('marche à suivre')]);
       expect((await call('PUT', `/api/apps/${id}`, { ...input, bootMinutes: 1 })).status).toBe(400);
       await call('PUT', `/api/apps/${id}`, { ...input, rebootSteps: null });
       expect((await one()).rebootSteps).toBeNull();

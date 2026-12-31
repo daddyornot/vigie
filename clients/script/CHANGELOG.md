@@ -1,0 +1,31 @@
+# Versions du script « vigie »
+
+La section d'une version devient sa note sur GitHub, et Vigie y mène depuis la fiche du serveur. « À faire » dit ce qui casse et ce qu'il faut changer, dans l'ordre. S'il n'y a rien, l'écrire : la personne ou l'agent qui met à jour n'a pas à le deviner.
+
+Une partie « ### Sécurité » fait de la version un correctif urgent : Vigie le dit plus fort, même à un serveur qui saute ensuite cette version.
+
+## 1.0.0
+
+Première version numérotée. Elle remplace tout script installé avant.
+
+### À faire
+
+1. Mettre Vigie à jour **avant** le script, sinon elle signale des champs qu'elle ne connaît pas (`startedAt`, `server`).
+2. Installer avec la commande donnée par Vigie dans la fiche du serveur, ligne « Script vigie ».
+3. Vérifier : `vigie version` affiche `1.0.0`, puis `sudo vigie server` n'affiche rien.
+4. Le script tourne sans root et ne lit pas Docker ? Ajouter `VIGIE_DOCKER=non` à ses réglages, sinon chaque redémarrage est dit « à vérifier ».
+5. Facultatif : ajouter les adresses internes du serveur (`VIGIE_INTERNAL`), et écrire la marche à suivre dans Vigie, **Modifier**.
+
+Rien ne casse : les lignes cron, les minuteurs, `/etc/vigie.env` et ce que le script a retenu restent valables. Deux comportements changent :
+
+- Docker illisible devient « à régler » s'il était lisible avant. C'était seulement « à surveiller ».
+- Dans l'heure qui suit un redémarrage, un conteneur qui tournait avant et reste arrêté est signalé, même arrêté sans erreur. Si c'est voulu : `sudo vigie containers`.
+
+### Ce qui change
+
+- Redémarrage nécessaire : depuis quand, et pour quels paquets.
+- Redémarrage fait : le script le voit, et sait quels conteneurs doivent revenir.
+- `VIGIE_INTERNAL` : des adresses contrôlées depuis le serveur, avec le code attendu. Un refus n'est jamais une réussite.
+- Le numéro de version part avec chaque rapport, et `vigie version` l'affiche.
+- Sans root, « Accès au serveur » dit qu'il ne voit pas toutes les clés SSH, au lieu de laisser croire le contraire.
+- `sudo vigie ports`, `access` et `containers` marchent aussi quand le script tourne sous un autre compte.

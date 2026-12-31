@@ -81,6 +81,18 @@ describe('guide', () => {
     expect(guide(appView({ report: { v: 1, version: '1', checks: checks.slice(0, 1) } }), p).advice?.advice).toContain('GET /clubs/{id}');
   });
 
+  it('reprend la marche à suivre avant un redémarrage, et reconnaît un conteneur pas reparti', () => {
+    const app = appView({ rebootSteps: 'Prévenir le club.' });
+    const start = guide(app, point({ key: 'check:reboot' }));
+    expect(guide(app, point({ key: 'check:reboot' }), { [start.step?.question ?? '']: true }).advice?.advice).toContain(
+      'Prévenir le club.',
+    );
+    const c = guide(app, point({ key: 'check:containers', why: 'Pas repartis : base' }));
+    expect(c.passed[0]).toMatchObject({ answer: true });
+    expect(c.step?.question).toBe('L’arrêt de ce conteneur est-il voulu ?');
+    expect(guide(app, point({ key: 'check:internal', why: 'API, refusé (403)' })).advice?.advice).toContain('Cloudflare');
+  });
+
   it('a toujours une réponse, même pour un problème inconnu', () => {
     for (const p of [
       point({ key: 'check:autre' }),

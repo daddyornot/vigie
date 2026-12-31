@@ -46,7 +46,7 @@ VIGIE_KEY=vigie_…
 ```
 
 - **Spring Boot** : ajoute [une dépendance](docs/spring-boot.md), et c'est tout. Santé, tâches, batchs et version partent seuls.
-- **Serveur et sauvegardes** : [un petit script](docs/serveur.md), une ligne à ajouter au cron.
+- **Serveur et sauvegardes** : [un petit script](docs/serveur.md), lancé toutes les 5 minutes. Vigie dit quand redémarrer, puis si tout est reparti.
 - **Autre chose** : [un simple envoi](docs/rapport.md), toutes les 5 minutes.
 
 ## En savoir plus
@@ -55,6 +55,7 @@ VIGIE_KEY=vigie_…
 - [Installer Vigie sur ton téléphone](docs/installer-appli.md)
 - [Recevoir des notifications](docs/notifications.md)
 - [En cas de problème](docs/incident.md)
+- [Ce qui change, et quoi faire en mettant à jour](CHANGELOG.md)
 - [Modifier le code de Vigie](docs/developper.md)
 
 Licence [MIT](LICENSE).

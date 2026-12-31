@@ -226,6 +226,51 @@ const smash = (now: number): Report => {
   };
 };
 
+const machine = (now: number): Report => ({
+  v: 1,
+  version: '6.12.63+deb13-amd64',
+  startedAt: STARTED,
+  server: { script: '1.0.0', expected: 5 },
+  checks: [
+    { id: 'disk', label: 'Disque', level: 'ok', value: '41 % utilisés sur /', facts: [{ label: '/', value: '33 Go sur 80 Go, 41 %' }] },
+    { id: 'memory', label: 'Mémoire', level: 'ok', value: '62 % utilisés' },
+    { id: 'load', label: 'Charge', level: 'ok', value: '18 % du processeur sur 15 minutes' },
+    {
+      id: 'containers',
+      label: 'Conteneurs',
+      level: 'ok',
+      value: '4 en marche',
+      facts: ['base', 'boutique', 'proxy', 'smash'].map((label) => ({ label, value: 'En marche' })),
+    },
+    {
+      id: 'internal',
+      label: 'Adresses internes',
+      level: 'ok',
+      value: '1 sur 1 en marche',
+      facts: [{ label: 'Smash', value: 'Répond (200)' }],
+    },
+    { id: 'access', label: 'Accès au serveur', level: 'ok', value: 'Rien de nouveau' },
+    {
+      id: 'uptime',
+      label: 'En marche',
+      level: 'ok',
+      value: 'Depuis 9 jours sans redémarrer',
+      facts: [{ label: 'Noyau', value: '6.12.63' }],
+    },
+    {
+      id: 'reboot',
+      label: 'Redémarrage',
+      level: 'warn',
+      value: 'Attendu depuis 3 jours, après une mise à jour du système',
+      facts: [
+        { label: 'Attendu depuis le', value: new Date(now - 3 * DAY).toLocaleDateString('fr-FR') },
+        { label: 'Paquets', value: 'libc6, linux-image-amd64' },
+      ],
+    },
+  ],
+  metrics: [{ id: 'disk', label: 'Disque', value: 41, unit: 'percent' }],
+});
+
 const OPS = { name: 'Espace d’exploitation', watched: true, ops: true };
 
 const APPS: {
@@ -281,6 +326,17 @@ const APPS: {
     },
     ms: 240,
   },
+  {
+    input: {
+      name: 'Mon serveur',
+      color: 'ardoise',
+      icon: 'route',
+      healthUrl: null,
+      rebootSteps: 'Attendre la sauvegarde de 3 h.\nPrévenir les clubs la veille.\nRedémarrer, puis ouvrir Smash.',
+    },
+    report: machine,
+    ms: 0,
+  },
   { input: { name: 'Mon blog', color: 'rose', icon: 'flacon', healthUrl: null }, ms: 0 },
 ];
 
@@ -310,12 +366,17 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
       await deliver(
         store,
         hash,
-        { v: 1, version: d > 9 ? old : version, metrics: past, activity: { label: 'pages vues', count } },
+        {
+          v: 1,
+          version: a.report !== machine && d > 9 ? old : version,
+          metrics: past,
+          ...(a.report === machine ? {} : { activity: { label: 'pages vues', count } }),
+        },
         now - d * DAY,
       );
     }
     const app = { id, name: a.input.name };
-    for (let h = 39 * 24; h >= 24; h--) await store.probed({ ...app, down: false }, true, a.ms, now - h * HOUR);
+    for (let h = 39 * 24; h >= 24 && a.ms; h--) await store.probed({ ...app, down: false }, true, a.ms, now - h * HOUR);
     if (a.report === smash) {
       // De quoi remplir un bilan : une coupure courte, et des rappels déjà faits.
       const at = now - 15 * DAY - 2 * HOUR;
@@ -324,6 +385,10 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
       const done = { id: 0, everyMonths: 12 };
       await store.remindedDone(app, { ...done, title: 'Changer les mots de passe et les clés' }, null, now - 33 * DAY);
       await store.remindedDone(app, { ...done, title: 'Tester une restauration' }, '4 minutes, rien de perdu', now - 2 * DAY);
+    }
+    if (a.report === machine) {
+      await store.released({ version: '1.1.0', sha256: '0'.repeat(64), security: null }, now);
+      continue;
     }
     for (let h = 23; h >= 1; h--) {
       const at = now - h * HOUR;
@@ -348,7 +413,7 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
   const tick = async (at: number) => {
     for (const a of alive) {
       await deliver(store, a.hash, a.report(at), at);
-      await store.probed({ id: a.id, name: a.name, down: false }, true, a.ms, at);
+      if (a.ms) await store.probed({ id: a.id, name: a.name, down: false }, true, a.ms, at);
     }
     for (const t of await store.certificateTargets(at, APPS.length))
       await store.certified(t, { from: at - 32 * DAY, to: at + 58 * DAY }, at + DAY);

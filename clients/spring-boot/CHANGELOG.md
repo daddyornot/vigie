@@ -1,10 +1,20 @@
 # Versions du starter Spring Boot
 
-La section d'une version devient sa note sur GitHub : Dependabot la montre dans sa proposition de mise à jour. Dire ce que l'appli y gagne, et ce qu'il faut y changer s'il y a lieu.
+La section d'une version devient sa note sur GitHub : Dependabot la montre dans sa proposition de mise à jour. Dire ce que l'appli y gagne, puis sous « À faire » ce qui casse et ce qu'il faut changer, dans l'ordre. S'il n'y a rien, l'écrire : la personne ou l'agent qui met à jour n'a pas à le deviner.
 
 ## 0.4.0
 
 Rien à écrire pour en profiter : tout est trouvé dans l'appli.
+
+### À faire
+
+1. Mettre Vigie à jour **avant** l'appli, sinon elle signale des champs qu'elle ne connaît pas (`startedAt`, `runtime`).
+2. Passer le starter à `0.4.0`, puis redémarrer l'appli.
+3. Vérifier dans Vigie, rubrique **Santé** : « Spring Boot » montre « Starter Vigie 0.4.0 », et « Champs ignorés » n'apparaît pas.
+
+Seul changement de comportement : si `vigie.hidden` cache `disk` ou `memory`, la mesure du même nom disparaît aussi. Rien d'autre ne casse, aucun code à changer.
+
+### Ce qui change
 
 - Actualiser : le bouton de Vigie demande un rapport tout de suite. L'appli vient voir toutes les 30 secondes ; Vigie ne l'appelle jamais, rien n'est à ouvrir sur le serveur.
 - Réponses du site : pages en erreur et temps de réponse. Une alerte part à partir de 5 erreurs et 5 % des requêtes en 15 minutes.
@@ -20,9 +30,8 @@ Rien à écrire pour en profiter : tout est trouvé dans l'appli.
 - Erreurs dans les journaux : leur nombre par jour, jamais leur texte.
 - Démarrages : Vigie signale une appli qui redémarre 3 fois en 6 heures sans nouvelle version.
 - `vigie.limits` change à partir de combien prévenir, et `vigie.logins` désigne une route de connexion au nom inhabituel.
+- Version du starter dans le rapport : Vigie l'affiche.
 - `vigie.hidden` accepte aussi les mesures. Un identifiant déjà caché, comme `disk`, cache maintenant aussi sa mesure.
-
-Mettre Vigie à jour avant l'appli, sinon elle signale un champ qu'elle ne connaît pas (`startedAt`). Rien d'autre à changer.
 
 ## 0.3.0
 

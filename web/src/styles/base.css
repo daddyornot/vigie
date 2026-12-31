@@ -54,7 +54,9 @@ a {
   text-decoration: none;
 }
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
   margin: 0;

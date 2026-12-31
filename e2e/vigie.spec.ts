@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('4 points à régler');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('6 points à régler');
   expect(errors).toEqual([]);
 });
 
@@ -29,6 +29,9 @@ test('aucun écran ne déborde en largeur', async ({ page }) => {
     '/applis/la-boutique/jobs?voir=reminders',
     '/applis/la-boutique/jobs/regler?voir=reminders',
     '/applis/la-boutique-2/jobs',
+    '/applis/mon-serveur/health?voir=script',
+    '/applis/mon-serveur/health/regler?voir=check:reboot',
+    '/applis/mon-serveur/modifier',
     '/applis/la-boutique-2/health?voir=check:disk',
   ]) {
     await page.goto(path);
@@ -42,7 +45,33 @@ test('un point urgent ouvre son détail, et le retour ramène à l’accueil', a
   await expect(page.getByRole('heading', { name: 'AS Montclair' })).toBeVisible();
   await expect(page.getByText('7 sur 6')).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('4 points à régler');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('6 points à régler');
+});
+
+test('un serveur dit qu’il faut le redémarrer, comment, et donne la commande du script', async ({ page }, info) => {
+  await page.goto('/applis/mon-serveur/health?voir=check:reboot');
+  const sheet = page.locator('.sheet');
+  await expect(sheet).toContainText('libc6, linux-image-amd64');
+  await expect(sheet).toContainText('Attendre la sauvegarde de 3 h');
+  await page.goto('/applis/mon-serveur/health?voir=script');
+  await expect(sheet.locator('code').first()).toContainText('sha256sum -c - && sudo install');
+  await expect(sheet.getByRole('link', { name: /ce qui change dans la 1\.1\.0/ })).toHaveAttribute('href', /vigie-script-1\.1\.0$/);
+
+  await page.goto('/applis/mon-serveur/modifier');
+  const steps = page.getByLabel('Marche à suivre');
+  await steps.fill('Écrire à lea@exemple.fr');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByText('Pas d’adresse e-mail')).toBeVisible();
+  const text = `Attendre la sauvegarde de 3 h, ${info.project.name}.`;
+  await steps.fill(text);
+  await page.getByLabel('Temps laissé pour repartir').selectOption('20');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page).toHaveURL(/mon-serveur\/link/);
+  await page.goto('/applis/mon-serveur/modifier');
+  await expect(page.getByLabel('Temps laissé pour repartir')).toHaveValue('20');
+  await page.goto('/applis/smash/modifier');
+  await expect(page.getByLabel('Nom', { exact: true })).toBeVisible();
+  await expect(steps).toHaveCount(0);
 });
 
 test('le menu des applis s’ouvre et se ferme au clavier', async ({ page }) => {
@@ -244,7 +273,7 @@ test('annonce ce qui change entre deux actualisations, et l’œil suit', async 
   for (const a of next.apps) a.points = a.points.filter((p) => p.title !== 'E-mails');
   await page.route('/api/state', (route) => route.fulfill({ json: next }));
   await page.getByRole('button', { name: 'Actualiser' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 points à régler');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('5 points à régler');
   await expect(page.locator('.news-item')).toContainText('N’est plus signalé');
 
   await page.unroute('/api/state');

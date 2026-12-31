@@ -46,6 +46,10 @@ export interface Item {
   group?: string;
   /** Sa propre adresse, à la place de celle de l'espace d'exploitation. */
   open?: Link;
+  /** À lancer soi-même sur le serveur. */
+  commands?: string[];
+  /** La marche à suivre écrite par le propriétaire. */
+  steps?: string;
   /** La rubrique qui en montre l'évolution. */
   trend?: boolean;
 }
@@ -432,13 +436,46 @@ function troublesOf(changes: StateChange[], now: number): NonNullable<Item['hist
   });
 }
 
+/** Ce qui peut encore repartir juste après un redémarrage du serveur. Comme côté serveur. */
+const STARTING = ['containers', 'internal'];
+
+/** Le script posé sur le serveur : sa version, et de quoi le mettre à jour soi-même. */
+function scriptItem(app: AppView): Item[] {
+  const s = app.server;
+  if (!s) return [];
+  const bad = isBad(app, 'health', 'script');
+  return [
+    {
+      key: 'script',
+      title: 'Script vigie',
+      sub: s.unsure ? 'Vigie n’arrive plus à savoir s’il est à jour' : '',
+      value: s.script ?? 'Sans numéro',
+      bad,
+      about: 'Ce qui envoie l’état du serveur. Vigie ne le met jamais à jour toute seule.',
+      ...(bad ? { message: whyOf(app, 'health', 'script') } : {}),
+      ...(s.update
+        ? {
+            commands: [s.update.command, 'vigie version'],
+            open: { name: `ce qui change dans la ${s.update.version}`, url: s.update.notes },
+          }
+        : {}),
+      facts: [
+        { label: 'Version', value: s.script ?? 'Sans numéro, donc ancienne' },
+        ...(s.update ? [{ label: 'Dernière version', value: s.update.version }] : []),
+      ],
+    },
+  ];
+}
+
 function checkItem(app: AppView, c: Check, now: number): Item {
-  const changes = changesOf(app, `check:${c.id}`);
+  // Le serveur dit lui-même depuis quand il attend : nos relevés, plus récents, le contrediraient.
+  const changes = c.id === 'reboot' && app.server ? [] : changesOf(app, `check:${c.id}`);
   const troubles = troublesOf(changes, now);
   const since = changes[0] ? sinceOf(changes[0].at, changes.length > 1, now) : '';
   const first = changes.at(-1);
   // Une mesure en % de même identifiant est la même chose, suivie dans le temps.
   const metric = app.report?.metrics?.find((m) => m.id === c.id && m.unit === 'percent');
+  const booting = STARTING.includes(c.id) && c.level !== 'ok' && app.server?.boot?.over === false;
   const speed = c.ms === undefined ? '' : `${formatNumber(c.ms)} ms`;
   return {
     key: `check:${c.id}`,
@@ -446,7 +483,8 @@ function checkItem(app: AppView, c: Check, now: number): Item {
     sub: speed && c.level === 'ok' && c.value === 'Répond' ? `Répond en ${speed}` : c.value,
     value: '',
     bad: c.level !== 'ok',
-    state: LEVEL[c.level],
+    state: booting ? { text: 'Démarre peut-être encore', tone: 'bad' } : LEVEL[c.level],
+    ...(c.id === 'reboot' && app.rebootSteps ? { steps: app.rebootSteps } : {}),
     ...(c.description ? { about: c.description } : {}),
     ...(metric
       ? { gauges: [{ label: metric.label, used: metric.value, max: 100, text: formatMetric(metric.value, metric.unit) }], trend: true }
@@ -598,16 +636,21 @@ function healthItems(app: AppView, now: number): Item[] {
   const startedAt = app.report?.startedAt;
   if (startedAt) {
     const bad = isBad(app, 'health', 'restarts');
+    const boot = app.server?.boot;
+    const waits = boot && !boot.over ? `Vigie attend jusqu’à ${formatWhen(boot.until, now).toLowerCase()} que tout reparte` : '';
     out.push({
       key: 'restarts',
       title: 'Dernier démarrage',
-      sub: '',
+      sub: waits,
       value: capital(formatAgo(startedAt, now)),
       bad,
-      about: 'Une appli qui redémarre sans raison manque souvent de mémoire, ou plante.',
+      about: app.server
+        ? 'Un serveur qui redémarre sans raison manque souvent de mémoire, ou son hébergeur a eu une panne.'
+        : 'Une appli qui redémarre sans raison manque souvent de mémoire, ou plante.',
       ...(bad ? { message: whyOf(app, 'health', 'restarts') } : {}),
       facts: [
-        { label: 'Démarrée', value: formatWhen(startedAt, now) },
+        { label: app.server ? 'Démarré' : 'Démarrée', value: formatWhen(startedAt, now) },
+        ...(app.report?.checks?.find((c) => app.server && c.id === 'uptime')?.facts ?? []),
         { label: 'Redémarrages en 6 h', value: app.restarts ? String(app.restarts) : 'Aucun' },
       ],
     });
@@ -626,10 +669,15 @@ function healthItems(app: AppView, now: number): Item[] {
       bad,
       about: 'La version qui fait tourner l’appli. Vigie prévient avant la fin de ses mises à jour de sécurité.',
       ...(bad ? { message: whyOf(app, 'health', `support:${key}`) } : {}),
-      facts: [{ label: 'Version', value: version }],
+      facts: [
+        { label: 'Version', value: version },
+        ...(key === 'springBoot' && app.report?.runtime?.starter ? [{ label: 'Starter Vigie', value: app.report.runtime.starter }] : []),
+      ],
     });
   }
-  return [...out, ...(app.report?.checks ?? []).map((c) => checkItem(app, c, now))];
+  // « Dernier démarrage » dit déjà ce que dit « En marche ».
+  const checks = (app.report?.checks ?? []).filter((c) => !(app.server && startedAt && c.id === 'uptime'));
+  return [...out, ...scriptItem(app), ...checks.map((c) => checkItem(app, c, now))];
 }
 
 /** Une phrase au-dessus de la liste : ce qu'elle dit en gros, et le prochain fait à attendre. */

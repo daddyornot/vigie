@@ -208,6 +208,26 @@ describe('rubriques', () => {
     });
   });
 
+  it('montre la version du script d’un serveur, et attend après un redémarrage', () => {
+    const at = new Date(now).toISOString();
+    const server = { script: null, update: null, unsure: false, boot: { at, until: new Date(now + 600_000).toISOString(), over: false } };
+    const checks = [
+      { id: 'uptime', label: 'En marche', level: 'ok' as const, value: 'Depuis 2 min', facts: [{ label: 'Noyau', value: '6.12' }] },
+      { id: 'containers', label: 'Conteneurs', level: 'bad' as const, value: 'Pas repartis : base' },
+    ];
+    const items = itemsOf(appView({ server, report: { v: 1, version: '6.12', startedAt: at, checks } }), 'health', now);
+    const find = (key: string) => items.find((i) => i.key === key);
+    expect(find('check:uptime')).toBeUndefined();
+    expect(find('restarts')).toMatchObject({ sub: expect.stringContaining('Vigie attend jusqu’à') as string });
+    expect(find('restarts')?.facts).toContainEqual({ label: 'Noyau', value: '6.12' });
+    expect(find('check:containers')?.state?.text).toBe('Démarre peut-être encore');
+    expect(find('script')).toMatchObject({ value: 'Sans numéro', bad: false });
+    const over = appView({ server: { ...server, unsure: true, boot: null }, report: { v: 1, version: '6.12', checks } });
+    expect(itemsOf(over, 'health', now).find((i) => i.key === 'check:containers')?.state?.text).toBe('En panne');
+    expect(itemsOf(over, 'health', now).find((i) => i.key === 'script')?.sub).toContain('n’arrive plus');
+    expect(itemsOf(appView(), 'health', now).some((i) => i.key === 'script')).toBe(false);
+  });
+
   it('annonce le plus grave d’abord', () => {
     const ok = appView();
     const todo = appView({ status: 'attention', points: [point(), point()] });
