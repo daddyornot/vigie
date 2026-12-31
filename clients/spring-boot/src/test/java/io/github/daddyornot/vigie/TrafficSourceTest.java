@@ -37,7 +37,7 @@ class TrafficSourceTest {
             return now;
         }
     };
-    private final TrafficSource source = new TrafficSource(() -> meters, clock);
+    private final TrafficSource source = new TrafficSource(() -> meters, settings(Map.of()), clock);
 
     @Test
     void previentQuandUnePartVisibleDesPagesEchoue() {
@@ -94,7 +94,7 @@ class TrafficSourceTest {
     @Test
     void previentDuneAttaqueEtDuneAffluence() {
         var passwords = new java.util.concurrent.atomic.AtomicLong();
-        var suspicion = new SuspicionSource(() -> meters, passwords::get, clock);
+        var suspicion = new SuspicionSource(() -> meters, passwords::get, settings(Map.of()), clock);
         passwords.set(12);
         requests("SUCCESS", 900, 1);
         requests("CLIENT_ERROR", 200, 1);
@@ -102,7 +102,7 @@ class TrafficSourceTest {
         now = now.plus(Duration.ofMinutes(5));
         passwords.set(45);
         requests("CLIENT_ERROR", 900, 1);
-        assertThat(suspicion(suspicion, "value")).isEqualTo("45 mots de passe refusés en 15 min ; 1100 demandes refusées en 15 min, sans doute un robot");
+        assertThat(suspicion(suspicion, "value")).isEqualTo("45 connexions refusées en 15 min ; 1100 demandes refusées en 15 min, sans doute un robot");
         assertThat(suspicion(suspicion, "level")).isEqualTo("bad");
         for (int i = 0; i < 25 * 12; i++) {
             now = now.plus(Duration.ofMinutes(5));
@@ -112,6 +112,72 @@ class TrafficSourceTest {
         requests("SUCCESS", 20_000, 1);
         assertThat(suspicion(suspicion, "level")).as("à surveiller : c'est peut-être une bonne nouvelle").isEqualTo("warn");
         assertThat(suspicion(suspicion, "value").toString()).startsWith("Affluence soudaine, 20");
+    }
+
+    /** Une appli qui vérifie elle-même le code ou la clé, sans Spring Security. */
+    @Test
+    void voitLesConnexionsRefuseesParLAppliElleMeme() {
+        var suspicion = new SuspicionSource(() -> meters, () -> 0, settings(Map.of()), clock);
+        door("GET", "/articles/{id}", "404", 40);
+        assertThat(facts(suspicion)).as("aucune connexion vue : pas de zéro rassurant").doesNotContain("Connexions");
+        door("GET", "/api/auth/me", "401", 40);
+        door("POST", "/api/auth/refresh", "401", 40);
+        door("POST", "/api/auth/passkey/login-options", "400", 40);
+        door("POST", "/api/authors", "400", 40);
+        assertThat(suspicion(suspicion, "value")).as("une session finie n'est pas une attaque").isEqualTo("Rien d’anormal");
+        door("POST", "/api/auth/code/verify", "401", 20);
+        door("POST", "/login", "403", 9);
+        assertThat(facts(suspicion)).contains("Connexions refusées en 15 min");
+        assertThat(suspicion(suspicion, "level")).isEqualTo("ok");
+        door("GET", "/api/auth/verify", "429", 1);
+        assertThat(suspicion(suspicion, "value")).isEqualTo("30 connexions refusées en 15 min");
+        assertThat(suspicion(suspicion, "level")).isEqualTo("bad");
+    }
+
+    @Test
+    void lesReglagesEvitentDeChangerLeModule() {
+        var chosen = new VigieProperties(null, null, null, null, null, null, null, Set.of("/entree"),
+                Map.of(VigieProperties.Limit.LOGINS, 10L, VigieProperties.Limit.ERRORS, 0L), null);
+        assertThat(chosen.limit(VigieProperties.Limit.ERRORS)).as("zéro préviendrait sans arrêt").isEqualTo(5);
+        var suspicion = new SuspicionSource(() -> meters, () -> 0, chosen, clock);
+        door("POST", "/entree", "401", 9);
+        assertThat(suspicion(suspicion, "level")).isEqualTo("ok");
+        meters.counter("vigie.logins.refused").increment();
+        assertThat(suspicion(suspicion, "value")).as("un compteur tenu par l'appli").isEqualTo("10 connexions refusées en 15 min");
+    }
+
+    @Test
+    void uneConnexionGardeeOuverteNestPasUnePageLente() {
+        requests("SUCCESS", 100, 50);
+        meters.timer("http.server.requests", "uri", "/api/stream", "outcome", "SUCCESS").record(Duration.ofSeconds(12));
+        meters.timer("http.server.requests", "uri", "/suivi", "outcome", "SUCCESS").record(Duration.ofMinutes(10));
+        meters.timer("http.server.requests", "uri", "/export", "outcome", "SUCCESS").record(Duration.ofSeconds(10));
+        assertThat(metric(report(), "request-time")).as("l'export lent compte, pas les connexions ouvertes").isEqualTo(149);
+    }
+
+    @Test
+    void uneConnexionEnDirectQuiSeTermineNestPasUneErreur() {
+        requests("SUCCESS", 20, 50);
+        for (var uri : List.of("/api/stream", "/error"))
+            for (int i = 0; i < 8; i++)
+                meters.timer("http.server.requests", "uri", uri, "status", "503", "outcome", "SERVER_ERROR").record(Duration.ofMinutes(5));
+        assertThat(check(report(), "requests", "value")).isEqualTo("Aucune erreur récente");
+        for (int i = 0; i < 6; i++)
+            meters.timer("http.server.requests", "uri", "/clubs", "status", "500", "outcome", "SERVER_ERROR").record(Duration.ofSeconds(30));
+        assertThat(check(report(), "requests", "level")).as("une page qui attend la base 30 s puis échoue compte").isEqualTo("bad");
+    }
+
+    private void door(String method, String uri, String status, int count) {
+        var timer = meters.timer("http.server.requests", "method", method, "uri", uri, "status", status, "outcome", "CLIENT_ERROR");
+        for (int i = 0; i < count; i++) timer.record(Duration.ofMillis(5));
+    }
+
+    private static VigieProperties settings(Map<String, String> services) {
+        return new VigieProperties(null, null, null, null, null, null, services, null, null, null);
+    }
+
+    private String facts(SuspicionSource suspicion) {
+        return String.valueOf(suspicion(suspicion, "facts"));
     }
 
     private Object suspicion(SuspicionSource suspicion, String field) {
@@ -125,8 +191,11 @@ class TrafficSourceTest {
         Gauge.builder("executor.active", active::get).tag("name", "envois").register(meters);
         Gauge.builder("executor.pool.size", () -> 2).tag("name", "envois").register(meters);
         Gauge.builder("executor.queued", queued::get).tag("name", "envois").register(meters);
+        Gauge.builder("executor.active", () -> 1).tag("name", "taskScheduler").register(meters);
+        Gauge.builder("executor.pool.size", () -> 1).tag("name", "taskScheduler").register(meters);
+        Gauge.builder("executor.queued", () -> 9).tag("name", "taskScheduler").register(meters);
         var done = meters.counter("executor.completed", "name", "envois");
-        var work = new WorkSource(() -> meters, clock);
+        var work = new WorkSource(() -> meters, () -> Set.of("taskScheduler"), clock);
         java.util.function.Function<String, Object> read =
                 field -> check(new ReportWriter("1", now, () -> List.of(work), Set.of()).write(), "background", field);
         assertThat(read.apply("value")).as("un fil est libre").isEqualTo("Rien en attente");
@@ -170,7 +239,7 @@ class TrafficSourceTest {
 
     @Test
     void nommeSeulementLesServicesChoisis() {
-        var services = new ServiceSource(() -> meters, Map.of("api.paiement.example", "Paiements"), clock);
+        var services = new ServiceSource(() -> meters, settings(Map.of("api.paiement.example", "Paiements")), clock);
         call("api.paiement.example", "SUCCESS", 7, 100);
         call("api.paiement.example", "UNKNOWN", 2, 100);
         call("lea-dupont.example", "SUCCESS", 5, 9_000);

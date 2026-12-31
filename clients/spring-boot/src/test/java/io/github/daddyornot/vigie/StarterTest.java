@@ -147,7 +147,7 @@ class StarterTest {
         assertThat(one(json, "jobs", "Taches.casser", "detail")).isEqualTo("La dernière exécution a échoué : IllegalStateException");
         assertThat(JsonPath.<String>read(json, "$.runtime.springBoot")).matches("\\d+\\.\\d+\\.\\d+.*");
         assertThat(one(json, "checks", "background", "value")).isEqualTo("Rien en attente");
-        assertThat(one(json, "checks", "suspicious", "facts").toString()).as("Spring Security compte aussi").contains("Mots de passe refusés");
+        assertThat(json).as("pas de connexion vue : ne pas dire « 0 refus »").doesNotContain("Connexions refusées");
     }
 
     @Test
@@ -185,10 +185,10 @@ class StarterTest {
     @Test
     void sansCleNiHttpsRienNePart() {
         for (var properties : List.of(
-                new VigieProperties("https://vigie.example", " ", null, null, null, null, null, null),
-                new VigieProperties("http://vigie.example", "cle", null, null, null, null, null, null),
-                new VigieProperties(null, "cle", null, null, null, null, null, null),
-                new VigieProperties("pas une adresse", "cle", null, null, null, null, null, null))) {
+                new VigieProperties("https://vigie.example", " ", null, null, null, null, null, null, null, null),
+                new VigieProperties("http://vigie.example", "cle", null, null, null, null, null, null, null, null),
+                new VigieProperties(null, "cle", null, null, null, null, null, null, null, null),
+                new VigieProperties("pas une adresse", "cle", null, null, null, null, null, null, null, null))) {
             var sender = new VigieSender(properties, null, Set::of);
             sender.start();
             assertThat(sender.isRunning()).isFalse();
@@ -205,7 +205,7 @@ class StarterTest {
             e.close();
         });
         other.start();
-        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null, null);
+        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null, null, null, null);
         var writer = new ReportWriter("1", java.time.Instant.now(), List::of, java.util.Set.of());
         var sender = new VigieSender(properties, writer, Set::of, Duration.ZERO, Duration.ofMillis(50), Duration.ofHours(1));
         sender.start();
@@ -232,7 +232,7 @@ class StarterTest {
             e.close();
         });
         other.start();
-        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null, null);
+        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null, null, null, null);
         var writer = new ReportWriter("1", Instant.now(), List::of, Set.of());
         var sender = new VigieSender(properties, writer, Set::of, Duration.ZERO, Duration.ofHours(1), Duration.ofMillis(50));
         sender.start();
@@ -256,7 +256,7 @@ class StarterTest {
         });
         other.start();
         var failing = new java.util.concurrent.CopyOnWriteArraySet<String>(Set.of("ancienne"));
-        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null, null);
+        var properties = new VigieProperties("http://localhost:" + other.getAddress().getPort(), "cle", null, null, null, null, null, null, null, null);
         var writer = new ReportWriter("1", Instant.now(), List::of, Set.of());
         var sender = new VigieSender(properties, writer, () -> failing, Duration.ZERO, Duration.ofHours(1), Duration.ofMillis(50));
         sender.start();

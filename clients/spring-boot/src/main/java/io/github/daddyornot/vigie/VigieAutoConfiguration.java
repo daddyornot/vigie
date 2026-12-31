@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.batch.core.job.Job;
@@ -21,6 +22,7 @@ import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent;
 import org.springframework.util.StringUtils;
@@ -96,23 +98,24 @@ public class VigieAutoConfiguration {
 
         @Bean
         Found vigieServices(ObjectProvider<MeterRegistry> registry, VigieProperties properties) {
-            return new Found(new ServiceSource(registry::getIfUnique, properties.services(), Clock.systemUTC()));
+            return new Found(new ServiceSource(registry::getIfUnique, properties, Clock.systemUTC()));
         }
 
         @Bean
-        Found vigieSuspicion(ObjectProvider<MeterRegistry> registry, ObjectProvider<PasswordCount> passwords) {
+        Found vigieSuspicion(ObjectProvider<MeterRegistry> registry, ObjectProvider<PasswordCount> passwords, VigieProperties properties) {
             return new Found(new SuspicionSource(
-                    registry::getIfUnique, () -> passwords.stream().findFirst().map(PasswordCount::get).orElse(null), Clock.systemUTC()));
+                    registry::getIfUnique, () -> passwords.stream().mapToLong(PasswordCount::get).sum(), properties, Clock.systemUTC()));
         }
 
         @Bean
-        Found vigieWork(ObjectProvider<MeterRegistry> registry) {
-            return new Found(new WorkSource(registry::getIfUnique, Clock.systemUTC()));
+        Found vigieWork(ObjectProvider<MeterRegistry> registry, ListableBeanFactory beans) {
+            return new Found(new WorkSource(
+                    registry::getIfUnique, () -> Set.of(beans.getBeanNamesForType(ThreadPoolTaskScheduler.class, true, false)), Clock.systemUTC()));
         }
 
         @Bean
-        Found vigieTraffic(ObjectProvider<MeterRegistry> registry) {
-            return new Found(new TrafficSource(registry::getIfUnique, Clock.systemUTC()));
+        Found vigieTraffic(ObjectProvider<MeterRegistry> registry, VigieProperties properties) {
+            return new Found(new TrafficSource(registry::getIfUnique, properties, Clock.systemUTC()));
         }
     }
 

@@ -595,6 +595,17 @@ describe.each([
       expect(sent).toMatchObject([{ title: 'L’Étoile : réglé' }]);
     });
 
+    it('prévient dès le premier passage d’un accès nouveau au serveur, même s’il est effacé ensuite', async () => {
+      const access = (level: 'ok' | 'bad', value: string) => ({
+        ...REPORT,
+        checks: [{ id: 'access', label: 'Accès au serveur', level, value }],
+      });
+      await pass(access('bad', '1 nouvelle clé SSH'));
+      expect(sent).toMatchObject([{ title: 'L’Étoile : Accès au serveur' }]);
+      await pass(access('ok', 'Rien de nouveau'));
+      expect(sent).toMatchObject([{ title: 'L’Étoile : réglé' }]);
+    });
+
     it('ne dit rien d’un problème passager ni d’un point mineur', async () => {
       const minor = { ...REPORT, checks: [{ id: 'm', label: 'E-mails', level: 'warn', value: '2 refusés' }] };
       for (const body of [failing, REPORT, minor, minor, minor]) {

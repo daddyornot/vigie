@@ -27,7 +27,11 @@ function message(app: AppView, one: string | undefined, many: string, lines: str
 /** En dessous, une tâche repasse vite : un raté isolé se corrige souvent seul, et l'annoncer à chaque fois lasserait. */
 const RARE = 55 * 60_000;
 
+/** Un intrus peut effacer ses traces avant le passage suivant. Le message, lui, est déjà parti. */
+const INTRUSION = 'check:access';
+
 function isFact(app: AppView, p: Point): boolean {
+  if (p.rubric === 'health' && p.key === INTRUSION) return true;
   const job = p.rubric === 'jobs' ? [...(app.report?.jobs ?? []), ...app.scripts].find((j) => j.id === p.key) : undefined;
   return job?.state === 'failed' && !!job.lastAt && !!job.nextAt && Date.parse(job.nextAt) - Date.parse(job.lastAt) >= RARE;
 }
@@ -52,8 +56,8 @@ const solved = (app: AppView, alerts: Alert[], now: number): Message =>
 
 /**
  * Prévient une fois quand un point apparaît, une fois quand il est réglé. Un point doit être vu à deux passages de suite :
- * un redémarrage ou une coupure de quelques secondes ne réveille personne. Une tâche rare qui a raté, elle, est un
- * fait : le passage suivant ne dirait rien de plus. Un seul message par appli et par passage.
+ * un redémarrage ou une coupure de quelques secondes ne réveille personne. Une tâche rare qui a raté ou un accès
+ * nouveau au serveur, eux, sont des faits : le passage suivant ne dirait rien de plus. Un seul message par appli et par passage.
  *
  * Rend `false` si un message n'est parti sur aucun canal. Il sera retenté au passage suivant.
  */

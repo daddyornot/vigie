@@ -1,7 +1,9 @@
 package io.github.daddyornot.vigie;
 
+import io.github.daddyornot.vigie.VigieProperties.Limit;
 import io.github.daddyornot.vigie.VigieReport.Level;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -9,36 +11,49 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Set;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
- * Ce qui ressemble à une attaque : mots de passe essayés en série, robot qui cherche une faille, affluence soudaine. Des
+ * Ce qui ressemble à une attaque : connexions refusées en série, robot qui cherche une faille, affluence soudaine. Des
  * nombres seulement : ni nom, ni adresse. L'appli ne bloque rien ici, elle prévient.
  */
 final class SuspicionSource implements Part {
 
-    /** Quelques visiteurs étourdis n'arrivent pas là en un quart d'heure. */
-    private static final long MANY_PASSWORDS = 30;
-    private static final long MANY_REFUSED = 300;
-    /** Sous ce nombre, « cinq fois plus » ne veut rien dire. */
-    private static final long CROWD = 1000;
+    /** Beaucoup d'applis vérifient elles-mêmes le code ou la clé, sans Spring Security : leur route de connexion le dit aussi. */
+    private static final Pattern LOGIN =
+            Pattern.compile("(?i)/(auth|authenticat\\w*|log-?in|sign-?in|connexion|passkeys?|oauth2?|webauthn)(?=[/.-]|$)");
+    /** À côté d'une connexion, sans en être une. Une session finie y est refusée tous les jours. */
+    private static final Pattern NOT_LOGIN = Pattern.compile("(?i)refresh|log-?out|sign-?(out|up)|regist|enrol|option|request|resend|forgot|e-?mail");
+    /** Un compteur que l'appli peut tenir elle-même, si sa connexion ne se voit nulle part ailleurs. */
+    private static final String OWN = "vigie.logins.refused";
     private static final long TIMES_USUAL = 5;
     private static final Duration A_DAY = Duration.ofHours(24);
 
     private final Supplier<MeterRegistry> registry;
-    private final Supplier<Long> passwords;
+    private final LongSupplier passwords;
+    private final Set<String> logins;
+    private final long manyLogins;
+    private final long manyRefused;
+    private final long crowd;
     private final Clock clock;
     private final Recent<Seen> recent = new Recent<>();
     private final Deque<Crowd> crowds = new ArrayDeque<>();
 
-    /** @param passwords mots de passe refusés depuis le démarrage, ou {@code null} si l'appli ne les compte pas */
-    SuspicionSource(Supplier<MeterRegistry> registry, Supplier<Long> passwords, Clock clock) {
+    /** @param passwords mots de passe refusés par Spring Security depuis le démarrage */
+    SuspicionSource(Supplier<MeterRegistry> registry, LongSupplier passwords, VigieProperties properties, Clock clock) {
         this.registry = registry;
         this.passwords = passwords;
+        this.logins = properties.logins();
+        this.manyLogins = properties.limit(Limit.LOGINS);
+        this.manyRefused = properties.limit(Limit.REFUSED);
+        this.crowd = properties.limit(Limit.CROWD);
         this.clock = clock;
     }
 
-    private record Seen(long passwords, long requests, long refused) {}
+    private record Seen(long logins, long requests, long refused) {}
 
     private record Crowd(Instant at, long requests) {}
 
@@ -50,33 +65,54 @@ final class SuspicionSource implements Part {
     @Override
     public void report(VigieReport report) {
         var meters = registry.get();
-        var counted = passwords.get();
-        var timers = meters == null ? List.<io.micrometer.core.instrument.Timer>of() : meters.find("http.server.requests").timers();
-        if (counted == null && timers.isEmpty()) return;
+        long counted = passwords.getAsLong();
+        var timers = meters == null ? List.<Timer>of() : meters.find("http.server.requests").timers();
+        if (counted == 0 && timers.isEmpty()) return;
         long requests = 0;
         long refused = 0;
+        long atTheDoor = meters == null ? 0 : TrafficSource.count(meters.find(OWN));
+        var hasDoor = counted > 0 || (meters != null && meters.find(OWN).meter() != null);
         for (var timer : timers) {
             if (!TrafficSource.isUsage(timer)) continue;
             requests += timer.count();
+            if (isLogin(timer)) {
+                hasDoor = true;
+                if (isRefused(timer)) atTheDoor += timer.count();
+            }
             if ("CLIENT_ERROR".equals(timer.getId().getTag("outcome"))) refused += timer.count();
         }
         var at = clock.instant();
-        var now = new Seen(counted == null ? 0 : counted, requests, refused);
+        // Un même refus peut être vu des deux côtés : on garde le plus grand, sans additionner.
+        var now = new Seen(Math.max(counted, atTheDoor), requests, refused);
         var before = recent.add(at, now, new Seen(0, 0, 0));
-        describe(report, at, counted != null, !timers.isEmpty(),
-                new Seen(now.passwords - before.passwords, now.requests - before.requests, now.refused - before.refused));
+        describe(report, at, hasDoor, !timers.isEmpty(), new Seen(
+                Math.max(0, now.logins - before.logins), Math.max(0, now.requests - before.requests), Math.max(0, now.refused - before.refused)));
     }
 
-    private void describe(VigieReport report, Instant at, boolean hasPasswords, boolean hasRequests, Seen window) {
+    private boolean isLogin(Timer timer) {
+        var uri = timer.getId().getTag("uri");
+        return uri != null && (logins.contains(uri) || (LOGIN.matcher(uri).find() && !NOT_LOGIN.matcher(uri).find()));
+    }
+
+    /** Lire son compte sans être connecté est refusé à tout visiteur. Un blocage pour trop d'essais, lui, ne trompe pas. */
+    private boolean isRefused(Timer timer) {
+        var id = timer.getId();
+        if ("429".equals(id.getTag("status"))) return true;
+        return "CLIENT_ERROR".equals(id.getTag("outcome"))
+                && !Set.of("404", "405", "415").contains(String.valueOf(id.getTag("status")))
+                && ("POST".equals(id.getTag("method")) || logins.contains(id.getTag("uri")));
+    }
+
+    private void describe(VigieReport report, Instant at, boolean hasDoor, boolean hasRequests, Seen window) {
         var usual = usual(at);
         crowds.addLast(new Crowd(at, window.requests));
 
         var found = new ArrayList<String>();
-        var attacked = window.passwords >= MANY_PASSWORDS;
-        if (attacked) found.add(window.passwords + " mots de passe refusés en 15 min");
-        if (window.refused >= MANY_REFUSED && window.refused * 2 >= window.requests)
+        var attacked = window.logins >= manyLogins;
+        if (attacked) found.add(window.logins + " connexions refusées en 15 min");
+        if (window.refused >= manyRefused && window.refused * 2 >= window.requests)
             found.add(window.refused + " demandes refusées en 15 min, sans doute un robot");
-        if (usual >= 0 && window.requests >= CROWD && window.requests >= usual * TIMES_USUAL)
+        if (usual >= 0 && window.requests >= crowd && window.requests >= usual * TIMES_USUAL)
             found.add("affluence soudaine, " + window.requests + " requêtes en 15 min");
 
         var value = found.isEmpty() ? "Rien d’anormal" : String.join(" ; ", found);
@@ -86,7 +122,7 @@ final class SuspicionSource implements Part {
                 .check("suspicious")
                 .description("Mots de passe essayés en série, robot qui cherche une faille, ou affluence soudaine. "
                         + "Vigie compte et prévient, sans rien bloquer.");
-        if (hasPasswords) check.fact("Mots de passe refusés en 15 min", String.valueOf(window.passwords));
+        if (hasDoor) check.fact("Connexions refusées en 15 min", String.valueOf(window.logins));
         if (hasRequests)
             check.fact("Demandes refusées en 15 min", String.valueOf(window.refused))
                     .fact("Requêtes en 15 min", String.valueOf(window.requests));

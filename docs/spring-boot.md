@@ -34,20 +34,22 @@ Sans `VIGIE_KEY`, rien n'est envoyé : l'appli tourne normalement sur ton poste.
 
 Une méthode `@Scheduled` qui porte le nom d'un batch (`scheduleOrderCleanupJob` pour `orderCleanupJob`) lui donne ses horaires : Vigie sait alors signaler un batch qui ne passe plus.
 
-| Alerte                | Quand                                                                                     |
-| --------------------- | ----------------------------------------------------------------------------------------- |
-| Réponses du site      | au moins 5 erreurs et 5 % des requêtes en 15 minutes                                      |
-| Connexions à la base  | toutes prises et des pages qui attendent, ou des demandes abandonnées                     |
-| Mémoire de l'appli    | 85 % à surveiller, 95 % à régler, après un grand nettoyage de Java                        |
-| Redémarrages          | 3 en 6 heures, sans nouvelle version                                                      |
-| Services externes     | au moins 3 échecs et 20 % des appels en 15 minutes ; 5 secondes en moyenne : à surveiller |
-| Mots de passe refusés | 30 en 15 minutes, avec Spring Security                                                    |
-| Robot                 | 300 demandes refusées en 15 minutes, et la moitié des requêtes : à surveiller             |
-| Affluence soudaine    | 1000 requêtes en 15 minutes, et 5 fois plus que le maximum de la veille : à surveiller    |
-| Arrière-plan          | tout est occupé et rien ne se termine depuis 15 minutes                                   |
-| Java et Spring Boot   | 90 jours avant la fin des mises à jour : à surveiller. Ensuite, à régler                  |
+| Alerte               | Quand                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------- |
+| Réponses du site     | au moins 5 erreurs et 5 % des requêtes en 15 minutes                                      |
+| Connexions à la base | toutes prises et des pages qui attendent, ou des demandes abandonnées                     |
+| Mémoire de l'appli   | 85 % à surveiller, 95 % à régler, après un grand nettoyage de Java                        |
+| Redémarrages         | 3 en 6 heures, sans nouvelle version                                                      |
+| Services externes    | au moins 3 échecs et 20 % des appels en 15 minutes ; 5 secondes en moyenne : à surveiller |
+| Connexions refusées  | 30 en 15 minutes : mot de passe, code ou clé                                              |
+| Robot                | 300 demandes refusées en 15 minutes, et la moitié des requêtes : à surveiller             |
+| Affluence soudaine   | 1000 requêtes en 15 minutes, et 5 fois plus que le maximum de la veille : à surveiller    |
+| Arrière-plan         | tout est occupé et rien ne se termine depuis 15 minutes                                   |
+| Java et Spring Boot  | 90 jours avant la fin des mises à jour : à surveiller. Ensuite, à régler                  |
 
 Une erreur est située par la page telle qu'elle est écrite dans le code (`/clubs/{id}`) et par son type (`IllegalStateException`). Son message n'est jamais envoyé : il peut citer une personne. De même, une attaque est comptée, sans nom ni adresse.
+
+Le nombre prévu ne convient pas ? Il se change dans les [réglages](#réglages-facultatifs), sans attendre une nouvelle version.
 
 Les erreurs du jour repartent de zéro quand l'appli redémarre. La mémoire n'apparaît qu'après le premier grand nettoyage : cela peut prendre des heures. Requêtes, connexions et journaux demandent Actuator.
 
@@ -120,11 +122,24 @@ vigie:
     orderCleanupJob: Nettoyage des commandes # renomme une tâche sans toucher au code
   services: # services externes à nommer, par nom de domaine
     api.stripe.com: Paiements
+  limits: # à partir de combien prévenir, sur 15 minutes. Voici les nombres prévus
+    errors: 5 # pages en erreur
+    service-errors: 3 # appels ratés vers un service externe
+    logins: 30 # connexions refusées
+    refused: 300 # demandes refusées
+    crowd: 1000 # requêtes, pour une affluence soudaine
+  logins: [/api/entree] # une route de connexion au nom inhabituel
   pages: # où régler chaque rubrique : clients, jobs, features, health
     jobs: /exploitation/taches
 ```
 
 `services`, à partir de la version 0.4.0 : les domaines qui n'y sont pas sont comptés ensemble, sans être nommés, car un domaine peut désigner une personne. Seuls les appels faits par le `RestClient` ou le `WebClient` de Spring sont vus, pas ceux d'une bibliothèque qui a son propre client.
+
+`logins`, à partir de la version 0.4.0 : à remplir seulement si la route ne contient ni `auth`, ni `login`, ni `signin`, ni `connexion`, ni `passkey`. Vigie y compte les refus (401, 403, 429…), jamais qui ni d'où. Si la connexion répond « 200 » même quand le code est faux, l'appli peut les compter elle-même :
+
+```java
+Metrics.counter("vigie.logins.refused").increment();
+```
 
 `pages` : le chemin seul. L'adresse de l'espace d'exploitation se règle dans Vigie, à **Modifier**, « Autres adresses ». Disponible à partir de la version 0.3.0.
 

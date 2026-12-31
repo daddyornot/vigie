@@ -84,7 +84,7 @@ sudo vigie access ok
 
 Sinon : retirer la clé de `~/.ssh/authorized_keys` ou l'administrateur en trop, changer les secrets, et lire [incident.md](incident.md).
 
-**Ce n'est pas un antivirus.** Quelqu'un qui a déjà tous les droits sur le serveur peut effacer ses traces ou arrêter le script. Vigie remarque alors qu'il n'a plus de nouvelles.
+**Ce n'est pas un antivirus.** Quelqu'un qui a déjà tous les droits sur le serveur peut effacer ses traces. Mais ce que Vigie a reçu est hors de sa portée : un accès nouveau est annoncé dès le premier passage, sa disparition aussi, et un script arrêté se voit. Reste le cas d'un intrus qui efface tout en moins de 5 minutes, entre deux passages.
 
 Le script retient tout cela dans `/var/lib/vigie`.
 

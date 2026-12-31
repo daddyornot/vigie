@@ -264,10 +264,10 @@ const access = (): Node => ({
 });
 
 const suspicious = (c: Context): Node => ({
-  question: 'Est-ce que quelqu’un essaie des mots de passe ?',
-  known: /mots? de passe/i.test(c.point.why)
+  question: 'Est-ce que quelqu’un essaie d’entrer ?',
+  known: /connexions? refusée/i.test(c.point.why)
     ? { answer: true, because: c.point.why }
-    : { answer: false, because: 'Vigie ne voit pas de mots de passe refusés en série.' },
+    : { answer: false, because: 'Vigie ne voit pas de connexions refusées en série.' },
   yes: {
     advice:
       'Limite les essais par minute, dans l’appli ou devant elle (Cloudflare, Traefik…), et protège les comptes importants par une seconde étape.',

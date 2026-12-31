@@ -1,5 +1,6 @@
 package io.github.daddyornot.vigie;
 
+import io.github.daddyornot.vigie.VigieProperties.Limit;
 import io.github.daddyornot.vigie.VigieReport.Level;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
@@ -14,19 +15,22 @@ import java.util.function.Supplier;
  */
 final class ServiceSource implements Part {
 
-    private static final long MANY = 3;
+    /** Une moyenne sur moins d'appels ne dit rien. */
+    private static final long ENOUGH = 3;
     private static final double BAD_SHARE = 0.2;
     private static final double SLOW = 5_000;
     private static final String OTHERS = "";
 
     private final Supplier<MeterRegistry> registry;
     private final Map<String, String> labels;
+    private final long many;
     private final Clock clock;
     private final Recent<Map<String, Calls>> recent = new Recent<>();
 
-    ServiceSource(Supplier<MeterRegistry> registry, Map<String, String> labels, Clock clock) {
+    ServiceSource(Supplier<MeterRegistry> registry, VigieProperties properties, Clock clock) {
         this.registry = registry;
-        this.labels = labels;
+        this.labels = properties.services();
+        this.many = properties.limit(Limit.SERVICE_ERRORS);
         this.clock = clock;
     }
 
@@ -39,7 +43,8 @@ final class ServiceSource implements Part {
         }
 
         Calls since(Calls before) {
-            return new Calls(total - before.total, failed - before.failed, millis - before.millis);
+            // Certains registres repartent de zéro à chaque relevé.
+            return new Calls(Math.max(0, total - before.total), Math.max(0, failed - before.failed), Math.max(0, millis - before.millis));
         }
     }
 
@@ -61,8 +66,8 @@ final class ServiceSource implements Part {
         var id = host.equals(OTHERS) ? "services" : VigieReport.toId("service:" + host);
         var label = host.equals(OTHERS) ? "Autres services externes" : labels.get(host);
         var average = calls.total == 0 ? 0 : calls.millis / calls.total;
-        var failing = calls.failed >= MANY && calls.failed >= calls.total * BAD_SHARE;
-        var slow = calls.total >= MANY && average >= SLOW;
+        var failing = calls.failed >= many && calls.failed >= calls.total * BAD_SHARE;
+        var slow = calls.total >= ENOUGH && average >= SLOW;
         var value = calls.total == 0
                 ? "Aucun appel récent"
                 : calls.failed > 0

@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -20,11 +21,17 @@ final class WorkSource implements Part {
     private static final Duration STUCK = Duration.ofMinutes(15);
 
     private final Supplier<MeterRegistry> registry;
+    private final Supplier<Set<String>> schedulers;
     private final Clock clock;
     private final Map<String, Progress> progress = new HashMap<>();
 
-    WorkSource(Supplier<MeterRegistry> registry, Clock clock) {
+    /**
+     * @param schedulers les planificateurs, à laisser de côté : leur file contient les prochains passages, pas du retard. Une
+     *     tâche planifiée en retard est déjà signalée.
+     */
+    WorkSource(Supplier<MeterRegistry> registry, Supplier<Set<String>> schedulers, Clock clock) {
         this.registry = registry;
+        this.schedulers = schedulers;
         this.clock = clock;
     }
 
@@ -45,13 +52,14 @@ final class WorkSource implements Part {
         long blocked = 0;
         var longest = Duration.ZERO;
         var found = false;
+        var skipped = schedulers.get();
         for (var queue : meters.find("executor.queued").gauges()) {
             var name = Objects.requireNonNullElse(queue.getId().getTag("name"), "");
+            if (skipped.contains(name)) continue;
             double busy = value(meters, "executor.active", name);
             double size = value(meters, "executor.pool.size", name);
             long queued = Math.round(queue.value());
             found = true;
-            // La file d'un planificateur contient ses prochains passages : elle n'attend que si tout est occupé.
             var full = size > 0 && busy >= size && queued > 0;
             var done = TrafficSource.count(meters.find("executor.completed").tag("name", name));
             var before = progress.get(name);
