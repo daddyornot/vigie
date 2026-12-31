@@ -8,7 +8,7 @@ Le starter envoie le rapport toutes les 5 minutes. Il demande Spring Boot 4.1 ou
 <dependency>
     <groupId>io.github.daddyornot</groupId>
     <artifactId>vigie-spring-boot-starter</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
 </dependency>
 ```
 
