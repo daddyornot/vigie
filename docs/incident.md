@@ -13,6 +13,18 @@ Vigie n'agit sur aucune appli : une panne ici ne les touche pas. Elle prévient 
 | **« Ta session est terminée » en boucle**  | `ACCESS_TEAM`, `ACCESS_AUD` ou `OWNER_EMAILS` manque ou est faux.                                               |
 | **Erreurs jusqu'au lendemain**             | Limite gratuite atteinte. Elle se remet à zéro à minuit, heure universelle. Chercher une appli qui envoie trop. |
 
+## Une connexion SSH ou une clé inconnue
+
+D'abord, `sudo vigie access` sur le serveur : il montre quelle clé, quand et d'où. Une CI qui a changé d'adresse ? Voir [Déploiements](deploiements.md). Si personne ne la reconnaît, agir tout de suite, dans cet ordre :
+
+1. **Fermer la porte** : retirer la ligne de cette clé dans `~/.ssh/authorized_keys` du compte indiqué, et tout administrateur en trop.
+2. **Sortir l'intrus** : `who` montre les sessions ouvertes, `sudo pkill -KILL -u <compte>` ferme celles d'un compte. Garde ta propre session ouverte.
+3. **Changer ce que le serveur connaissait** : mots de passe, clés et jetons des applis, des sauvegardes et de la CI.
+4. **Si la clé était celle d'un déploiement** : en créer une autre, et **Remplacer le jeton** dans Vigie.
+5. **Dans le doute, réinstaller** : avec les droits d'administrateur, un intrus peut se cacher.
+
+Si des données de personnes ont pu être lues, la CNIL doit être prévenue sous 72 heures.
+
 ## Une clé a fuité
 
 Réglages, « Rapports et clé » de l'appli, « Remplacer la clé ». L'ancienne cesse de marcher aussitôt. Avec elle, on pouvait seulement déposer de faux rapports pour cette appli, pas lire Vigie.

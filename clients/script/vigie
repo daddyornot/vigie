@@ -5,7 +5,7 @@
 set -u
 
 # À changer avec CHANGELOG.md, juste à côté.
-VERSION=1.0.0
+VERSION=1.1.0
 
 ETC="${VIGIE_ENV_FILE:-/etc/vigie.env}"
 
@@ -23,7 +23,8 @@ vigie run "Nom" 24h commande...   lance la commande et dit à Vigie si elle a r�
                                   24h : écart entre deux passages (30m, 24h, 7d)
 vigie server                      envoie l'état du serveur
 vigie ports                       accepte les ports ouverts en ce moment
-vigie access                      montre les accès nouveaux au serveur, et « vigie access ok » les accepte
+vigie access                      montre les accès nouveaux, les déploiements et les clés utilisées
+vigie access ok                   accepte les accès nouveaux
 vigie containers                  n'attend plus les conteneurs arrêtés en ce moment
 vigie forget "Nom"                ne suit plus ce script
 vigie version                     donne la version de ce script
@@ -327,39 +328,131 @@ doors() {
   done | sort -u
 }
 
-# Ce que le service SSH a noté depuis un moment donné.
-ssh_journal() { journalctl -q --no-pager -o cat -t sshd -t sshd-session --since "$1" 2>/dev/null; }
+# Ce que le service SSH a noté depuis un moment donné, chaque ligne avec son heure exacte (en secondes) devant.
+ssh_journal() { journalctl -q --no-pager -o short-unix -t sshd -t sshd-session --since "$1" 2>/dev/null; }
 
-# « clé ou compte|réseau|vu le|adresse|compte » pour chaque connexion réussie. Le réseau plutôt que l'adresse : celle d'une box change un peu.
+# « heure|clé ou compte|réseau|adresse|compte » pour chaque connexion réussie. Le réseau plutôt que l'adresse : celle d'une box change un peu.
 logins() {
-  awk -v now="$1" '
-    $1 == "Accepted" && $3 == "for" && $5 == "from" {
-      ip = $6
+  awk -v after="$1" '
+    $4 == "Accepted" && $6 == "for" && $8 == "from" && $1 + 0 > after + 0 {
+      ip = $9
       if (ip ~ /^(10|127|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\./ || ip ~ /^(::1$|f[cd]|fe80)/) net = "local"
       else if (ip ~ /:/) { split(ip, part, ":"); net = part[1] ":" part[2] ":" part[3] }
       else { split(ip, part, "."); net = part[1] "." part[2] "." part[3] }
-      who = $NF ~ /^SHA256:/ ? $NF : $2 " " $4
-      print who "|" net "|" now "|" ip "|" $4
+      who = $NF ~ /^SHA256:/ ? $NF : $5 " " $7
+      print $1 "|" who "|" net "|" ip "|" $7
     }'
 }
 
-# Retient les connexions depuis le dernier passage. Le premier apprend le dernier mois.
+# Demande à Vigie les clés de déploiement et les fenêtres annoncées depuis une heure donnée. Range les unes dans
+# « deploy.keys », les autres dans « deploy.windows », et met dans « gap » le retard de l'horloge du serveur sur celle de Vigie.
+# Échoue au moindre doute : mieux vaut une alerte de trop.
+ask_deploys() {
+  answer="$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
+    curl -sS -K - -m 10 --retry 2 --retry-max-time 25 -w '\n%{http_code}' "${url%/}/ingest/report?type=deploy&since=${1%.*}" 2>/dev/null)" || return 1
+  [ "$(printf '%s\n' "$answer" | tail -n 1)" = 200 ] || return 1
+  case "$answer" in
+    # Une Vigie plus ancienne ne connaît pas les déploiements : aucune clé n'a pu y être déclarée.
+    '{"send":'*) [ ! -s "$STATE/deploy.keys" ] || return 1; : >"$STATE/deploy.keys"; : >"$STATE/deploy.windows"; gap=0; return 0 ;;
+  esac
+  : >"$STATE/deploy.keys.new" && : >"$STATE/deploy.windows.new" || return 1
+  gap="$(printf '%s\n' "$answer" | LC_ALL=C awk -F'|' -v OFS='|' -v here="$(date +%s)" -v keys="$STATE/deploy.keys.new" -v windows="$STATE/deploy.windows.new" '
+    function number(n) { return n ~ /^[0-9]+(\.[0-9]+)?$/ }
+    NR == 1 { if ($1 != "vigie-deploy" || $2 != "1" || !number($3)) { wrong = 1; exit } late = $3 - here; next }
+    $0 == "fin" { whole = 1; exit }
+    $1 == "cle" { if (!number($2) || $3 !~ /^SHA256:/) { wrong = 1; exit } print $2, $3 > keys }
+    $1 == "fenetre" { if (!number($2) || !number($3) || !number($4) || !number($5) || $6 == "") { wrong = 1; exit } print $2, $3, $4, $5, $6, $7 > windows }
+    # Un écart de 2 secondes vient de la mesure elle-même.
+    END { if (wrong || !whole) exit 1; printf "%.3f", (late > 2 || late < -2) ? late : 0 }')" || return 1
+  mv "$STATE/deploy.windows.new" "$STATE/deploy.windows" && mv "$STATE/deploy.keys.new" "$STATE/deploy.keys"
+}
+
+# judge <Vigie a répondu : 1 ou 0> <écart d'horloge>. Lit des connexions, « heure|clé|réseau|adresse|compte|verdict|raison ».
+# Écrit celles qui restent à dire : « ! » pour une alerte, « ? » pour une connexion que Vigie n'a pas encore pu éclairer.
+# Une clé déclarée n'est couverte que par une fenêtre du même accès, à l'heure réelle de la connexion. Elle n'apprend rien :
+# ni son réseau ni son habitude de voyager ne la rendent connue.
+judge() {
+  LC_ALL=C awk -F'|' -v OFS='|' -v sure="$1" -v gap="$2" -v logins="$STATE/logins" -v keys="$STATE/deploy.keys" \
+    -v windows="$STATE/deploy.windows" -v learned="$STATE/logins.new" -v covered="$STATE/covered.new" '
+    function learn(who, net) { if (!((who, net) in known)) { known[who, net] = 1; count[who]++; return 1 } return 0 }
+    BEGIN {
+      while ((getline line < logins) > 0) { split(line, p, "|"); print line > learned; learn(p[1], p[2]) }
+      while ((getline line < keys) > 0) { split(line, p, "|"); declared[p[2]] = 1; holds[p[1], p[2]] = 1 }
+      while (sure && (getline line < windows) > 0) {
+        split(line, p, "|"); n++
+        access[n] = p[1]; id[n] = p[2]; from[n] = p[3] - gap - 5; to[n] = p[4] - gap + 5; label[n] = p[5]; link[n] = p[6]
+      }
+    }
+    NF < 5 { next }
+    {
+      at = $1; who = $2; net = $3; verdict = $6; why = $7
+      if (who in declared) {
+        if (sure) {
+          found = 0
+          for (i = 1; i <= n && !found; i++) if (((access[i], who) in holds) && at >= from[i] && at <= to[i]) found = i
+          if (found) { print id[found], at, who, $4, $5, label[found], link[found] > covered; next }
+        }
+        print at, who, net, $4, $5, "!", (sure ? "hors" : "inconnu")
+        next
+      }
+      if (verdict == "!" && (why != "inconnu" || !sure)) {
+        if (why == "nouveau" || why == "ancien") { learn(who, net); strange[who, net] = 1 }
+        print; next
+      }
+      if ((who, net) in known) {
+        if ((who, net) in strange) print at, who, net, $4, $5, "!", "nouveau"
+        else if (!sure) print at, who, net, $4, $5, "?", ""
+        next
+      }
+      # Une clé déjà venue de 5 réseaux voyage par métier : un de plus ne dit rien.
+      if (count[who] >= 5) {
+        if (!sure) { print at, who, net, $4, $5, "?", ""; next }
+        learn(who, net); print who, net, 0, $4, $5 > learned
+        next
+      }
+      learn(who, net); strange[who, net] = 1
+      print at, who, net, $4, $5, "!", "nouveau"
+    }'
+}
+
+# Lit les connexions depuis le dernier passage et les juge. Le tout premier apprend le dernier mois. Échoue si le journal est illisible.
 learn_logins() {
   command -v journalctl >/dev/null 2>&1 || return 1
   moment="$(date +%s)"
-  if [ -e "$STATE/logins" ] && [ -s "$STATE/logins.at" ]; then
-    lines="$(ssh_journal "@$(($(cat "$STATE/logins.at") - 60))")" || return 1
-    fresh="$moment"
-  else
+  if [ ! -e "$STATE/logins" ] || [ ! -s "$STATE/logins.at" ]; then
     lines="$(ssh_journal '-30 days')" || return 1
-    fresh=0
-    : >"$STATE/logins"
+    printf '%s\n' "$lines" | logins 0 | awk -F'|' -v OFS='|' '!(($2, $3) in known) { known[$2, $3] = 1; print $2, $3, 0, $4, $5 }' >"$STATE/logins.new" &&
+      mv "$STATE/logins.new" "$STATE/logins" && read_until 0
+    return
   fi
-  # Une clé déjà venue de 5 réseaux voyage par métier, comme celle d'un déploiement automatique : un de plus ne dit rien.
-  printf '%s\n' "$lines" | logins "$fresh" | awk -F'|' -v OFS='|' -v old="$STATE/logins" '
-    BEGIN { while ((getline line < old) > 0) { print line; split(line, p, "|"); if (!((p[1], p[2]) in known)) { known[p[1], p[2]] = 1; count[p[1]]++ } } }
-    !(($1, $2) in known) { if (count[$1] >= 5) $3 = 0; known[$1, $2] = 1; count[$1]++; print }' >"$STATE/logins.new" &&
-    mv "$STATE/logins.new" "$STATE/logins" && echo "$moment" >"$STATE/logins.at"
+  # Jusqu'à la version 1.0.0, les connexions à dire étaient dans « logins », à l'heure du contrôle.
+  if [ ! -e "$STATE/pending" ]; then
+    awk -F'|' -v OFS='|' '$3 > 0 { print $3, $1, $2, $4, $5, "!", "ancien" }' "$STATE/logins" >"$STATE/pending.new" &&
+      awk -F'|' '!($3 > 0)' "$STATE/logins" >"$STATE/logins.new" &&
+      mv "$STATE/logins.new" "$STATE/logins" && mv "$STATE/pending.new" "$STATE/pending" || return 1
+  fi
+  last="$(cat "$STATE/logins.at")"
+  # Une horloge revenue en arrière : relire un peu plutôt que de manquer une connexion.
+  [ "${last%.*}" -le "$((moment + 60))" ] || last=$((moment - 3600))
+  lines="$(ssh_journal "@${last%.*}")" || return 1
+  { cat "$STATE/pending" && printf '%s\n' "$lines" | logins "$last" | sed 's/$/||/'; } >"$STATE/judged" || return 1
+  if [ -s "$STATE/judged" ]; then
+    sure=0 gap=0
+    if ask_deploys "$(sort -n "$STATE/judged" | head -n 1 | cut -d'|' -f1)"; then sure=1; else gap=0; fi
+    : >"$STATE/logins.new" && : >"$STATE/covered.new" && judge "$sure" "$gap" <"$STATE/judged" >"$STATE/pending.new" || return 1
+    # La trace des déploiements, gardée 90 jours.
+    { [ ! -e "$STATE/covered" ] || awk -F'|' -v old="$((moment - 7776000))" '$2 > old' "$STATE/covered"; cat "$STATE/covered.new"; } >"$STATE/judged" &&
+      mv "$STATE/judged" "$STATE/covered" && mv "$STATE/logins.new" "$STATE/logins" && mv "$STATE/pending.new" "$STATE/pending" || return 1
+  fi
+  rm -f "$STATE/judged" "$STATE/covered.new"
+  read_until "$last"
+}
+
+# Retient l'heure de la dernière ligne lue : rien n'est lu deux fois, et rien ne manque.
+read_until() {
+  printf '%s\n' "$lines" | LC_ALL=C awk -v last="$1" -v now="$moment" '
+    $1 ~ /^[0-9]+(\.[0-9]+)?$/ && $1 + 0 > last + 0 { last = $1 } END { print ((last + 0 > 0) ? last : now - 60) }' >"$STATE/logins.at.new" &&
+    mv "$STATE/logins.at.new" "$STATE/logins.at"
 }
 
 # Les portes ajoutées depuis la dernière acceptation.
@@ -367,29 +460,115 @@ new_doors() {
   doors | awk -v old="$STATE/access" 'BEGIN { while ((getline line < old) > 0) known[line] = 1 } !($0 in known)'
 }
 
+# « empreinte|compte|nom » pour chaque clé acceptée. Le nom est le commentaire écrit à côté d'elle.
+key_names() {
+  command -v ssh-keygen >/dev/null 2>&1 || return 0
+  awk -F: '$6 != "" { print $1 "|" $6 }' "$ACCOUNTS/passwd" 2>/dev/null | while IFS='|' read -r user home; do
+    for file in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
+      [ ! -r "$file" ] || ssh-keygen -lf "$file" 2>/dev/null | awk -v user="$user" '
+        $2 ~ /^SHA256:/ { print_ = $2; $1 = $2 = $NF = ""; gsub(/^ +| +$/, ""); gsub(/\|/, " "); if ($0 != "no comment") print print_ "|" user "|" $0 }'
+    done
+  done
+}
+
+# Une heure du journal, avec son fuseau. « moment_of 1767225600.12 [format] »
+moment_of() { date -d "@${1%.*}" "+${2:-%d/%m/%Y à %H:%M:%S %Z}" 2>/dev/null || echo "heure inconnue"; }
+utc() { date -u -d "@${1%.*}" +%Y-%m-%dT%H:%M:%SZ; }
+
+# Une ligne par clé qui a servi à une connexion suspecte. Le nom part dans l'alerte : il en est retiré s'il contient « @ », ou
+# tout ce qui pourrait désigner une personne. La fin de l'empreinte suffit alors à reconnaître la clé.
+suspects() {
+  key_names >"$STATE/names"
+  LC_ALL=C awk -F'|' -v OFS='|' -v names="$STATE/names" '
+    BEGIN { while ((getline line < names) > 0) { split(line, p, "|"); if (!(p[1] in name)) name[p[1]] = p[3] } }
+    $6 == "!" { n[$2]++; if ($1 + 0 > last[$2] + 0) last[$2] = $1 }
+    END {
+      for (who in n) {
+        given = name[who]; digits = given; gsub(/[^0-9]/, "", digits)
+        if (who !~ /^SHA256:/) title = "Mot de passe"
+        else if (given ~ /^[A-Za-z0-9 ._-]+$/ && given ~ /[A-Za-z]/ && length(given) <= 30 && length(digits) < 8) title = "Clé " given
+        else title = "Clé qui finit par " substr(who, length(who) - 7)
+        print last[who], n[who], title
+      }
+    }' "$STATE/pending" | sort -rn
+  rm -f "$STATE/names"
+}
+
+# Note quand un accès suspect apparaît, pour que Vigie prévienne de nouveau même si une alerte est déjà ouverte.
+# Au plus une fois par heure pour une même clé et une même adresse.
+alarm() {
+  {
+    printf '%s\n' "$added"
+    [ ! -e "$STATE/pending" ] || awk -F'|' '$6 == "!" { print $2 "|" $4 "|" int($1 / 3600) }' "$STATE/pending"
+  } | sed '/^$/d' | sort -u >"$STATE/alarm.new"
+  [ -e "$STATE/alarm" ] || : >"$STATE/alarm"
+  if [ -n "$(awk -v old="$STATE/alarm" 'BEGIN { while ((getline line < old) > 0) known[line] = 1 } !($0 in known)' "$STATE/alarm.new")" ]; then
+    utc "$(date +%s)" >"$STATE/alarm.at"
+  fi
+  if [ -s "$STATE/alarm.new" ]; then alarmed="$(cat "$STATE/alarm.at" 2>/dev/null)"; fi
+  mv "$STATE/alarm.new" "$STATE/alarm"
+}
+
+# Ce que les fenêtres ont couvert depuis un jour, pour l'écran : combien et quand, jamais d'où.
+covered() {
+  [ -s "$STATE/covered" ] || return 0
+  awk -F'|' -v old="$(($(date +%s) - 86400))" '
+    { n[$1]++; if (!($1 in first) || $2 + 0 < first[$1] + 0) first[$1] = $2; if ($2 + 0 > last[$1] + 0) last[$1] = $2 }
+    END { for (id in n) if (last[id] + 0 > old) print id, n[id], first[id], last[id] }' "$STATE/covered" | sort -rn | head -n 20 |
+    while read -r id n first last; do
+      printf '{"id":%s,"count":%s,"firstAt":"%s","lastAt":"%s"}\n' "$id" "$n" "$(utc "$first")" "$(utc "$last")"
+    done | awk '{ all = all (NR > 1 ? "," : "") $0 } END { print all }'
+}
+
+alarmed='' deploys=''
 access() {
   remembers || return 0
-  [ -e "$STATE/access" ] || (umask 077 && doors >"$STATE/access")
+  # Ces fichiers disent qui vient, et d'où.
+  before="$(umask)"
+  umask 077
+  [ -e "$STATE/access" ] || doors >"$STATE/access"
   added="$(new_doors)"
-  strangers=0
+  strangers=0 waiting=0 blind=''
   if learn_logins; then
-    strangers="$(awk -F'|' '$3 > 0 { n++ } END { print n + 0 }' "$STATE/logins")"
-    fact "Essais refusés depuis 1 h" "$(ssh_journal '-1 hour' | awk '/^(Failed password|Invalid user|Connection closed by (authenticating|invalid) user)/ { n++ } END { print n + 0 }')"
+    fact "Essais refusés depuis 1 h" "$(ssh_journal '-1 hour' | awk '$4 " " $5 " " $6 " " $7 ~ /^(Failed password|Invalid user|Connection closed by (authenticating|invalid))/ { n++ } END { print n + 0 }')"
+  else
+    blind=1
   fi
-  # Combien, jamais qui ni d'où : le détail reste sur le serveur.
+  # Même si le journal vient de se fermer, ce qui était suspect le reste.
+  if [ -s "$STATE/pending" ]; then
+    strangers="$(awk -F'|' '$6 == "!" { n++ } END { print n + 0 }' "$STATE/pending")"
+    waiting="$(awk -F'|' '$6 == "?" { n++ } END { print n + 0 }' "$STATE/pending")"
+  fi
+  alarm
+  deploys="$(covered)"
+  # Combien, quand et avec quelle clé. Jamais l'adresse ni le compte : le détail reste sur le serveur.
   found="$(printf '%s\n' "$added" | awk -F'|' -v logins="$strangers" '
     function say(n, one, many) { if (n) all = all (all ? ", " : "") n " " (n > 1 ? many : one) }
     $1 == "clé" { keys++ }
     $1 == "compte" { accounts++ }
     END {
-      say(logins, "connexion depuis un endroit jamais vu", "connexions depuis des endroits jamais vus")
+      say(logins, "connexion à vérifier", "connexions à vérifier")
       say(keys, "nouvelle clé SSH", "nouvelles clés SSH")
       say(accounts, "nouvel accès administrateur", "nouveaux accès administrateur")
       print all
     }')"
+  if [ "$strangers" -gt 0 ]; then
+    while IFS='|' read -r last n title; do
+      if [ "$n" -gt 1 ]; then n="$n connexions, la dernière le"; else n="1 connexion, le"; fi
+      fact "$title" "$n $(moment_of "$last")"
+    done <<EOF
+$(suspects | head -n 6)
+EOF
+  fi
+  umask "$before"
   if [ -n "$found" ]; then
     fact "Voir qui et d'où" "sudo vigie access"
+    [ -z "$blind" ] || fact "Connexions SSH" "Journal illisible : les nouvelles ne sont plus vérifiées"
     check access "Accès au serveur" bad "$found"
+  elif [ -n "$blind" ]; then
+    check access "Accès au serveur" warn "Connexions non vérifiées : le journal du service SSH est illisible (journalctl)"
+  elif [ "$waiting" -gt 0 ]; then
+    check access "Accès au serveur" warn "$waiting à vérifier : Vigie n'a pas pu dire si un déploiement était en cours"
   else
     # Sans root, les clés des autres comptes sont illisibles : ne pas laisser croire qu'elles sont vérifiées.
     seen="Rien de nouveau"
@@ -402,27 +581,84 @@ access() {
   fi
 }
 
+# Regroupe des connexions « heure|clé|adresse|compte|raison » et les écrit en clair, de la plus ancienne à la plus récente.
+tell() {
+  LC_ALL=C sort -n | LC_ALL=C awk -F'|' -v OFS='|' -v names="$1" '
+    BEGIN { while ((getline line < names) > 0) { split(line, p, "|"); if (!(p[1] in name)) name[p[1]] = p[3] } }
+    { k = $2 OFS $3 OFS $4 OFS $5; if (!(k in n)) { order[++m] = k; first[k] = $1 } n[k]++; last[k] = $1 }
+    END { for (i = 1; i <= m; i++) { k = order[i]; split(k, p, "|"); print n[k], first[k], last[k], p[1], name[p[1]], p[2], p[3], p[4] } }' |
+    while IFS='|' read -r n first last who name ip user why; do
+      if [ "$n" -gt 1 ]; then line="$n connexions de « $user » depuis $ip, du $(moment_of "$first") au $(moment_of "$last")"
+      else line="Connexion de « $user » depuis $ip, le $(moment_of "$first")"; fi
+      # printf : « echo » interpréterait un nom ou un libellé piégé.
+      printf '%s\n' "$line"
+      case "$who" in SHA256:*) printf '  clé « %s », %s\n' "${name:-sans nom}" "$who" ;; *) echo "  avec un mot de passe" ;; esac
+      case "$why" in
+        hors) echo "  clé de déploiement, mais aucun déploiement n'était annoncé à cette heure" ;;
+        inconnu) echo "  clé de déploiement, mais Vigie n'a pas pu dire si un déploiement était en cours. Le prochain passage réessaiera" ;;
+        ancien) echo "  heure du contrôle : l'ancien script ne lisait pas celle de la connexion" ;;
+      esac
+    done
+}
+
 show_access() {
   case "${1:-}" in '' | ok) ;; *) usage >&2; exit 2 ;; esac
   remembers || { say "à lancer avec sudo."; exit 1; }
+  umask 077
   if [ "${1:-}" = ok ]; then
-    (umask 077 && doors >"$STATE/access")
-    if [ -e "$STATE/logins" ]; then
+    doors >"$STATE/access"
+    if [ -s "$STATE/pending" ] && [ -e "$STATE/logins" ]; then
+      # Une clé de déploiement ne s'habitue à aucun réseau : sa prochaine connexion hors fenêtre sera signalée aussi.
+      { cat "$STATE/logins"; awk -F'|' -v OFS='|' '$6 == "!" && ($7 == "nouveau" || $7 == "ancien") && !(($2, $3) in done) { done[$2, $3] = 1; print $2, $3, 0, $4, $5 }' "$STATE/pending"; } >"$STATE/logins.new" &&
+        awk -F'|' '$6 != "!"' "$STATE/pending" >"$STATE/pending.new" &&
+        mv "$STATE/logins.new" "$STATE/logins" && mv "$STATE/pending.new" "$STATE/pending"
+    elif [ -e "$STATE/logins" ] && [ ! -e "$STATE/pending" ]; then
       awk -F'|' -v OFS='|' '{ $3 = 0; print }' "$STATE/logins" >"$STATE/logins.new" && mv "$STATE/logins.new" "$STATE/logins"
     fi
-    echo "C'est noté : ces accès sont les tiens."
+    echo "C'est noté : ces accès sont les tiens. L'alerte se ferme au prochain passage du script, dans 5 minutes au plus."
     return 0
   fi
-  [ ! -e "$STATE/access" ] || new_doors | awk -F'|' '
-    $1 == "clé" { print "Nouvelle clé SSH pour « " $2 " », qui finit par " substr($3, length($3) - 11) }
-    $1 == "compte" { print "Nouvel accès administrateur pour « " $2 " » (" $3 ")" }'
-  if [ -e "$STATE/logins" ]; then
-    awk -F'|' '$3 > 0 { print $3 "|" $5 "|" $4 "|" ($1 ~ /^SHA256:/ ? "clé " $1 : "mot de passe") }' "$STATE/logins" |
-      while IFS='|' read -r at user ip how; do
-        echo "Connexion de « $user » depuis $ip, $(date -d "@$at" '+%d/%m à %H:%M' 2>/dev/null || echo récemment) ($how)"
+  key_names >"$STATE/names"
+  new=''
+  if [ -e "$STATE/access" ]; then
+    new="$(new_doors | awk -F'|' '
+      $1 == "clé" { print "Nouvelle clé SSH pour « " $2 " », qui finit par " substr($3, length($3) - 11) }
+      $1 == "compte" { print "Nouvel accès administrateur pour « " $2 " » (" $3 ")" }')"
+  fi
+  [ ! -e "$STATE/pending" ] || new="$new${new:+
+}$(awk -F'|' -v OFS='|' '$6 == "!" { print $1, $2, $4, $5, $7 }' "$STATE/pending" | tell "$STATE/names")"
+  if [ -n "$(printf '%s' "$new" | tr -d '\n')" ]; then
+    echo "À vérifier :"
+    printf '%s\n' "$new" | sed '/^$/d; s/^/  /'
+    echo
+    echo "C'est toi, ou quelqu'un que tu connais : sudo vigie access ok"
+    echo "Sinon : retire la clé de ~/.ssh/authorized_keys, puis suis https://github.com/daddyornot/vigie/blob/main/docs/incident.md"
+  else
+    echo "Rien à vérifier au dernier passage du script."
+  fi
+  if [ -s "$STATE/covered" ]; then
+    echo
+    echo "Derniers déploiements annoncés, sans alerte :"
+    awk -F'|' -v OFS='|' '!($1 in seen) { seen[$1] = 1; line[++n] = $1 OFS $6 OFS $7 } END { for (i = n; i > 0 && i > n - 10; i--) print line[i] }' "$STATE/covered" |
+      while IFS='|' read -r id label link; do
+        printf '  %s\n' "$label${link:+ ($link)}"
+        awk -F'|' -v OFS='|' -v id="$id" '$1 == id { print $2, $3, $4, $5, "" }' "$STATE/covered" | tell "$STATE/names" | sed 's/^/    /'
       done
   fi
-  echo "Si tout est voulu : sudo vigie access ok"
+  used="$(ssh_journal '-30 days' | logins 0 | LC_ALL=C awk -F'|' -v OFS='|' -v names="$STATE/names" '
+    BEGIN { while ((getline line < names) > 0) { split(line, p, "|"); if (!(p[1] in name)) name[p[1]] = p[3] } }
+    $2 ~ /^SHA256:/ { n[$2]++; last[$2] = $1; user[$2] = $5; if (!(($2, $3) in known)) { known[$2, $3] = 1; nets[$2]++ } }
+    END { for (who in n) print last[who], n[who], nets[who], user[who], who, name[who] }' | sort -rn | head -n 10)"
+  if [ -n "$used" ]; then
+    echo
+    echo "Clés utilisées depuis 30 jours :"
+    printf '%s\n' "$used" | while IFS='|' read -r last n nets user who name; do
+      printf '  « %s », compte « %s » : %s connexion%s depuis %s réseau%s, la dernière le %s\n    %s\n' "${name:-sans nom}" "$user" \
+        "$n" "$([ "$n" -lt 2 ] || echo s)" "$nets" "$([ "$nets" -lt 2 ] || echo x)" "$(moment_of "$last")" "$who"
+    done
+    echo "Pour une clé de déploiement : copie son empreinte (SHA256:…) dans Vigie, fiche du serveur, Déploiements."
+  fi
+  rm -f "$STATE/names"
 }
 
 # Les données qui sortent du serveur, heure par heure. Un vol de données ou un serveur détourné se voit souvent là.
@@ -722,7 +958,7 @@ EOF
     check uptime "En marche" ok "Depuis $up sans redémarrer"
   fi
   reboot_needed
-  send '' "{\"v\":1,\"version\":$(json "$(uname -r | cut -c1-40)")${booted:+,\"startedAt\":\"$booted\"},\"server\":{\"script\":\"$VERSION\",\"expected\":$expected},\"checks\":[$checks],\"metrics\":[$metrics]}"
+  send '' "{\"v\":1,\"version\":$(json "$(uname -r | cut -c1-40)")${booted:+,\"startedAt\":\"$booted\"},\"server\":{\"script\":\"$VERSION\",\"expected\":$expected${alarmed:+,\"alarmAt\":\"$alarmed\"}${deploys:+,\"deploys\":[$deploys]}},\"checks\":[$checks],\"metrics\":[$metrics]}"
 }
 
 command="${1:-}"

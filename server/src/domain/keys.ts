@@ -9,8 +9,19 @@ export const newKey = (): string => PREFIX + hex(crypto.getRandomValues(new Uint
 export const hashKey = async (key: string): Promise<string> =>
   hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))));
 
+/** Le jeton d'un déploiement. Sa forme diffère : il ne peut servir ni à envoyer un rapport, ni l'inverse. */
+const TOKEN = /^vigie_deploy_[0-9a-f]{64}$/;
+export const newToken = (): string => newKey().replace(PREFIX, `${PREFIX}deploy_`);
+
+const bearer = (authorization: string | null | undefined) => (authorization?.startsWith('Bearer ') ? authorization.slice(7).trim() : '');
+
 /** Écarte sans lire la base tout ce qui n'a pas la forme d'une clé. */
 export function keyFrom(authorization: string | null | undefined): string | null {
-  const key = authorization?.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+  const key = bearer(authorization);
   return SHAPE.test(key) ? key : null;
+}
+
+export function tokenFrom(authorization: string | null | undefined): string | null {
+  const token = bearer(authorization);
+  return TOKEN.test(token) ? token : null;
 }

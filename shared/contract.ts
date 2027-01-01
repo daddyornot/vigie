@@ -91,7 +91,14 @@ export interface Report {
   /** Ce qui fait tourner l'appli. Vigie prévient avant la fin des mises à jour de sécurité. */
   runtime?: { java?: string; springBoot?: string; starter?: string };
   /** Envoyé par `vigie server`. `expected` : combien de conteneurs et d'adresses internes doivent tourner. */
-  server?: { script?: string; expected?: number };
+  server?: {
+    script?: string;
+    expected?: number;
+    /** Quand un accès suspect a été vu pour la dernière fois. S'il change, Vigie prévient de nouveau. */
+    alarmAt?: string;
+    /** Les connexions couvertes par une fenêtre de déploiement. Jamais leur adresse. */
+    deploys?: { id: number; count: number; firstAt: string; lastAt: string }[];
+  };
   checks?: Check[];
   backup?: Backup;
   jobs?: Job[];
@@ -114,7 +121,7 @@ export type PageRubric = (typeof PAGE_RUBRICS)[number];
 // ---------- Ce que l'écran reçoit ----------
 
 export type AppStatus = 'ok' | 'attention' | 'down' | 'silent' | 'waiting';
-export type Rubric = 'clients' | 'jobs' | 'features' | 'health' | 'metrics' | 'versions' | 'reminders' | 'link';
+export type Rubric = 'clients' | 'jobs' | 'features' | 'health' | 'metrics' | 'versions' | 'deploys' | 'reminders' | 'link';
 
 export const COLORS = ['terre', 'miel', 'rose', 'sauge', 'ciel', 'lilas', 'menthe', 'corail', 'ardoise'] as const;
 export type Color = (typeof COLORS)[number];
@@ -158,6 +165,36 @@ export interface ServerView {
   unsure: boolean;
   /** Un redémarrage pas encore annoncé. `over` : le délai est passé et un rapport est arrivé depuis. */
   boot: { at: string; until: string; over: boolean } | null;
+}
+
+/** Un accès de déploiement : qui peut annoncer un déploiement, et avec quelles clés SSH. */
+export interface DeployInput {
+  name: string;
+  /** Les empreintes des clés, comme « SHA256:… ». */
+  prints: string[];
+}
+
+export interface DeployAccess extends DeployInput {
+  id: number;
+  tokenAt: string;
+}
+
+export interface DeployView {
+  accesses: DeployAccess[];
+  /** Les dernières fenêtres, de la plus récente à la plus ancienne. */
+  windows: {
+    id: number;
+    accessId: number;
+    access: string;
+    label: string;
+    link: string | null;
+    from: string;
+    /** La fin au plus tard, ou la fin annoncée. */
+    to: string;
+    closed: boolean;
+    /** Les connexions couvertes, `null` si le serveur n'en a pas vu. */
+    seen: { count: number; firstAt: string; lastAt: string } | null;
+  }[];
 }
 
 /** Une autre adresse de l'appli : espace d'exploitation, administration… */
@@ -264,6 +301,7 @@ export interface AppView extends AppInput {
   bootMinutes: number;
   /** `null` si ce n'est pas un serveur suivi par `vigie server`. */
   server: ServerView | null;
+  deploys: DeployView;
   /** Part des contrôles réussis sur 30 jours, entre 0 et 1. */
   uptime: number | null;
   outages: { from: string; to: string | null }[];

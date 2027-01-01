@@ -605,3 +605,27 @@
     padding: 10px 18px;
   }
 }
+
+/* Plusieurs fiches l'une sous l'autre : aucune ne reste collée en haut, elle couvrirait les suivantes. */
+.link > .sheet {
+  position: static;
+}
+/* Les étapes d'un réglage : le numéro vient de la liste, l'état de l'icône et des mots. */
+.steps-list,
+.ci ol {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 0;
+  padding-left: 24px;
+}
+.steps-list li > * + *,
+.ci li > * + * {
+  margin-top: 8px;
+}
+.ci {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 16px;
+}

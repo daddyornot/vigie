@@ -13,6 +13,7 @@ import { EnvTag } from '../../shared/env-tag';
 import { Fold } from '../../shared/fold';
 import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';
+import { DeployPanel } from './deploy-panel';
 import { FoldedGroups } from './folded-groups';
 import { ItemSheet } from './item-sheet';
 import { LinkPanel } from './link-panel';
@@ -24,7 +25,7 @@ const FILTER_FROM = 10;
 
 @Component({
   selector: 'app-detail',
-  imports: [AppDisc, AppLinks, EnvTag, Fold, Icon, ItemSheet, LinkPanel, ReminderPanel, RouterLink, StatusLine, TrendsPanel],
+  imports: [AppDisc, AppLinks, DeployPanel, EnvTag, Fold, Icon, ItemSheet, LinkPanel, ReminderPanel, RouterLink, StatusLine, TrendsPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class]': 'tint()' },
   templateUrl: './app-detail.html',

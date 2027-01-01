@@ -32,6 +32,7 @@ test('aucun écran ne déborde en largeur', async ({ page }) => {
     '/applis/mon-serveur/health?voir=script',
     '/applis/mon-serveur/health/regler?voir=check:reboot',
     '/applis/mon-serveur/modifier',
+    '/applis/mon-serveur/deploys',
     '/applis/la-boutique-2/health?voir=check:disk',
   ]) {
     await page.goto(path);
@@ -72,6 +73,46 @@ test('un serveur dit qu’il faut le redémarrer, comment, et donne la commande 
   await page.goto('/applis/smash/modifier');
   await expect(page.getByLabel('Nom', { exact: true })).toBeVisible();
   await expect(steps).toHaveCount(0);
+});
+
+test('un déploiement se règle en suivant les étapes, et le jeton ne se voit qu’une fois', async ({ page }, info) => {
+  const name = `Appli ${info.project.name}`;
+  await page.goto('/applis/mon-serveur/deploys');
+  await expect(page.getByRole('heading', { name: 'Ce qu’il te reste à faire' })).toBeVisible();
+  await expect(page.locator('.steps-list')).toContainText('À faire. Il faut la version 1.1.0');
+  await expect(page.getByText('6 connexions reconnues')).toBeVisible();
+  await page.getByLabel('Nom', { exact: true }).fill('$(rm)');
+  await page.getByLabel('Empreinte de la clé SSH').fill('ssh-ed25519 AAAA');
+  await page.getByRole('button', { name: 'Créer l’accès' }).click();
+  await expect(page.getByText('Seulement des lettres')).toBeVisible();
+  await expect(page.getByText('suivi de 43 caractères')).toBeVisible();
+  await page.getByLabel('Nom', { exact: true }).fill(name);
+  // Une ligne entière de ssh-keygen convient.
+  await page.getByLabel('Empreinte de la clé SSH').fill(`256 SHA256:${'z'.repeat(43)} ci (ED25519)`);
+  await page.getByRole('button', { name: /À corriger|Créer l’accès/ }).click();
+  const token = page.locator('.key code');
+  await expect(token).toHaveText(/^vigie_deploy_[0-9a-f]{64}$/);
+  await expect(token).toBeInViewport();
+  // Les fiches se suivent, sans se couvrir.
+  const boxes = await page
+    .locator('.link > .panel')
+    .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom]));
+  for (const [i, [top]] of boxes.entries()) expect(top).toBeGreaterThanOrEqual(boxes[i - 1]?.[1] ?? -Infinity);
+  const mine = page.locator('.sheet', { has: page.getByRole('heading', { name, exact: true }) });
+  await expect(mine).toContainText('secrets.VIGIE_DEPLOY_TOKEN');
+  await expect(mine).toContainText('if: always()');
+  await expect(mine).toContainText('mets son jeton et ses deux commandes dans ta CI');
+  await expect(mine.locator('app-command')).toHaveCount(2);
+  await expect(mine).not.toContainText(await token.innerText());
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await mine.getByRole('button', { name: 'Autre' }).click();
+  await expect(mine).toContainText('$DEPLOY_ID');
+  await page.reload();
+  await expect(mine).toBeVisible();
+  await expect(token).toHaveCount(0);
+  await mine.getByRole('button', { name: /Révoquer/ }).click();
+  await mine.getByRole('dialog').getByRole('button', { name: 'Révoquer l’accès' }).click();
+  await expect(mine).toHaveCount(0);
 });
 
 test('le menu des applis s’ouvre et se ferme au clavier', async ({ page }) => {

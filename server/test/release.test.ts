@@ -47,7 +47,8 @@ describe('publication du script', () => {
   it('refuse une version sans notes, ou qui ne dit pas quoi faire', () => {
     change('### À faire', '### Rien');
     expect(release).toThrow(/À faire/);
-    change('## 1.0.0', '## 0.9.0');
+    // Le premier titre est celui de la dernière version.
+    change('\n## ', '\n## 0.');
     expect(release).toThrow(/CHANGELOG/);
   });
 

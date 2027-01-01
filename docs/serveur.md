@@ -48,7 +48,7 @@ Pas de cron, ou pas envie de root ? [Un minuteur systemd](#sans-cron-et-sans-roo
 | Script `vigie`           | une version plus récente                     | un correctif de sécurité                                                       |
 | Mises à jour de sécurité | en attente depuis 7 jours, ou plus cherchées | en attente depuis 14 jours                                                     |
 | Ports ouverts            |                                              | un nouveau port                                                                |
-| Accès au serveur         |                                              | connexion SSH depuis un endroit jamais vu, nouvelle clé, nouvel administrateur |
+| Accès au serveur         | journal SSH illisible                        | connexion SSH depuis un endroit jamais vu, nouvelle clé, nouvel administrateur |
 | Données envoyées         |                                              | 1 Go en une heure, et 3 fois plus que d'habitude                               |
 | Mot de passe SSH         | permis                                       |                                                                                |
 | Prévision                | disque ou mémoire pleins d'ici 21 jours      | d'ici 7 jours                                                                  |
@@ -162,11 +162,13 @@ Les commandes `sudo vigie ports`, `access` et `containers` reprennent d'elles-m�
 
 ## Une attaque ?
 
-- **Accès au serveur** : le premier passage apprend les clés, les administrateurs et les connexions SSH du dernier mois. Ensuite, tout ajout est signalé jusqu'à ce que tu l'acceptes. Vigie reçoit seulement un nombre : qui et d'où, cela reste sur le serveur.
+- **Accès au serveur** : le premier passage apprend les clés, les administrateurs et les connexions SSH du dernier mois. Ensuite, tout ajout est signalé jusqu'à ce que tu l'acceptes. Vigie reçoit le nombre de connexions, l'heure de la dernière et la clé : son nom s'il ne contient pas de « @ », sinon la fin de son empreinte. L'adresse et le compte restent sur le serveur.
+- **Une alerte ouverte n'en cache pas une autre** : une nouvelle connexion suspecte prévient de nouveau, au plus une fois par heure pour une même clé et une même adresse.
 - **Données envoyées** : le script apprend pendant 7 jours. Une sauvegarde lourde chaque nuit fait partie des habitudes.
-- Une clé déjà venue de 5 réseaux différents, comme celle d'un déploiement automatique, n'est plus signalée quand elle change d'endroit.
+- **Un déploiement automatique** se connecte d'une adresse qui change souvent : [annonce-le à Vigie](deploiements.md), et seules ses connexions imprévues alerteront.
+- Une clé non déclarée, déjà venue de 5 réseaux différents, n'est plus signalée quand elle change d'endroit. Raison de plus pour déclarer celle de ta CI.
 
-Voir ce qui est nouveau :
+Voir ce qui est nouveau, avec l'heure exacte, et les clés utilisées depuis un mois :
 
 ```bash
 sudo vigie access
@@ -178,7 +180,7 @@ Si tout est voulu :
 sudo vigie access ok
 ```
 
-Sinon : retirer la clé de `~/.ssh/authorized_keys` ou l'administrateur en trop, changer les secrets, et lire [incident.md](incident.md).
+Sinon, suivre [les étapes d'une intrusion](incident.md#une-connexion-ssh-ou-une-clé-inconnue), tout de suite.
 
 **Ce n'est pas un antivirus.** Quelqu'un qui a déjà tous les droits sur le serveur peut effacer ses traces. Mais ce que Vigie a reçu est hors de sa portée : un accès nouveau est annoncé dès le premier passage, sa disparition aussi, et un script arrêté se voit. Reste le cas d'un intrus qui efface tout en moins de 5 minutes, entre deux passages.
 

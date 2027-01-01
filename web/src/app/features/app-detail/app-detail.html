@@ -48,6 +48,8 @@
         <app-link-panel [app]="a" />
       } @else if (current()?.id === 'reminders') {
         <app-reminder-panel [app]="a" />
+      } @else if (current()?.id === 'deploys') {
+        <app-deploy-panel [app]="a" />
       } @else if (current()?.id === 'metrics') {
         <app-trends-panel [app]="a" />
       } @else if (items().length) {

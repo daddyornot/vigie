@@ -250,11 +250,22 @@ function requests(c: Context): Node {
   };
 }
 
+/** Le script ne lit plus le journal SSH : rien ne prouve que quelqu'un est entré, ni le contraire. */
+const unread = (): Node => ({
+  advice: 'Vigie ne voit plus qui se connecte à ce serveur. Vérifie que cette commande montre des lignes, puis relance le script.',
+  commands: ['sudo journalctl -t sshd -t sshd-session -n 5', 'sudo vigie server'],
+  careful: 'Si le script tourne sans root, son service doit avoir « SupplementaryGroups=systemd-journal ».',
+});
+
 const access = (): Node => ({
   question: 'Reconnais-tu ces accès ?',
   hint: 'Toi, un collègue, ou un déploiement automatique. Le détail reste sur le serveur : cette commande le montre.',
   commands: ['sudo vigie access'],
-  yes: { advice: 'Dis-le au serveur : il ne les signalera plus.', commands: ['sudo vigie access ok'] },
+  yes: {
+    advice:
+      'Dis-le au serveur : il ne les signalera plus. Si c’est un déploiement automatique, règle aussi la rubrique « Déploiements » de ce serveur : elle évite les prochaines fausses alertes.',
+    commands: ['sudo vigie access ok'],
+  },
   no: {
     advice:
       'Agis maintenant, dans cet ordre : retire la clé ou le compte inconnu, ferme les sessions ouvertes, puis change les mots de passe et les clés que ce serveur connaît.',
@@ -368,6 +379,7 @@ export function playbookOf(c: Context): Node {
     case 'requests':
       return requests(c);
     case 'access':
+      return c.point.why.includes('non vérifiées') ? unread() : access();
     case 'outgoing':
       return access();
     case 'reboot':

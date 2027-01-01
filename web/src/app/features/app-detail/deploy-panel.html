@@ -1,0 +1,177 @@
+<div class="link">
+  @if (fresh(); as f) {
+    <section #token class="panel key" tabindex="-1" aria-labelledby="token-title">
+      <h2 id="token-title">Copie ce jeton maintenant</h2>
+      <p>
+        Il ne sera plus jamais affiché. Mets-le dans un secret de ta CI, nommé <strong>{{ secret }}</strong>. Jamais sur le serveur
+        surveillé : un voleur de clé SSH pourrait s’en servir.
+      </p>
+      <app-command [text]="f.token" />
+      <p>Ensuite, colle les deux commandes de « {{ f.name }} », ci-dessous.</p>
+    </section>
+  }
+
+  <section class="panel sheet" aria-labelledby="deploy-title">
+    <h2 id="deploy-title">{{ left() ? 'Ce qu’il te reste à faire' : 'Tout est en place' }}</h2>
+    <p>
+      Ta CI prévient Vigie avant de déployer. Pendant ce temps, et seulement avec la clé déclarée, une connexion SSH ne déclenche pas
+      d’alerte. Tout le reste alerte.
+    </p>
+    <ol class="steps-list">
+      @for (s of steps(); track s.title) {
+        <li>
+          <app-status-line [tone]="s.done ? 'good' : 'none'" [icon]="s.done ? 'check' : 'chevron'" [text]="s.title" />
+          <p>
+            <span class="sr-only">{{ s.done ? 'Fait.' : 'À faire.' }}</span> {{ s.text }}
+          </p>
+          @if (s.command; as c) {
+            <app-command [text]="c" />
+          }
+          @if (s.update) {
+            <a class="text-link start" [routerLink]="['/applis', app().id, 'health']" [queryParams]="{ voir: 'script' }"
+              >Voir la commande</a
+            >
+          }
+        </li>
+      }
+    </ol>
+  </section>
+
+  @for (a of app().deploys.accesses; track a.id) {
+    <section class="panel sheet" [attr.aria-labelledby]="'deploy-' + a.id">
+      <h2 [id]="'deploy-' + a.id">{{ a.name }}</h2>
+      @if (!used().has(a.id)) {
+        <app-status-line tone="none" icon="chevron" text="Aucun déploiement récent annoncé" />
+        <p>Si tu viens de créer cet accès, mets son jeton et ses deux commandes dans ta CI.</p>
+      }
+      <dl class="facts">
+        @for (p of a.prints; track p) {
+          <div>
+            <dt>Clé SSH déclarée</dt>
+            <dd>{{ p }}</dd>
+          </div>
+        }
+        <div>
+          <dt>Jeton créé</dt>
+          <dd>{{ when(a.tokenAt) }}</dd>
+        </div>
+      </dl>
+      <details class="more" [open]="fresh()?.id === a.id">
+        <summary>Que mettre dans ma CI ?</summary>
+        <app-deploy-commands [name]="a.name" />
+      </details>
+      <div class="actions">
+        <button type="button" class="button" (click)="edit(a)">
+          <app-icon name="edit" />Modifier<span class="sr-only"> {{ a.name }}</span>
+        </button>
+        <button type="button" class="button" (click)="askRenew.open()">
+          <app-icon name="key" />Remplacer le jeton<span class="sr-only"> de {{ a.name }}</span>
+        </button>
+        <button type="button" class="button" (click)="askRemove.open()">
+          <app-icon name="trash" />Révoquer<span class="sr-only"> {{ a.name }}</span>
+        </button>
+      </div>
+      <app-confirm-dialog
+        #askRenew
+        [question]="'Remplacer le jeton de ' + a.name + ' ?'"
+        effect="L’ancien cesse de marcher tout de suite. Mets le nouveau dans le secret de ta CI avant le prochain déploiement, sinon il déclenchera une alerte."
+        action="Remplacer le jeton"
+        (confirmed)="renew(a)"
+      />
+      <app-confirm-dialog
+        #askRemove
+        [question]="'Révoquer ' + a.name + ' ?'"
+        effect="Son jeton ne marche plus et sa clé SSH n’est plus déclarée. Retire aussi les deux commandes de ta CI. Ses déploiements passés restent visibles."
+        action="Révoquer l’accès"
+        (confirmed)="remove(a)"
+      />
+    </section>
+  }
+  @if (failure()) {
+    <p role="alert">{{ failure() }}</p>
+  }
+
+  <section class="panel sheet" aria-labelledby="deploy-form">
+    <h2 id="deploy-form">{{ editing() ? 'Modifier l’accès' : 'Ajouter un déploiement' }}</h2>
+    <p>Un accès par appli déployée : l’un ne couvre jamais la clé de l’autre.</p>
+    <form class="form" novalidate (submit)="send($event)">
+      <div>
+        <label for="deploy-name">Nom</label>
+        <input
+          id="deploy-name"
+          type="text"
+          autocomplete="off"
+          placeholder="Ma boutique"
+          aria-describedby="deploy-name-error"
+          [formField]="fields.name"
+        />
+        <p id="deploy-name-error" class="error">
+          @if (fields.name().touched()) {
+            {{ fields.name().errors()[0]?.message }}
+          }
+        </p>
+      </div>
+      <div>
+        <label for="deploy-prints">Empreinte de la clé SSH</label>
+        <textarea
+          id="deploy-prints"
+          rows="3"
+          spellcheck="false"
+          placeholder="SHA256:…"
+          aria-describedby="deploy-prints-help deploy-prints-error"
+          [formField]="fields.prints"
+        ></textarea>
+        <p id="deploy-prints-help">
+          Donnée par « sudo vigie access » sur le serveur. Ce n’est pas la clé : elle ne permet pas de se connecter. Choisis une clé qui ne
+          sert qu’au déploiement.
+        </p>
+        <p id="deploy-prints-error" class="error">
+          @if (fields.prints().touched()) {
+            {{ fields.prints().errors()[0]?.message }}
+          }
+        </p>
+      </div>
+      <div class="actions">
+        <app-action-button
+          type="submit"
+          busy="Envoi…"
+          done="Enregistré"
+          failed="À corriger"
+          [primary]="true"
+          [icon]="editing() ? 'check' : 'plus'"
+          [label]="editing() ? 'Enregistrer' : 'Créer l’accès'"
+          [state]="sending.step()"
+        />
+        @if (editing()) {
+          <button type="button" class="button" (click)="editingId.set(null)">Annuler</button>
+        }
+      </div>
+      @if (refused()) {
+        <p role="alert">{{ refused() }}</p>
+      }
+    </form>
+  </section>
+
+  @if (windows().length) {
+    <h2 id="deploy-windows">Derniers déploiements</h2>
+    <ul class="panel log" aria-labelledby="deploy-windows">
+      @for (w of windows(); track w.id) {
+        <li>
+          <span class="stack">
+            <strong>{{ w.label }}</strong>
+            <small>{{ w.when }}</small>
+            <app-status-line [tone]="w.tone" [text]="w.seen" />
+          </span>
+          @if (w.link) {
+            <a class="button" [href]="w.link" target="_blank" rel="noreferrer"
+              ><app-icon name="open" />Voir<span class="sr-only"> {{ w.label }} (nouvel onglet)</span></a
+            >
+          }
+        </li>
+      }
+    </ul>
+    <p class="muted">
+      Les adresses restent sur le serveur : « sudo vigie access » les montre. Une adresse vue ici ne devient jamais « connue ».
+    </p>
+  }
+</div>
