@@ -2,6 +2,8 @@ import type {
   AppInput,
   AppView,
   DayView,
+  DeployInput,
+  DeployView,
   Env,
   Feature,
   Job,
@@ -17,6 +19,7 @@ import type {
   StateChange,
 } from '../../../shared/contract.ts';
 import type { Validity } from '../domain/certificate.ts';
+import type { DeployWindow, Opening } from '../domain/deploy.ts';
 import { settleEarly } from '../domain/early.ts';
 import type { Known, Release } from '../domain/release.ts';
 import { BOOT_MINUTES, bootOf, isServer, serverOf } from '../domain/server.ts';
@@ -44,6 +47,12 @@ const SHOWN_PROOFS = 10;
 /** Notes gardées par problème : au-delà, la plus ancienne n'apprend plus rien. */
 const KEEP_NOTES = 5;
 const MAX_NOTES = 200;
+const MAX_DEPLOYS = 20;
+const SHOWN_WINDOWS = 10;
+/** Un jeton volé ne doit pas pouvoir remplir la base. */
+const MAX_WINDOWS_AN_HOUR = 30;
+/** L'heure du serveur peut différer un peu de celle de Vigie. */
+const CLOCK_GAP = HOUR;
 const SWITCHED: Record<Feature['state'], string> = { on: 'Fonction activée', pilot: 'Fonction en pilote', off: 'Fonction coupée' };
 
 interface AppRow {
@@ -130,6 +139,36 @@ export interface Sender {
   askedAt: number;
 }
 
+/** Celui qui annonce un déploiement, avec le serveur où il a lieu. */
+export interface Deployer {
+  id: number;
+  name: string;
+  app: { id: string; name: string };
+}
+
+interface AccessRow {
+  app_id: string;
+  id: number;
+  name: string;
+  token_at: number;
+  prints: string;
+}
+
+interface WindowRow {
+  app_id: string;
+  id: number;
+  access_id: number;
+  access_name: string;
+  label: string;
+  link: string | null;
+  from_at: number;
+  until_at: number;
+  closed_at: number | null;
+  hits: number | null;
+  first_at: number | null;
+  last_at: number | null;
+}
+
 /** Un point à régler, vu par les notifications. */
 export interface Alert {
   appId: string;
@@ -138,6 +177,8 @@ export interface Alert {
   since: number;
   /** Dernière notification partie, `null` si rien n'a encore été dit. */
   announcedAt: number | null;
+  /** Pour un accès au serveur : ce qui a déjà été dit. */
+  told: string | null;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -159,6 +200,21 @@ const placeView = (p: PlaceRow): PlaceView => ({
   watched: p.watched === 1,
   ops: p.ops === 1,
   probe: p.watched === 1 && p.at !== null ? { at: iso(p.at), ok: p.ok === 1, gated: p.gated === 1, ms: p.ms ?? 0 } : null,
+});
+
+const deployView = (accesses: AccessRow[], windows: WindowRow[]): DeployView => ({
+  accesses: accesses.map((a) => ({ id: a.id, name: a.name, prints: JSON.parse(a.prints) as string[], tokenAt: iso(a.token_at) })),
+  windows: windows.map((w) => ({
+    id: w.id,
+    accessId: w.access_id,
+    access: w.access_name,
+    label: w.label,
+    link: w.link,
+    from: iso(w.from_at),
+    to: iso(w.closed_at ?? w.until_at),
+    closed: w.closed_at !== null,
+    seen: w.hits && w.first_at !== null && w.last_at !== null ? { count: w.hits, firstAt: iso(w.first_at), lastAt: iso(w.last_at) } : null,
+  })),
 });
 
 const proofView = ({ id, title, at, note }: ProofRow): ProofView => ({ id, title, at: iso(at), note });
@@ -226,6 +282,8 @@ export class Store {
       notes,
       boots,
       known,
+      accesses,
+      windows,
     ] = await Promise.all([
       this.db.all<AppRow>(
         `SELECT a.*, r.body, r.received_at, r.refused_at, r.refused_why, r.ignored, p.at AS probe_at, p.ok AS probe_ok, p.ms AS probe_ms, c.from_at AS cert_from, c.to_at AS cert_to
@@ -284,6 +342,12 @@ export class Store {
         now - DAY,
       ),
       this.release(),
+      this.db.all<AccessRow>('SELECT app_id, id, name, token_at, prints FROM deploy_access ORDER BY name, id'),
+      this.db.all<WindowRow>(
+        `SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY from_at DESC, id DESC) AS n FROM deploy_window)
+         WHERE n <= ? ORDER BY from_at DESC, id DESC`,
+        SHOWN_WINDOWS,
+      ),
     ]);
     const daysOf = group(days),
       outagesOf = group(outages),
@@ -298,7 +362,9 @@ export class Store {
       totalsOf = group(totals),
       restartsOf = group(restarts),
       notesOf = group(notes),
-      bootsOf = group(boots);
+      bootsOf = group(boots),
+      accessesOf = group(accesses),
+      windowsOf = group(windows);
 
     return {
       now: iso(now),
@@ -343,6 +409,7 @@ export class Store {
             known,
             now,
           ),
+          deploys: deployView(accessesOf(a.id), windowsOf(a.id)),
           scripts: scriptsOf(a.id).map(scriptJob),
           reportAt: isoOr(a.received_at),
           refusal: a.refused_at === null ? null : { at: iso(a.refused_at), why: a.refused_why ?? '' },
@@ -534,6 +601,8 @@ export class Store {
       'proof',
       'note',
       'certificate',
+      'deploy_window',
+      'deploy_access',
     ];
     await this.db.write(
       ...children.map((t): Statement => [`DELETE FROM ${t} WHERE app_id = ?`, app.id]),
@@ -614,6 +683,7 @@ export class Store {
           now,
         )),
       );
+    writes.push(...this.seen(app.id, report.server?.deploys ?? []));
     writes.push(...(await this.changed(app, report, now)));
     if (app.refused) writes.push(this.log(now, app, 'Rapports de nouveau acceptés'));
     await this.db.write(...writes);
@@ -683,6 +753,156 @@ export class Store {
     // Une ligne au premier refus, pas une toutes les 5 minutes.
     if (!app.refused) writes.push(this.log(now, app, `Rapport refusé. ${why}`));
     await this.db.write(...writes);
+  }
+
+  // ---------- Déploiements ----------
+
+  /** Le script renvoie les mêmes totaux pendant un jour : rien ne s'écrit s'ils n'ont pas changé. */
+  private seen(appId: string, deploys: { id: number; count: number; firstAt: string; lastAt: string }[]): Statement[] {
+    return deploys.map((d) => [
+      'UPDATE deploy_window SET hits = ?, first_at = ?, last_at = ? WHERE id = ? AND app_id = ? AND (hits IS NULL OR hits <> ?)',
+      d.count,
+      Date.parse(d.firstAt),
+      Date.parse(d.lastAt),
+      d.id,
+      appId,
+      d.count,
+    ]);
+  }
+
+  async covered(appId: string, deploys: { id: number; count: number; firstAt: string; lastAt: string }[]): Promise<void> {
+    await this.writeAll(this.seen(appId, deploys));
+  }
+
+  async addDeploy(app: { id: string; name: string }, input: DeployInput, tokenHash: string, now: number): Promise<number | null> {
+    const rows = await this.db.all<{ id: number }>('SELECT id FROM deploy_access WHERE app_id = ?', app.id);
+    if (rows.length >= MAX_DEPLOYS) return null;
+    await this.db.write(
+      [
+        'INSERT INTO deploy_access (app_id, name, token_hash, token_at, prints) VALUES (?, ?, ?, ?, ?)',
+        app.id,
+        input.name,
+        tokenHash,
+        now,
+        JSON.stringify(input.prints),
+      ],
+      this.log(now, app, `Accès de déploiement ajouté : ${input.name}`),
+    );
+    return (await this.deployer(tokenHash))?.id ?? null;
+  }
+
+  async deploy(appId: string, id: number): Promise<{ id: number; name: string } | null> {
+    return (
+      (await this.db.all<{ id: number; name: string }>('SELECT id, name FROM deploy_access WHERE app_id = ? AND id = ?', appId, id))[0] ??
+      null
+    );
+  }
+
+  async updateDeploy(app: { id: string; name: string }, id: number, input: DeployInput, now: number): Promise<void> {
+    await this.db.write(
+      ['UPDATE deploy_access SET name = ?, prints = ? WHERE id = ?', input.name, JSON.stringify(input.prints), id],
+      this.log(now, app, `Accès de déploiement modifié : ${input.name}`),
+    );
+  }
+
+  /** L'ancien jeton a peut-être été volé : ce qu'il a ouvert se ferme avec lui. */
+  async renewDeploy(
+    app: { id: string; name: string },
+    access: { id: number; name: string },
+    tokenHash: string,
+    now: number,
+  ): Promise<void> {
+    await this.db.write(
+      ['UPDATE deploy_access SET token_hash = ?, token_at = ? WHERE id = ?', tokenHash, now, access.id],
+      ['UPDATE deploy_window SET closed_at = ? WHERE access_id = ? AND closed_at IS NULL AND until_at > ?', now, access.id, now],
+      this.log(now, app, `Jeton de déploiement remplacé : ${access.name}`),
+    );
+  }
+
+  async removeDeploy(app: { id: string; name: string }, access: { id: number; name: string }, now: number): Promise<void> {
+    await this.db.write(
+      ['UPDATE deploy_window SET closed_at = ? WHERE access_id = ? AND closed_at IS NULL AND until_at > ?', now, access.id, now],
+      ['DELETE FROM deploy_access WHERE id = ?', access.id],
+      this.log(now, app, `Accès de déploiement retiré : ${access.name}`),
+    );
+  }
+
+  async deployer(tokenHash: string): Promise<Deployer | null> {
+    const [r] = await this.db.all<{ id: number; name: string; app_id: string; app_name: string }>(
+      'SELECT d.id, d.name, a.id AS app_id, a.name AS app_name FROM deploy_access d JOIN app a ON a.id = d.app_id WHERE d.token_hash = ?',
+      tokenHash,
+    );
+    return r ? { id: r.id, name: r.name, app: { id: r.app_id, name: r.app_name } } : null;
+  }
+
+  /** Rend la fin au plus tard, ou `null` s'il y en a eu trop. Redemander la même fenêtre ne la prolonge pas. */
+  async openWindow(by: Deployer, o: Opening, now: number): Promise<number | null> {
+    const [same] = await this.db.all<{ until_at: number }>(
+      'SELECT until_at FROM deploy_window WHERE access_id = ? AND ref = ? AND closed_at IS NULL AND until_at > ? LIMIT 1',
+      by.id,
+      o.ref,
+      now,
+    );
+    if (same) return same.until_at;
+    const [recent] = await this.db.all<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM deploy_window WHERE app_id = ? AND from_at > ?',
+      by.app.id,
+      now - HOUR,
+    );
+    if ((recent?.n ?? 0) >= MAX_WINDOWS_AN_HOUR) return null;
+    const until = now + o.minutes * 60_000;
+    await this.db.write(
+      [
+        'INSERT INTO deploy_window (app_id, access_id, access_name, ref, label, link, from_at, until_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        by.app.id,
+        by.id,
+        by.name,
+        o.ref,
+        o.label,
+        o.link,
+        now,
+        until,
+      ],
+      // Dans le journal : un jeton volé se verrait là.
+      this.log(now, by.app, `Déploiement annoncé : ${o.label} (${by.name})`),
+    );
+    return until;
+  }
+
+  async closeWindow(by: Deployer, ref: string, now: number): Promise<boolean> {
+    const open = await this.db.all<{ id: number }>(
+      'SELECT id FROM deploy_window WHERE access_id = ? AND ref = ? AND closed_at IS NULL AND until_at > ?',
+      by.id,
+      ref,
+      now,
+    );
+    await this.writeAll(open.map(({ id }) => ['UPDATE deploy_window SET closed_at = ? WHERE id = ?', now, id]));
+    return open.length > 0;
+  }
+
+  /** Les clés déclarées et les fenêtres encore ouvertes à `since`, ou depuis. */
+  async deployRules(appId: string, since: number): Promise<{ accesses: { id: number; prints: string[] }[]; windows: DeployWindow[] }> {
+    const [accesses, windows] = await Promise.all([
+      this.db.all<{ id: number; prints: string }>('SELECT id, prints FROM deploy_access WHERE app_id = ? ORDER BY id', appId),
+      this.db.all<WindowRow>(
+        'SELECT * FROM deploy_window WHERE app_id = ? AND from_at > ? AND COALESCE(closed_at, until_at) >= ? ORDER BY from_at',
+        appId,
+        // Une fenêtre dure une heure au plus : l'index suffit à écarter les anciennes.
+        since - CLOCK_GAP - HOUR,
+        since - CLOCK_GAP,
+      ),
+    ]);
+    return {
+      accesses: accesses.map((a) => ({ id: a.id, prints: JSON.parse(a.prints) as string[] })),
+      windows: windows.map((w) => ({
+        id: w.id,
+        accessId: w.access_id,
+        label: w.label,
+        link: w.link,
+        from: w.from_at,
+        to: w.closed_at ?? w.until_at,
+      })),
+    };
   }
 
   // ---------- Scripts planifiés ----------
@@ -1006,10 +1226,15 @@ export class Store {
   // ---------- Notifications ----------
 
   async alerts(): Promise<Alert[]> {
-    const rows = await this.db.all<{ app_id: string; key: string; title: string; since: number; announced_at: number | null }>(
-      'SELECT * FROM alert ORDER BY since, key',
-    );
-    return rows.map((r) => ({ appId: r.app_id, key: r.key, title: r.title, since: r.since, announcedAt: r.announced_at }));
+    const rows = await this.db.all<{
+      app_id: string;
+      key: string;
+      title: string;
+      since: number;
+      announced_at: number | null;
+      told: string | null;
+    }>('SELECT * FROM alert ORDER BY since, key');
+    return rows.map((r) => ({ appId: r.app_id, key: r.key, title: r.title, since: r.since, announcedAt: r.announced_at, told: r.told }));
   }
 
   async watch(appId: string, points: { key: string; title: string }[], now: number): Promise<void> {
@@ -1018,8 +1243,11 @@ export class Store {
     );
   }
 
-  async announced(appId: string, keys: string[], now: number): Promise<void> {
-    await this.writeAll(keys.map((key) => ['UPDATE alert SET announced_at = ? WHERE app_id = ? AND key = ?', now, appId, key]));
+  /** `told` : ce que dit cette annonce, pour reconnaître la suivante. */
+  async announced(appId: string, keys: string[], now: number, told: string | null = null): Promise<void> {
+    await this.writeAll(
+      keys.map((key) => ['UPDATE alert SET announced_at = ?, told = ? WHERE app_id = ? AND key = ?', now, told, appId, key]),
+    );
   }
 
   async forget(appId: string, keys: string[]): Promise<void> {
@@ -1123,6 +1351,7 @@ export class Store {
       ['DELETE FROM activity WHERE hour <= ?', Math.floor(now / HOUR) - 48],
       ['DELETE FROM outage WHERE to_at IS NOT NULL AND to_at < ?', now - KEEP_HISTORY_DAYS * DAY],
       ['DELETE FROM log WHERE at < ?', now - KEEP_LOG_DAYS * DAY],
+      ['DELETE FROM deploy_window WHERE from_at < ?', now - KEEP_LOG_DAYS * DAY],
       // Le dernier reste : sans lui, le redémarrage suivant passerait pour le premier.
       ['DELETE FROM start WHERE at < ? AND at < (SELECT MAX(s.at) FROM start s WHERE s.app_id = start.app_id)', now - UPTIME_DAYS * DAY],
       // Le dernier changement reste, même ancien : c'est lui qui dit depuis quand.

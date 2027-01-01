@@ -1,6 +1,6 @@
 import { HttpClient, httpResource } from '@angular/common/http';
 import { computed, DestroyRef, inject, linkedSignal, Service, signal } from '@angular/core';
-import type { AppInput, AppView, Look, Point, ReminderInput, State } from '@contract';
+import type { AppInput, AppView, DeployInput, Look, Point, ReminderInput, State } from '@contract';
 import { firstValueFrom, tap } from 'rxjs';
 import { formatAgo, formatWhen } from '../reading/format';
 
@@ -22,6 +22,12 @@ export interface Asked {
 export interface NewKey {
   id: string;
   key: string;
+}
+
+/** Le jeton d'un accès de déploiement, montré une seule fois. */
+export interface NewToken {
+  id: number;
+  token: string;
 }
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -152,6 +158,22 @@ export class DashboardStore {
 
   async remove(id: string): Promise<void> {
     await this.send(this.http.delete(`/api/apps/${id}`));
+  }
+
+  addDeploy(id: string, input: DeployInput): Promise<NewToken> {
+    return this.send(this.http.post<NewToken>(`/api/apps/${id}/deploys`, input));
+  }
+
+  async updateDeploy(id: string, deploy: number, input: DeployInput): Promise<void> {
+    await this.send(this.http.put(`/api/apps/${id}/deploys/${deploy}`, input));
+  }
+
+  renewDeploy(id: string, deploy: number): Promise<NewToken> {
+    return this.send(this.http.post<NewToken>(`/api/apps/${id}/deploys/${deploy}/token`, null));
+  }
+
+  async removeDeploy(id: string, deploy: number): Promise<void> {
+    await this.send(this.http.delete(`/api/apps/${id}/deploys/${deploy}`));
   }
 
   async addReminder(id: string, input: ReminderInput): Promise<void> {

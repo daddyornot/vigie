@@ -30,6 +30,7 @@ export const appView = (over: Partial<AppView> = {}): AppView => ({
   rebootSteps: null,
   bootMinutes: 10,
   server: null,
+  deploys: { accesses: [], windows: [] },
   outages: [],
   activity: null,
   versions: [{ version: '1.0.0', since: NOW }],

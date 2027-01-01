@@ -43,8 +43,18 @@ const RARE = 55 * 60_000;
 /** Un intrus peut effacer ses traces avant le passage suivant. Le message, lui, est déjà parti. */
 const INTRUSION = 'check:access';
 
+/** Les lignes de la fiche qui disent quelle clé est entrée, et quand. Le nom vient du script « vigie ». */
+const BY_KEY = /^(Clé |Mot de passe$)/;
+
 const isReboot = (a: Alert) => a.key.startsWith(`health:${REBOOT}:`);
 const isDue = (a: Alert, now: number) => isReboot(a) && a.announcedAt !== null && now - a.announcedAt >= REMIND_AFTER;
+
+/** Une alerte d'accès restée ouverte ne doit pas en cacher une autre : le script dit quand il a vu du nouveau. */
+const isAgain = (app: AppView, a: Alert) =>
+  a.key.startsWith(`health:${INTRUSION}:`) &&
+  a.announcedAt !== null &&
+  !!app.report?.server?.alarmAt &&
+  a.told !== app.report.server.alarmAt;
 
 /** Vus de l'extérieur : un raté isolé ne prouve rien, il en faut deux de suite. */
 const isOutside = (p: Point) => p.key === 'probe' || p.key.startsWith('place:');
@@ -67,6 +77,14 @@ function raised(app: AppView, points: Point[]): Message {
     points.map((p) => (points.length === 1 ? p.why || p.title : `• ${p.title}. ${p.why}`)),
     priorityOf(app, points),
   );
+  if (points.some((p) => p.key === INTRUSION)) {
+    const facts = app.report?.checks?.find((c) => c.id === 'access')?.facts ?? [];
+    m.body = [
+      m.body,
+      ...facts.filter((f) => BY_KEY.test(f.label)).map((f) => `${f.label} : ${f.value}`),
+      'À faire : lancer « sudo vigie access » sur le serveur. Il montre qui, et dit quoi faire ensuite.',
+    ].join('\n');
+  }
   if (!points.some((p) => p.key === REBOOT)) return m;
   const packages = app.report?.checks?.find((c) => c.id === 'reboot')?.facts?.find((f) => f.label === 'Paquets')?.value;
   const more = [...(packages ? [`Paquets : ${packages}`] : []), ...(app.rebootSteps ? [`Marche à suivre : ${app.rebootSteps}`] : [])];
@@ -159,12 +177,13 @@ export async function announce(store: Store, channels: readonly Notifier[], now:
     );
 
     const confirmed = [
-      ...known.flatMap((a) => (a.announcedAt === null || isDue(a, now) ? (current.get(a.key) ?? []) : [])),
+      ...known.flatMap((a) => (a.announcedAt === null || isDue(a, now) || isAgain(app, a) ? (current.get(a.key) ?? []) : [])),
       ...fresh.flatMap(([, p]) => (isFact(app, p) ? p : [])),
     ]
       .filter((p) => !blocked.includes(p))
       .sort((x, y) => y.weight - x.weight);
-    if (confirmed.length && (await sent(raised(app, confirmed)))) await store.announced(app.id, confirmed.map(keyOf), now);
+    if (confirmed.length && (await sent(raised(app, confirmed))))
+      await store.announced(app.id, confirmed.map(keyOf), now, app.report?.server?.alarmAt ?? null);
 
     let waits = !!boot;
     if (settled && !doubtful && (await sent(rebooted(app, blocked)))) {

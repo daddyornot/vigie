@@ -166,6 +166,16 @@ export function rubricsOf(app: AppView, now: number): RubricView[] {
       note: since ? `Vue le ${formatDay(since, now)}` : '',
     });
   }
+  if (app.server) {
+    const [last] = app.deploys.windows;
+    out.push({
+      id: 'deploys',
+      label: 'Déploiements',
+      icon: 'send',
+      value: app.deploys.accesses.length ? plural(app.deploys.accesses.length, 'accès déclaré', 'accès déclarés') : 'Aucun accès',
+      note: last ? `Dernier ${formatWhen(last.from, now).toLowerCase()}` : 'Évite les fausses alertes SSH',
+    });
+  }
   // Déjà triés : le premier est le plus proche.
   const [next] = app.reminders;
   out.push({
@@ -238,6 +248,7 @@ export function itemsOf(app: AppView, rubric: Rubric, now: number): Item[] {
         bad: isBad(app, 'reminders', `reminder:${m.id}`),
         facts: [],
       }));
+    case 'deploys':
     case 'link':
       return [];
   }

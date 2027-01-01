@@ -17,23 +17,28 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hashKey, newKey } from '../src/domain/keys.ts';
+import { deployCommands } from '../../shared/deploy.ts';
+import { hashKey, newKey, newToken } from '../src/domain/keys.ts';
 import { parseScript } from '../src/domain/script.ts';
 import { createApp } from '../src/http/app.ts';
 import { sqlite } from '../src/node/sqlite.ts';
 import { NotificationCenter } from '../src/notify/center.ts';
+import type { Db } from '../src/store/db.ts';
 import { Store } from '../src/store/store.ts';
 import { MIN, NOW } from './helpers.ts';
 
 const VIGIE = join(import.meta.dirname, '../../clients/script/vigie');
 const HOUR = 60 * MIN;
 
+const execPath = (name: string) => new Promise<string>((done) => execFile('sh', ['-c', `command -v ${name}`], (_, out) => done(out)));
+
 /** Le vrai script, contre le vrai serveur. */
 describe('script vigie', () => {
-  let now: number, store: Store, key: string, id: string, dir: string, tools: string, url: string, server: ReturnType<typeof serve>;
+  let now: number, db: Db, store: Store, key: string, id: string, dir: string, tools: string, url: string, server: ReturnType<typeof serve>;
   beforeEach(async () => {
     now = NOW;
-    store = new Store(sqlite());
+    db = sqlite();
+    store = new Store(db);
     key = newKey();
     id = await store.addApp({ name: 'Phare', color: 'ciel', icon: 'route', healthUrl: null }, await hashKey(key), now);
     const notifications = new NotificationCenter({ store, now: () => now, fetch });
@@ -356,7 +361,7 @@ describe('script vigie', () => {
       clock(60, 'b');
       const { startedAt, server: sent } = await pass();
       expect(Date.parse(startedAt!)).toBeGreaterThan(Date.now() - 65_000);
-      expect(sent).toEqual({ script: '1.0.0', expected: 0 });
+      expect(sent).toEqual({ script: '1.1.0', expected: 0 });
     });
 
     it('attend après le redémarrage les conteneurs qui tournaient avant', { timeout: 30_000 }, async () => {
@@ -498,6 +503,9 @@ describe('script vigie', () => {
     it('sans root, dit ce qu’il ne peut pas voir', async () => {
       clock(9000, 'a');
       fake('id', 'echo 1000');
+      // Journal illisible : ne surtout pas dire que tout va bien.
+      expect(check(await pass(), 'access')).toMatchObject({ level: 'warn', value: expect.stringContaining('non vérifiées') as string });
+      fake('journalctl', 'exit 0');
       expect(check(await pass(), 'access')).toMatchObject({ level: 'ok', value: expect.stringContaining('Sans root') as string });
       writeFileSync(join(dir, 'fichier'), '');
       const lost = await pass({ VIGIE_STATE_DIR: join(dir, 'fichier') });
@@ -519,14 +527,18 @@ describe('script vigie', () => {
       writeFileSync(join(dir, path), body);
     };
 
+    /** Chaque ligne du journal a son heure, plus récente que la précédente. */
+    let clock = 0;
+    const line = (text: string, at = (clock = Math.max(clock + 0.001, Date.now() / 1000))) => `${at.toFixed(6)} phare sshd[12]: ${text}`;
+    const journal = (...lines: string[]) => fake('journalctl', `cat <<'FIN'\n${lines.join('\n')}\nFIN`);
+
     it('signale une connexion, une clé ou un administrateur jamais vus, sans dire qui', async () => {
-      const login = (key: string, ip: string) => `Accepted publickey for lea from ${ip} port 5022 ssh2: ED25519 SHA256:${key}`;
-      const journal = (...lines: string[]) => fake('journalctl', `cat <<'FIN'\n${lines.join('\n')}\nFIN`);
+      const login = (key: string, ip: string) => line(`Accepted publickey for lea from ${ip} port 5022 ssh2: ED25519 SHA256:${key}`);
       put('comptes/passwd', `root:x:0:0::${dir}/root:/bin/sh\nlea:x:1000:1000::${dir}/lea:/bin/sh\n`);
       put('comptes/group', 'sudo:x:27:lea\n');
       put('lea/.ssh/authorized_keys', 'ssh-ed25519 AAAAancienne lea@portable\n');
       const robot = [1, 2, 3, 4, 5].map((n) => login('robot', `20.0.${n}.9`));
-      journal(login('portable', '203.0.113.7'), ...robot, 'Invalid user admin from 198.51.100.9 port 22');
+      journal(login('portable', '203.0.113.7'), ...robot, line('Invalid user admin from 198.51.100.9 port 22'));
       expect(await check('access')).toEqual({
         id: 'access',
         label: 'Accès au serveur',
@@ -544,7 +556,7 @@ describe('script vigie', () => {
       const found = (await check('access'))!;
       expect(found).toMatchObject({
         level: 'bad',
-        value: '1 connexion depuis un endroit jamais vu, 1 nouvelle clé SSH, 1 nouvel accès administrateur',
+        value: '1 connexion à vérifier, 1 nouvelle clé SSH, 1 nouvel accès administrateur',
       });
       expect(JSON.stringify(await phare())).not.toMatch(/198\.51|mallory|lea/);
       journal();
@@ -559,6 +571,202 @@ describe('script vigie', () => {
       expect((await check('access'))!.level).toBe('ok');
       fake('sshd', 'echo "passwordauthentication yes"');
       expect(await check('ssh')).toMatchObject({ level: 'warn' });
+    });
+
+    describe('déploiements', () => {
+      const print = (name: string) => `SHA256:${name.padEnd(43, 'x')}`;
+      const CI = print('ci');
+      const S = 1000;
+      /** Vigie et le serveur à la même heure, pour de vrai : le script lit l'horloge de la machine. */
+      const real = () => Math.floor(Date.now() / 1000) * 1000;
+      const ssh = (at: number, name = CI, ip = '20.1.2.3') =>
+        line(`Accepted publickey for deploy from ${ip} port 5022 ssh2: ED25519 ${name}`, at / 1000);
+      let token: string, access: { id: number; name: string; app: { id: string; name: string } };
+      const declare = async (name: string, ...prints: string[]) => {
+        const t = newToken();
+        const deploy = await store.addDeploy({ id, name: 'Phare' }, { name, prints }, await hashKey(t), now);
+        return { token: t, access: { id: deploy!, name, app: { id, name: 'Phare' } } };
+      };
+      const window = (from: number, to: number | null, ref = '1', by = access) =>
+        store.openWindow(by, { ref, label: 'Smash 42', link: 'https://ci.example/42', minutes: 30 }, from).then(async () => {
+          if (to !== null) await store.closeWindow(by, ref, to);
+        });
+      /** Un passage du script, à l'heure donnée. */
+      const pass = async (at = Date.now()) => {
+        now = Math.max(at, now + 1);
+        // Sans attendre 30 secondes entre deux rapports.
+        await db.write(['UPDATE report SET received_at = 0']);
+        const run = await vigie(['server'], env());
+        expect(run.err).toBe('');
+        const report = (await phare()).report;
+        return { ...run, server: report?.server, access: report?.checks?.find((c) => c.id === 'access') };
+      };
+      const shown = async () => (await vigie(['access'], env())).out;
+      beforeEach(async () => {
+        now = real() - 3600 * S;
+        ({ token, access } = await declare('Smash', CI));
+        put('comptes/passwd', `deploy:x:1000:1000::${dir}/deploy:/bin/sh\n`);
+        put('deploy/.ssh/authorized_keys', 'ssh-ed25519 AAAAci ci-smash\n');
+        fake('ssh-keygen', `echo '256 ${CI} ci-smash (ED25519)'; echo '256 ${print('lea')} lea@portable.fr (ED25519)'`);
+        // Le premier passage apprend : rien encore. Les heures des tests sont toutes après.
+        journal(line('Server listening', real() / 1000 - 7200));
+        expect((await pass(now)).access).toMatchObject({ level: 'ok' });
+      });
+
+      it('se tait pour une clé déclarée pendant la fenêtre, et garde la trace sans apprendre l’adresse', { timeout: 20_000 }, async () => {
+        const at = real() - 600 * S;
+        await window(at, at + 200 * S);
+        // La fenêtre est fermée depuis longtemps quand le script passe : c'est l'heure de la connexion qui compte.
+        journal(ssh(at + 10 * S), ssh(at + 20 * S), ssh(at + 90 * S, CI, '20.9.9.9'));
+        const first = await pass();
+        expect(first).toMatchObject({ err: '', access: { level: 'ok' } });
+        expect(first.server!.alarmAt).toBeUndefined();
+        const seen = { count: 3, firstAt: new Date(at + 10 * S).toISOString(), lastAt: new Date(at + 90 * S).toISOString() };
+        expect((await phare()).deploys.windows).toMatchObject([{ label: 'Smash 42', access: 'Smash', closed: true, seen }]);
+        expect(JSON.stringify(await phare())).not.toContain('20.1.2.3');
+        // Le journal relu ne compte rien deux fois.
+        expect((await pass()).server!.deploys).toMatchObject([{ count: 3 }]);
+        const out = await shown();
+        expect(out).toContain('Smash 42 (https://ci.example/42)');
+        expect(out).toMatch(/2 connexions de « deploy » depuis 20\.1\.2\.3, du .* à \d\d:\d\d:\d\d \S+ au /);
+        expect(out).toContain('depuis 20.9.9.9');
+
+        // Même clé, même adresse, hors de toute fenêtre : l'adresse n'est pas devenue connue.
+        journal(ssh(at + 400 * S));
+        expect((await pass()).access).toMatchObject({ level: 'bad', value: '1 connexion à vérifier' });
+      });
+
+      it('alerte hors fenêtre, avec l’heure réelle, le nom de la clé et le nombre', { timeout: 20_000 }, async () => {
+        const at = real() - 600 * S;
+        await window(at, at + 60 * S);
+        journal(ssh(at - 60 * S), ssh(at + 30 * S), ssh(at + 120 * S));
+        const { access: found, server: sent } = await pass();
+        expect(found).toMatchObject({ level: 'bad', value: '2 connexions à vérifier' });
+        const fact = found!.facts!.find((f) => f.label === 'Clé ci-smash')!;
+        const hour = new Date(at + 120 * S).toTimeString().slice(0, 8);
+        expect(fact.value).toMatch(new RegExp(`^2 connexions, la dernière le \\d\\d/\\d\\d/\\d{4} à ${hour} \\S+$`));
+        expect(sent!.alarmAt).toBeDefined();
+        const out = await shown();
+        expect(out).toContain("aucun déploiement n'était annoncé à cette heure");
+        expect(out).toContain('sudo vigie access ok');
+        // Accepter ferme l'alerte, mais n'habitue pas Vigie à cette clé.
+        await vigie(['access', 'ok'], env());
+        expect((await pass()).access).toMatchObject({ level: 'ok' });
+        journal(ssh(at + 300 * S));
+        const again = await pass();
+        expect(again.access).toMatchObject({ level: 'bad', value: '1 connexion à vérifier' });
+        expect(again.server!.alarmAt).toBeDefined();
+      });
+
+      it('alerte pour une clé déjà venue de partout, dès qu’elle est déclarée', { timeout: 20_000 }, async () => {
+        const at = real() - 600 * S;
+        writeFileSync(join(dir, 'etat/logins'), [1, 2, 3, 4, 5].map((n) => `${CI}|20.0.${n}|0|20.0.${n}.9|deploy\n`).join(''));
+        journal(ssh(at, CI, '20.0.1.9'), ssh(at + S, CI, '99.9.9.9'));
+        expect((await pass()).access).toMatchObject({ level: 'bad', value: '2 connexions à vérifier' });
+      });
+
+      it('alerte pour une autre clé, même pendant la fenêtre, et sans envoyer une adresse e-mail', { timeout: 20_000 }, async () => {
+        const at = real() - 600 * S;
+        await window(at, null);
+        // Une autre appli a aussi sa clé : la fenêtre de la première ne la couvre pas.
+        await declare('Boutique', print('boutique'));
+        journal(ssh(at + 10 * S, print('lea'), '198.51.100.4'), ssh(at + 20 * S, print('boutique')));
+        const found = (await pass()).access!;
+        expect(found).toMatchObject({ level: 'bad', value: '2 connexions à vérifier' });
+        expect(found.facts!.map((f) => f.label)).toContain(`Clé qui finit par ${'x'.repeat(8)}`);
+        expect(JSON.stringify(found)).not.toMatch(/portable|198\.51/);
+        expect(await shown()).toContain('« lea@portable.fr »');
+      });
+
+      it('ne couvre rien après l’expiration d’une fenêtre jamais fermée', { timeout: 20_000 }, async () => {
+        const at = real() - 3000 * S;
+        await window(at, null);
+        journal(ssh(at + 29 * MIN), ssh(at + 31 * MIN));
+        expect((await pass()).access).toMatchObject({ level: 'bad', value: '1 connexion à vérifier' });
+        expect((await phare()).deploys.windows).toMatchObject([{ closed: false, seen: { count: 1 } }]);
+      });
+
+      it('alerte si l’état des fenêtres est illisible, puis rejuge dès qu’il est connu', { timeout: 40_000 }, async () => {
+        const at = real() - 600 * S;
+        await window(at, at + 60 * S);
+        // Un premier passage réussi apprend quelles clés sont déclarées.
+        journal(ssh(at + 10 * S));
+        expect((await pass()).access).toMatchObject({ level: 'ok' });
+        const curl = (await execPath('curl')).trim();
+        for (const answer of [
+          '<html>Connexion</html>\n200',
+          `vigie-deploy|1|${real() / 1000}\ncle|${access.id}|${CI}\n200`,
+          'erreur\n500',
+        ]) {
+          fake(
+            'curl',
+            `for a in "$@"; do case "$a" in *type=deploy*) printf '%b' '${answer.replaceAll('\n', '\\n')}'; exit 0 ;; esac; done\nexec ${curl} "$@"`,
+          );
+          journal(ssh(at + 20 * S));
+          expect((await pass()).access, answer).toMatchObject({ level: 'bad', value: '1 connexion à vérifier' });
+          rmSync(join(dir, 'curl'));
+          expect((await pass()).access, answer).toMatchObject({ level: 'ok' });
+          writeFileSync(join(dir, 'etat/logins.at'), `${at / 1000 + 15}\n`);
+        }
+        const day = (await phare()).deploys.windows[0]!;
+        expect(day.seen!.count).toBe(4);
+      });
+
+      it('n’oublie rien quand Vigie est injoignable pendant le déploiement', { timeout: 40_000 }, async () => {
+        const at = real() - 600 * S;
+        await window(at, at + 60 * S);
+        journal(ssh(at + 10 * S), ssh(at + 300 * S));
+        fake('curl', 'exit 7');
+        expect((await vigie(['server'], env())).err).toContain('injoignable');
+        rmSync(join(dir, 'curl'));
+        expect((await pass()).access).toMatchObject({ level: 'bad', value: '1 connexion à vérifier' });
+        expect((await phare()).deploys.windows).toMatchObject([{ seen: { count: 1 } }]);
+      });
+
+      it('corrige une horloge de serveur qui retarde', { timeout: 20_000 }, async () => {
+        const gap = 20 * MIN;
+        const at = real() - 600 * S;
+        // Vigie a 20 minutes d'avance : sans correction, la connexion tomberait avant l'ouverture.
+        await window(at + gap, at + gap + 60 * S);
+        journal(ssh(at + 10 * S), ssh(at + 120 * S));
+        expect((await pass(real() + gap)).access).toMatchObject({ level: 'bad', value: '1 connexion à vérifier' });
+      });
+
+      it('garde ce que l’ancien script avait à dire', { timeout: 20_000 }, async () => {
+        rmSync(join(dir, 'etat/pending'), { force: true });
+        writeFileSync(
+          join(dir, 'etat/logins'),
+          `${print('a')}|203.0.113|0|203.0.113.7|lea\n${print('b')}|198.51.100|${real() / 1000 - 90}|198.51.100.4|lea\n`,
+        );
+        journal();
+        expect((await pass()).access).toMatchObject({ level: 'bad', value: '1 connexion à vérifier' });
+        expect(await shown()).toContain('heure du contrôle');
+      });
+
+      it('les deux commandes de la CI ouvrent et ferment, et ne bloquent jamais', { timeout: 30_000 }, async () => {
+        const sh = (command: string, more: Record<string, string> = {}) =>
+          new Promise<{ code: number; out: string }>((done) =>
+            execFile(
+              'sh',
+              ['-ec', `${command}\necho suite`],
+              { env: { PATH: process.env['PATH'], VIGIE_DEPLOY_TOKEN: token, CI_JOB_ID: '7', ...more } },
+              (e, out) => done({ code: typeof e?.code === 'number' ? e.code : 0, out }),
+            ),
+          );
+        const { open, close } = deployCommands(url, 'L Étoile 2', { id: '$CI_JOB_ID', link: 'https://ci.example/$CI_JOB_ID' });
+        expect(await sh(open)).toMatchObject({ code: 0, out: expect.stringMatching(/"until".*\n?suite/s) as string });
+        expect((await phare()).deploys.windows).toMatchObject([{ label: 'L Étoile 2', link: 'https://ci.example/7', closed: false }]);
+        now += MIN;
+        expect(await sh(close)).toEqual({ code: 0, out: 'suite\n' });
+        expect((await phare()).deploys.windows).toMatchObject([{ closed: true }]);
+        for (const more of [{ VIGIE_DEPLOY_TOKEN: 'faux' }, { VIGIE_DEPLOY_TOKEN: key }]) {
+          expect(await sh(open, more)).toMatchObject({ code: 0, out: expect.stringContaining('suite') as string });
+          expect((await phare()).deploys.windows).toHaveLength(1);
+        }
+        const gone = deployCommands('http://127.0.0.1:9', 'Smash', { id: '1' });
+        expect(await sh(gone.open)).toMatchObject({ code: 0, out: expect.stringContaining('suite') as string });
+        expect(await sh(gone.close)).toMatchObject({ code: 0, out: expect.stringContaining('suite') as string });
+      });
     });
 
     it('remarque des données qui sortent bien plus que d’habitude, une fois les habitudes connues', async () => {

@@ -12,7 +12,8 @@ import {
   type Notifications,
   type ReminderInput,
 } from '../../../shared/contract.ts';
-import { hashKey, keyFrom, newKey } from '../domain/keys.ts';
+import { deployInput, deployLines, parseClosing, parseOpening, READ_BACK } from '../domain/deploy.ts';
+import { hashKey, keyFrom, newKey, newToken, tokenFrom } from '../domain/keys.ts';
 import type { ReadCertificate } from '../domain/certificate.ts';
 import { lookAt } from '../domain/look.ts';
 import { probeAll, readCertificates, type Fetch } from '../domain/probe.ts';
@@ -36,6 +37,7 @@ export interface Deps {
 }
 
 const MAX_BYTES = 128 * 1024;
+const MAX_DEPLOY_BYTES = 4 * 1024;
 /** Une clé volée ne doit pas pouvoir épuiser les écritures gratuites de la base. */
 const MIN_GAP = 30_000;
 
@@ -48,6 +50,8 @@ const BAD_INPUT = 'Vérifie les noms et les adresses : une adresse commence par 
 const BAD_STEPS = 'La marche à suivre ne doit contenir aucune donnée personnelle, ni adresse e-mail, et tenir en 500 caractères.';
 const BAD_REMINDER = 'Vérifie le rappel : un titre sans donnée personnelle, un rythme et une date.';
 const BAD_NOTE = 'La note ne doit contenir aucune donnée personnelle, et tenir en 200 caractères.';
+const BAD_DEPLOY =
+  'Vérifie le nom (lettres, chiffres, espaces, points et tirets) et les empreintes : SHA256: suivi de 43 caractères, 5 au plus.';
 const BAD_SOLUTION = 'La note ne doit contenir aucune donnée personnelle, et tenir en 300 caractères.';
 const address = z.url({ protocol: /^https$/ }).max(300);
 const appInput: z.ZodType<AppInput> = z.strictObject({
@@ -130,7 +134,47 @@ export function createApp(deps: Deps): Hono {
     return c.body(null, 204);
   };
 
+  // ---------- Déploiements : un jeton à part, un seul droit, annoncer un déploiement sur un serveur ----------
+
+  const deployer = async (c: Context) => {
+    const token = tokenFrom(c.req.header('Authorization'));
+    return token && (await store.deployer(await hashKey(token)));
+  };
+
+  /** Le message d'une CI. Une réponse claire : elle se lit dans ses journaux. */
+  const deployMessage = async (c: Context): Promise<string | null> => {
+    const size = Number(c.req.header('Content-Length') ?? Number.NaN);
+    return Number.isFinite(size) && size <= MAX_DEPLOY_BYTES ? c.req.text() : null;
+  };
+
+  const open = async (c: Context) => {
+    const access = await deployer(c);
+    if (!access) return c.json({ error: 'Jeton de déploiement inconnu ou révoqué.' }, 401);
+    const message = await deployMessage(c);
+    if (message === null) return c.json({ error: 'Message trop long, ou de taille inconnue.' }, 422);
+    const parsed = parseOpening(message);
+    if (!parsed.ok) return c.json({ error: parsed.why }, 422);
+    const until = await store.openWindow(access, parsed.value, now());
+    if (until === null) return c.json({ error: 'Trop de déploiements annoncés depuis une heure.' }, 429);
+    return c.json({ until: new Date(until).toISOString() });
+  };
+
+  app.delete('/ingest/report', async (c) => {
+    if (c.req.query('type') !== 'deploy') return c.notFound();
+    const access = await deployer(c);
+    if (!access) return c.json({ error: 'Jeton de déploiement inconnu ou révoqué.' }, 401);
+    const message = await deployMessage(c);
+    if (message === null) return c.json({ error: 'Message trop long, ou de taille inconnue.' }, 422);
+    const parsed = parseClosing(message);
+    if (!parsed.ok) return c.json({ error: parsed.why }, 422);
+    return (await store.closeWindow(access, parsed.value.id, now()))
+      ? c.body(null, 204)
+      : c.json({ error: 'Aucune fenêtre ouverte avec cet identifiant.' }, 404);
+  });
+
   app.post('/ingest/report', async (c) => {
+    // Même adresse que le rapport : la page de connexion ne laisse passer que celle-là.
+    if (c.req.query('type') === 'deploy') return open(c);
     const key = keyFrom(c.req.header('Authorization'));
     const sender = key && (await store.sender(await hashKey(key)));
     if (!sender) return c.json({ error: 'Clé inconnue ou révoquée.' }, 401);
@@ -159,6 +203,13 @@ export function createApp(deps: Deps): Hono {
     const key = keyFrom(c.req.header('Authorization'));
     const sender = key && (await store.sender(await hashKey(key)));
     if (!sender) return c.json({ error: 'Clé inconnue ou révoquée.' }, 401);
+    // Le script du serveur lit les clés déclarées et les fenêtres annoncées, pour juger lui-même les connexions.
+    if (c.req.query('type') === 'deploy') {
+      const at = now();
+      const since = Number(c.req.query('since') ?? 0) * 1000;
+      const { accesses, windows } = await store.deployRules(sender.id, Math.max(Number.isFinite(since) ? since : 0, at - READ_BACK));
+      return c.text(deployLines(accesses, windows, at));
+    }
     return c.json({ send: sender.askedAt > sender.lastAt && now() - sender.lastAt >= MIN_GAP });
   });
 
@@ -327,6 +378,47 @@ export function createApp(deps: Deps): Hono {
     const found = await reminderOf(c);
     if (!found) return c.notFound();
     await store.removeReminder(found.app, found.reminder, now());
+    return c.body(null, 204);
+  });
+
+  app.post('/api/apps/:id/deploys', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    const input = deployInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_DEPLOY }, 400);
+    const token = newToken();
+    const id = await store.addDeploy(found, input.data, await hashKey(token), now());
+    return id === null ? c.json({ error: 'Trop d’accès de déploiement pour ce serveur.' }, 422) : c.json({ id, token }, 201);
+  });
+
+  const deployOf = async (c: Context) => {
+    const app = await store.find(c.req.param('id') ?? '');
+    const id = Number(c.req.param('deploy'));
+    const access = app && Number.isSafeInteger(id) ? await store.deploy(app.id, id) : null;
+    return app && access ? { app, access } : null;
+  };
+
+  app.put('/api/apps/:id/deploys/:deploy', async (c) => {
+    const found = await deployOf(c);
+    if (!found) return c.notFound();
+    const input = deployInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: BAD_DEPLOY }, 400);
+    await store.updateDeploy(found.app, found.access.id, input.data, now());
+    return c.body(null, 204);
+  });
+
+  app.post('/api/apps/:id/deploys/:deploy/token', async (c) => {
+    const found = await deployOf(c);
+    if (!found) return c.notFound();
+    const token = newToken();
+    await store.renewDeploy(found.app, found.access, await hashKey(token), now());
+    return c.json({ id: found.access.id, token }, 201);
+  });
+
+  app.delete('/api/apps/:id/deploys/:deploy', async (c) => {
+    const found = await deployOf(c);
+    if (!found) return c.notFound();
+    await store.removeDeploy(found.app, found.access, now());
     return c.body(null, 204);
   });
 

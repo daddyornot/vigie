@@ -40,7 +40,15 @@ const reportSchema = z.strictObject({
   version: text(40),
   startedAt: date.optional(),
   runtime: z.strictObject({ java: version, springBoot: version, starter: version }).partial().optional(),
-  server: z.strictObject({ script: version, expected: count }).partial().optional(),
+  server: z
+    .strictObject({
+      script: version,
+      expected: count,
+      alarmAt: date,
+      deploys: z.array(z.strictObject({ id: count, count, firstAt: date, lastAt: date })).max(20),
+    })
+    .partial()
+    .optional(),
   checks: listOf(
     z.strictObject({
       id,

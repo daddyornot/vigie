@@ -38,6 +38,8 @@ async function freshD1(): Promise<Db> {
     'proof',
     'note',
     'certificate',
+    'deploy_window',
+    'deploy_access',
     'start',
     'log',
     'script_release',
@@ -139,6 +141,132 @@ describe.each([
     expect(await wanted()).toEqual({ send: false });
     now += MIN;
     expect(await wanted()).toEqual({ send: true });
+  });
+
+  describe('déploiements', () => {
+    const PRINT = `SHA256:${'a'.repeat(43)}`;
+    const ci = (method: string, token: string, body: unknown) => {
+      const raw = JSON.stringify(body);
+      return app.request('/ingest/report?type=deploy', {
+        method,
+        body: raw,
+        headers: { Authorization: `Bearer ${token}`, 'Content-Length': String(new TextEncoder().encode(raw).length) },
+      });
+    };
+    const rules = async (key: string, since = 0) =>
+      (
+        await (await app.request(`/ingest/report?type=deploy&since=${since}`, { headers: { Authorization: `Bearer ${key}` } })).text()
+      ).split('\n');
+    const declare = async (id: string, name = 'Smash', prints = [PRINT]) =>
+      (await call('POST', `/api/apps/${id}/deploys`, { name, prints })).json<{ id: number; token: string }>();
+    const opening = { id: '42-1', label: 'Smash 42', link: 'https://ci.example/42' };
+    const windows = async (i = 0) => (await view())[i]!.deploys.windows;
+
+    it('ouvre une fenêtre de 30 minutes, 60 au plus, et la ferme', async () => {
+      const { id, key } = await add();
+      const { token, id: access } = await declare(id);
+      expect(token).toMatch(/^vigie_deploy_[0-9a-f]{64}$/);
+      const opened = await ci('POST', token, opening);
+      expect([opened.status, await opened.json()]).toEqual([200, { until: new Date(NOW + 30 * MIN).toISOString() }]);
+      now += MIN;
+      // Un envoi répété ne prolonge rien.
+      expect(await (await ci('POST', token, { ...opening, minutes: 60 })).json()).toEqual({
+        until: new Date(NOW + 30 * MIN).toISOString(),
+      });
+      // Deux déploiements à la fois ne se ferment pas l'un l'autre.
+      expect(await (await ci('POST', token, { id: '43', label: 'a | b', minutes: 600 })).json()).toEqual({
+        until: new Date(NOW + 61 * MIN).toISOString(),
+      });
+      now += MIN;
+      expect((await ci('DELETE', token, { id: '42-1' })).status).toBe(204);
+      expect((await ci('DELETE', token, { id: '42-1' })).status).toBe(404);
+      const s = (min: number) => ((NOW + min * MIN) / 1000).toFixed(3);
+      const [first, second] = (await windows()).toReversed();
+      expect(await rules(key)).toEqual([
+        `vigie-deploy|1|${s(2)}`,
+        `cle|${access}|${PRINT}`,
+        `fenetre|${access}|${first!.id}|${s(0)}|${s(2)}|Smash 42|https://ci.example/42`,
+        `fenetre|${access}|${second!.id}|${s(1)}|${s(61)}|a   b|`,
+        'fin',
+        '',
+      ]);
+      expect(await journal()).toEqual(
+        expect.arrayContaining(['Déploiement annoncé : Smash 42 (Smash)', 'Accès de déploiement ajouté : Smash']),
+      );
+      now += 5 * 60 * MIN;
+      expect((await rules(key, now / 1000)).filter((l) => l.startsWith('fenetre'))).toEqual([]);
+    });
+
+    it('n’accepte qu’un jeton de déploiement, pour son seul serveur et cette seule action', async () => {
+      const { id, key } = await add();
+      const other = await add({ name: 'Autre', healthUrl: null });
+      const mine = await declare(id);
+      const theirs = await declare(other.id);
+      for (const bad of ['', 'faux', key, mine.token.replace('deploy_', ''), `vigie_deploy_${'0'.repeat(64)}`]) {
+        expect((await ci('POST', bad, opening)).status, bad).toBe(401);
+        expect((await ci('DELETE', bad, { id: '42-1' })).status, bad).toBe(401);
+      }
+      // Ni rapport, ni lecture des fenêtres.
+      expect((await send(mine.token)).status).toBe(401);
+      expect((await app.request('/ingest/report?type=deploy', { headers: { Authorization: `Bearer ${mine.token}` } })).status).toBe(401);
+      await ci('POST', theirs.token, opening);
+      expect((await rules(key)).filter((l) => l.startsWith('fenetre'))).toEqual([]);
+      expect((await ci('DELETE', mine.token, { id: '42-1' })).status).toBe(404);
+      // Le nombre de connexions d'un serveur ne s'écrit pas sur la fenêtre d'un autre.
+      const [w] = await windows(0);
+      const at = new Date(NOW).toISOString();
+      const report = { ...REPORT, server: { script: '1.1.0', deploys: [{ id: w!.id, count: 3, firstAt: at, lastAt: at }] } };
+      await send(key, report);
+      expect((await windows(0))[0]!.seen).toBeNull();
+      await send(other.key, report);
+      expect((await windows(0))[0]!.seen).toEqual({ count: 3, firstAt: at, lastAt: at });
+    });
+
+    it('remplace ou retire un jeton, et ferme ce qu’il avait ouvert', async () => {
+      const { id, key } = await add();
+      const { token, id: access } = await declare(id);
+      await ci('POST', token, opening);
+      now += MIN;
+      const renewed = await (await call('POST', `/api/apps/${id}/deploys/${access}/token`)).json<{ token: string }>();
+      expect((await ci('POST', token, opening)).status).toBe(401);
+      expect((await windows())[0]).toMatchObject({ closed: true, to: new Date(now).toISOString() });
+      expect((await ci('POST', renewed.token, opening)).status).toBe(200);
+      const b = `SHA256:${'b'.repeat(43)}`;
+      expect((await call('PUT', `/api/apps/${id}/deploys/${access}`, { name: 'Smash 2', prints: [b] })).status).toBe(204);
+      expect(await rules(key)).toContain(`cle|${access}|${b}`);
+      expect((await call('DELETE', `/api/apps/${id}/deploys/${access}`)).status).toBe(204);
+      expect((await ci('POST', renewed.token, opening)).status).toBe(401);
+      expect((await view())[0]!.deploys).toMatchObject({ accesses: [], windows: [{ access: 'Smash', closed: true }, {}] });
+      expect((await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM log WHERE text LIKE '%vigie_%'"))[0]!.n).toBe(0);
+      expect((await call('DELETE', `/api/apps/${id}`)).status).toBe(204);
+      expect(await db.all('SELECT id FROM deploy_window')).toEqual([]);
+    });
+
+    it('refuse un message douteux et limite leur nombre', async () => {
+      const { id } = await add();
+      const { token } = await declare(id);
+      for (const body of [
+        {},
+        { ...opening, id: 'a b' },
+        { ...opening, label: 'pour lea@exemple.fr' },
+        { ...opening, link: 'javascript:alert(1)' },
+        { ...opening, link: 'https://ci.example/a|b' },
+        { ...opening, minutes: 0 },
+        { ...opening, label: 'x'.repeat(5000) },
+      ])
+        expect((await ci('POST', token, body)).status, JSON.stringify(body).slice(0, 80)).toBe(422);
+      for (const input of [
+        { name: '$(rm)', prints: [PRINT] },
+        { name: 'a', prints: [] },
+        { name: 'a', prints: ['MD5:aa'] },
+        { name: 'a', prints: [PRINT, PRINT] },
+      ])
+        expect((await call('POST', `/api/apps/${id}/deploys`, input)).status, JSON.stringify(input)).toBe(400);
+      for (let n = 0; n < 30; n++) expect((await ci('POST', token, { ...opening, id: `n${n}` })).status).toBe(200);
+      expect((await ci('POST', token, { ...opening, id: 'trop' })).status).toBe(429);
+      owner = false;
+      expect((await call('POST', `/api/apps/${id}/deploys`, { name: 'a', prints: [PRINT] })).status).toBe(401);
+    });
   });
 
   it('compte les redémarrages, sans les mises en ligne ni les copies d’une même appli', async () => {
@@ -606,6 +734,42 @@ describe.each([
       expect(sent).toMatchObject([{ title: 'L’Étoile : Accès au serveur' }]);
       await pass(access('ok', 'Rien de nouveau'));
       expect(sent).toMatchObject([{ title: 'L’Étoile : réglé' }]);
+    });
+
+    it('prévient de nouveau si un autre accès suspect arrive pendant qu’une alerte est ouverte, et dit quoi faire', async () => {
+      const access = (alarmAt: string, n: number) => ({
+        ...REPORT,
+        server: { script: '1.1.0', alarmAt },
+        checks: [
+          {
+            id: 'access',
+            label: 'Accès au serveur',
+            level: 'bad',
+            value: `${n} connexions à vérifier`,
+            facts: [
+              { label: 'Essais refusés depuis 1 h', value: '4' },
+              { label: 'Clé ci-smash', value: `${n} connexions, la dernière le 24/12/2026 à 13:02:10 CET` },
+            ],
+          },
+        ],
+      });
+      await pass(access('2026-12-24T12:00:00Z', 2));
+      expect(sent).toMatchObject([
+        {
+          title: 'L’Étoile : Accès au serveur',
+          body: [
+            '2 connexions à vérifier',
+            'Clé ci-smash : 2 connexions, la dernière le 24/12/2026 à 13:02:10 CET',
+            'À faire : lancer « sudo vigie access » sur le serveur. Il montre qui, et dit quoi faire ensuite.',
+          ].join('\n'),
+        },
+      ]);
+      await pass(access('2026-12-24T12:00:00Z', 2));
+      expect(sent).toEqual([]);
+      await pass(access('2026-12-24T12:10:00Z', 3));
+      expect(sent).toMatchObject([{ title: 'L’Étoile : Accès au serveur', body: expect.stringContaining('3 connexions') as string }]);
+      await pass(access('2026-12-24T12:10:00Z', 3));
+      expect(sent).toEqual([]);
     });
 
     it('ne dit rien d’un problème passager ni d’un point mineur', async () => {

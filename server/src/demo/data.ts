@@ -387,6 +387,18 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
       await store.remindedDone(app, { ...done, title: 'Tester une restauration' }, '4 minutes, rien de perdu', now - 2 * DAY);
     }
     if (a.report === machine) {
+      // Un déploiement réussi, déjà vu par le script, et l'accès qui l'a annoncé.
+      const name = 'Smash';
+      const access = await store.addDeploy(app, { name, prints: [`SHA256:${'Ab3'.repeat(14)}x`] }, await hashKey(newKey()), now - 20 * DAY);
+      if (access !== null) {
+        const by = { id: access, name, app };
+        const at = now - 3 * HOUR;
+        await store.openWindow(by, { ref: '1', label: 'Smash', link: 'https://ci.example/runs/42', minutes: 15 }, at);
+        await store.closeWindow(by, '1', at + 4 * MIN);
+        await store.covered(id, [
+          { id: 1, count: 6, firstAt: new Date(at + 20_000).toISOString(), lastAt: new Date(at + 3 * MIN).toISOString() },
+        ]);
+      }
       await store.released({ version: '1.1.0', sha256: '0'.repeat(64), security: null }, now);
       continue;
     }
