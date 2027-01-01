@@ -49,11 +49,18 @@ import { ChannelForm } from './channel-form';
           }
         </div>
       </section>
-    } @else if (settings.error()) {
-      <section class="settings" aria-labelledby="notifications-title">
-        <h2 id="notifications-title" class="part">Notifications</h2>
-        <p role="alert">Ces réglages n’ont pas pu être chargés.</p>
+    }
+    @if (settings.error()) {
+      <div class="settings">
+        <p role="alert">
+          @if (known()) {
+            Les réglages des notifications n’ont pas pu être actualisés : ils ont peut-être changé depuis.
+          } @else {
+            Les réglages des notifications n’ont pas pu être chargés.
+          }
+        </p>
         <app-action-button
+          class="start"
           label="Réessayer"
           busy="Nouvel essai…"
           done="Rechargé"
@@ -61,7 +68,7 @@ import { ChannelForm } from './channel-form';
           [state]="retry.step()"
           (click)="retry.ask()"
         />
-      </section>
+      </div>
     }
   `,
 })

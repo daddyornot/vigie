@@ -35,7 +35,13 @@ export class Kept {
 
   fetchNotifications(): void {
     if (this.notifications()) return;
-    this.http.get<Notifications>('/api/notifications').subscribe({ next: (n) => this.notifications.set(n), error: () => undefined });
+    this.http.get<Notifications>('/api/notifications').subscribe({
+      // Arrivée tard, cette réponse ne remplace pas ce que l'écran Réglages a lu depuis.
+      next: (n) => {
+        this.notifications.update((known) => known ?? n);
+      },
+      error: () => undefined,
+    });
   }
 
   fetchHistory(id: string, range: number): void {
