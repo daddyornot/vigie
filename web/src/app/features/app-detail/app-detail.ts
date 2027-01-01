@@ -1,17 +1,19 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal, untracked } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
 import { DashboardStore } from '../../core/state/dashboard-store';
 import { ENV_NAME, labelOf, twinOf } from '../../core/reading/env';
 import { fold } from '../../core/reading/format';
 import { Kept } from '../../core/state/kept';
-import { itemsOf, newsLine, rubricsOf, sectionsOf, statusLine, statusTone, summaryOf } from '../../core/reading/rubrics';
+import { itemsOf, newsLine, rubricsOf, sectionsOf, statusLine, statusTone, summaryOf, type Section } from '../../core/reading/rubrics';
 import { fixLinkOf } from '../../core/reading/links';
 import { AppDisc } from '../../shared/app-disc';
 import { AppLinks } from '../../shared/app-links';
 import { EnvTag } from '../../shared/env-tag';
+import { Fold } from '../../shared/fold';
 import { Icon } from '../../shared/icon';
 import { StatusLine } from '../../shared/status-line';
+import { FoldedGroups } from './folded-groups';
 import { ItemSheet } from './item-sheet';
 import { LinkPanel } from './link-panel';
 import { ReminderPanel } from './reminder-panel';
@@ -22,7 +24,7 @@ const FILTER_FROM = 10;
 
 @Component({
   selector: 'app-detail',
-  imports: [AppDisc, AppLinks, EnvTag, Icon, ItemSheet, LinkPanel, ReminderPanel, RouterLink, StatusLine, TrendsPanel],
+  imports: [AppDisc, AppLinks, EnvTag, Fold, Icon, ItemSheet, LinkPanel, ReminderPanel, RouterLink, StatusLine, TrendsPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class]': 'tint()' },
   templateUrl: './app-detail.html',
@@ -91,7 +93,27 @@ export class AppDetail {
   });
   protected readonly item = computed(() => this.items().find((i) => i.key === this.voir()));
 
+  private readonly groups = inject(FoldedGroups);
+  private readonly list = computed(() => `${this.id()} ${this.current()?.id ?? ''}`);
+  /** Ce qui est à régler ne se replie pas, et un filtre montre tout ce qu'il trouve. */
+  protected isOpen(s: Section): boolean {
+    return !s.title || s.bad || !!this.filter() || !this.groups.isFolded(this.list(), s.title);
+  }
+  protected toggle(s: Section): void {
+    this.groups.fold(this.list(), s.title, this.isOpen(s));
+  }
+
   constructor() {
+    // Arriver sur un élément ouvre son groupe. Ensuite, tu peux le replier.
+    effect(() => {
+      const key = this.voir();
+      const list = this.list();
+      if (!key) return;
+      untracked(() => {
+        const group = this.sections().find((s) => s.items.some((i) => i.key === key));
+        if (group?.title) this.groups.fold(list, group.title, false);
+      });
+    });
     const kept = inject(Kept);
     const id = computed(() => this.app()?.id);
     effect((onCleanup) => {

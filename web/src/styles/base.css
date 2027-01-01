@@ -45,11 +45,6 @@ small {
   line-height: 1.2;
   letter-spacing: -0.01em;
 }
-/* Le nom d'un groupe dans une liste : il range, il ne se lit pas en premier. */
-.group {
-  color: var(--muted);
-  font-size: 15px;
-}
 h1 {
   font-size: var(--text-page);
   font-weight: 600;

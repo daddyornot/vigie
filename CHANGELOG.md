@@ -16,6 +16,7 @@ Rien. Mettre Vigie à jour suffit. Pour vérifier : passer du Journal aux Régla
 - Réglages : les notifications sont là dès l'ouverture, sans repousser la suite. Si elles ne se chargent pas, l'écran le dit.
 - Accueil : le plus urgent au-dessus, l'état de chaque appli en gras, ses adresses en retrait.
 - Page d'une appli : son état en haut, puis ses adresses à gauche et les raccourcis à droite.
+- Longues listes, comme les tâches : chaque groupe a un bandeau et se replie. L'appareil retient ce choix. « À régler » reste ouvert.
 - Journal : la date à gauche de chaque jour, et une alerte sur les pannes et les rapports refusés.
 
 ## Décembre 2026 : redémarrages et version du script

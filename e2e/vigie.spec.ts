@@ -501,6 +501,29 @@ test('une longue liste de tâches se range par rythme et se filtre', async ({ pa
   await expect(page.locator('.row').first()).toBeVisible();
 });
 
+test('un groupe de tâches se replie, se retient, et s’ouvre quand on y cherche', async ({ page }) => {
+  await page.goto('/applis/la-boutique/jobs');
+  const head = page.getByRole('button', { name: /^Chaque jour/ });
+  const row = page.locator('.row', { hasText: 'Export comptable' });
+  await expect(row).toBeVisible();
+  await head.click();
+  await expect(row).toBeHidden();
+  await page.reload();
+  await expect(head).toHaveAttribute('aria-expanded', 'false');
+  await expect(row).toBeHidden();
+  // Ce qui est à régler ne se cache pas.
+  await expect(page.locator('.group.bad')).toBeVisible();
+  await expect(page.locator('.group.bad button')).toHaveCount(0);
+  await page.getByRole('searchbox', { name: 'Filtrer la liste' }).fill('export');
+  await expect(row).toBeVisible();
+  const key = (await row.getAttribute('data-key')) ?? '';
+  // Arriver droit sur une tâche ouvre son groupe.
+  await page.goto(`/applis/la-boutique/jobs?voir=${key}`);
+  await page.getByRole('link', { name: 'Fermer' }).click();
+  await expect(head).toHaveAttribute('aria-expanded', 'true');
+  await expect(row).toBeVisible();
+});
+
 test('un guide mène du problème à la note gardée pour la prochaine fois', async ({ page }) => {
   await page.goto('/applis/la-boutique/jobs?voir=reminders');
   await page.getByRole('link', { name: 'Comprendre et régler' }).click();

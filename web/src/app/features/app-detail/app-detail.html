@@ -72,44 +72,56 @@
             @for (s of sections(); track s.title) {
               @if (s.title) {
                 <h2 class="group" [class.bad]="s.bad">
-                  <span>{{ s.title }}</span><small>{{ s.items.length }}</small>
+                  @if (s.bad || filter()) {
+                    <span class="group-head"
+                      ><span>{{ s.title }}</span
+                      ><small>{{ s.items.length }}</small></span
+                    >
+                  } @else {
+                    <button type="button" class="group-head" [attr.aria-expanded]="isOpen(s)" (click)="toggle(s)">
+                      <app-icon class="chevron" name="chevron" /><span>{{ s.title }}</span
+                      ><small>{{ s.items.length }}</small>
+                    </button>
+                  }
                 </h2>
               }
-              <ul [attr.aria-label]="s.title || current()?.label">
-                @for (i of s.items; track i.key) {
-                  <li>
-                    <a
-                      class="row"
-                      [attr.data-key]="i.key"
-                      [routerLink]="['/applis', a.id, current()?.id]"
-                      [queryParams]="{ voir: i.key }"
-                      [class.on]="i === item()"
-                      [attr.aria-current]="i === item() ? 'true' : null"
-                    >
-                      <span class="stack">
-                        <strong>{{ i.title }}</strong>
-                        <small>{{ i.sub }}</small>
-                      </span>
-                      @if (i.beats; as beats) {
-                        <span class="beats" aria-hidden="true">
-                          @for (b of beats; track $index) {
-                            <i [style.height.%]="b.height" [class.bad]="b.tone === 'bad'"></i>
-                          }
+              <app-fold [open]="isOpen(s)">
+                <ul [attr.aria-label]="s.title || current()?.label">
+                  @for (i of s.items; track i.key) {
+                    <li>
+                      <a
+                        class="row"
+                        [attr.data-key]="i.key"
+                        [routerLink]="['/applis', a.id, current()?.id]"
+                        [queryParams]="{ voir: i.key }"
+                        [class.on]="i === item()"
+                        [attr.aria-current]="i === item() ? 'true' : null"
+                      >
+                        <span class="stack">
+                          <strong>{{ i.title }}</strong>
+                          <small>{{ i.sub }}</small>
                         </span>
-                      }
-                      @if (i.bad && (i.value || !i.state)) {
-                        <app-icon class="bad" name="alert" /><span class="sr-only">À régler</span>
-                      }
-                      @if (i.value) {
-                        <span class="value">{{ i.value }}</span>
-                      } @else if (i.state) {
-                        <app-status-line class="value" [tone]="i.state.tone" [text]="i.state.text" [icon]="i.state.icon" />
-                      }
-                      <app-icon class="chevron" name="chevron" />
-                    </a>
-                  </li>
-                }
-              </ul>
+                        @if (i.beats; as beats) {
+                          <span class="beats" aria-hidden="true">
+                            @for (b of beats; track $index) {
+                              <i [style.height.%]="b.height" [class.bad]="b.tone === 'bad'"></i>
+                            }
+                          </span>
+                        }
+                        @if (i.bad && (i.value || !i.state)) {
+                          <app-icon class="bad" name="alert" /><span class="sr-only">À régler</span>
+                        }
+                        @if (i.value) {
+                          <span class="value">{{ i.value }}</span>
+                        } @else if (i.state) {
+                          <app-status-line class="value" [tone]="i.state.tone" [text]="i.state.text" [icon]="i.state.icon" />
+                        }
+                        <app-icon class="chevron" name="chevron" />
+                      </a>
+                    </li>
+                  }
+                </ul>
+              </app-fold>
             } @empty {
               <p class="none" role="status">Rien ne correspond.</p>
             }

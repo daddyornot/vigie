@@ -33,14 +33,15 @@ Un élément se transforme en un autre : la carte devient la page de l'appli. `c
 
 Quatre niveaux de texte, du plus grand au plus petit. Un titre n'est jamais plus petit que ce qu'il coiffe.
 
-| Niveau        | Style                                                        |
-| ------------- | ------------------------------------------------------------ |
-| L'écran       | `h1`                                                         |
-| Une partie    | classe `part`                                                |
-| Une ligne     | `strong`                                                     |
-| Une précision | `small`, et la classe `group` pour nommer un groupe de liste |
+| Niveau        | Style         |
+| ------------- | ------------- |
+| L'écran       | `h1`          |
+| Une partie    | classe `part` |
+| Une ligne     | `strong`      |
+| Une précision | `small`       |
 
 - Le gras dit l'état ou le nom, pas les boutons. Un raccourci qui accompagne des données prend la classe `quiet`.
+- Un groupe de liste (classe `group`) a un bandeau et se replie. « À régler » ne se replie jamais.
 - Le plus urgent se place au-dessus, jamais à côté.
 
 ## Couleurs sombres

@@ -62,18 +62,44 @@
 .list {
   padding: 10px;
 }
+/* Un bandeau : le titre d'un groupe ne se confond pas avec ses lignes. */
 .list .group {
+  padding-top: 14px;
+  font-size: 17px;
+}
+.list .group:first-child {
+  padding-top: 0;
+}
+.list .group + .fold ul {
+  padding-top: 6px;
+}
+.group-head {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 20px 20px 4px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 23px;
+  background: var(--button);
+  font-weight: 600;
 }
-.list .group.bad {
-  color: var(--bad);
-}
-.list .group small {
+.group-head small {
+  margin-left: auto;
   color: var(--muted);
   font-weight: 400;
+}
+.group-head .chevron {
+  transition: rotate var(--calm) var(--ease);
+}
+.group-head[aria-expanded='true'] .chevron {
+  rotate: 90deg;
+}
+.list .group.bad .group-head {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--bad);
+  color: var(--bad);
 }
 .list .none {
   padding: 18px 20px;
@@ -493,6 +519,9 @@
   .tab:not(.on):hover {
     background: color-mix(in srgb, var(--surface) 60%, transparent);
   }
+  button.group-head:hover {
+    background: var(--button-hover);
+  }
   .row:not(.on):hover {
     background: var(--quiet);
   }
@@ -557,8 +586,8 @@
   .row .beats {
     display: none;
   }
-  .list .group {
-    padding: 14px 12px 4px;
+  .group-head {
+    padding: 0 12px;
   }
   .sheet {
     position: relative;
