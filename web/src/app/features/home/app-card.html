@@ -16,7 +16,7 @@
     <app-status-line [tone]="tone()" [text]="status()" />
   </div>
   <div class="card-links">
-    <app-links [app]="app()" />
+    <app-links [app]="app()" [quiet]="true" />
     @if (app().status === 'waiting') {
       <a class="button" [routerLink]="['/applis', app().id, 'link']">Brancher cette appli</a>
     }

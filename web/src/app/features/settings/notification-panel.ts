@@ -1,8 +1,9 @@
 import { HttpClient, httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import type { Delivery, Notifications } from '@contract';
 import { firstValueFrom } from 'rxjs';
-import { Action } from '../../core/state/action';
+import { Action, Reload } from '../../core/state/action';
+import { Kept } from '../../core/state/kept';
 import { ActionButton } from '../../shared/action-button';
 import { StatusLine } from '../../shared/status-line';
 import { DevicePanel } from './device-panel';
@@ -14,10 +15,10 @@ import { ChannelForm } from './channel-form';
   imports: [ActionButton, ChannelForm, DevicePanel, StatusLine],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (settings.hasValue()) {
-      <app-device-panel [devices]="settings.value().devices" (changed)="settings.reload()" />
+    @if (known(); as now) {
+      <app-device-panel [devices]="now.devices" (changed)="settings.reload()" />
       <section class="settings" aria-labelledby="notifications-title">
-        <h2 id="notifications-title">Notifications</h2>
+        <h2 id="notifications-title" class="part">Notifications</h2>
         <div class="panel notifications">
           @if (names()) {
             <p>Vigie te prévient sur {{ names() }} quand un problème apparaît, puis quand il est réglé.</p>
@@ -37,9 +38,9 @@ import { ChannelForm } from './channel-form';
               <app-status-line [tone]="d.error ? 'bad' : 'good'" [text]="d.channel + ' : ' + (d.error ?? 'envoyé')" />
             }
           </div>
-          @if (settings.value().canSave) {
+          @if (now.canSave) {
             <ul class="channels">
-              @for (s of settings.value().setups; track s.id) {
+              @for (s of now.setups; track s.id) {
                 <li><app-channel-form [setup]="s" (changed)="settings.reload()" /></li>
               }
             </ul>
@@ -49,16 +50,44 @@ import { ChannelForm } from './channel-form';
         </div>
       </section>
     }
+    @if (settings.error()) {
+      <div class="settings">
+        <p role="alert">
+          @if (known()) {
+            Les réglages des notifications n’ont pas pu être actualisés : ils ont peut-être changé depuis.
+          } @else {
+            Les réglages des notifications n’ont pas pu être chargés.
+          }
+        </p>
+        <app-action-button
+          class="start"
+          label="Réessayer"
+          busy="Nouvel essai…"
+          done="Rechargé"
+          icon="refresh"
+          [state]="retry.step()"
+          (click)="retry.ask()"
+        />
+      </div>
+    }
   `,
 })
 export class NotificationPanel {
   private readonly http = inject(HttpClient);
   protected readonly settings = httpResource<Notifications>(() => '/api/notifications');
-  protected readonly names = computed(() =>
-    this.settings.hasValue() ? new Intl.ListFormat('fr').format(this.settings.value().channels) : '',
-  );
+  private readonly kept = inject(Kept);
+  /** Ce qui a déjà été reçu se montre tout de suite : arrivé après coup, ce bloc pousserait la suite de la page. */
+  protected readonly known = computed(() => (this.settings.hasValue() ? this.settings.value() : this.kept.notifications()));
+  protected readonly retry = new Reload(this.settings);
+  protected readonly names = computed(() => new Intl.ListFormat('fr').format(this.known()?.channels ?? []));
   protected readonly sending = new Action();
   protected readonly results = signal<Delivery[]>([]);
+
+  constructor() {
+    effect(() => {
+      if (this.settings.hasValue()) this.kept.notifications.set(this.settings.value());
+    });
+  }
 
   protected async test(): Promise<void> {
     await this.sending.run(async () => {

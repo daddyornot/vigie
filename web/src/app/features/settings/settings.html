@@ -3,7 +3,7 @@
 
   <section class="settings" aria-labelledby="apps-title">
     <div class="heading">
-      <h2 id="apps-title">Applis surveillées</h2>
+      <h2 id="apps-title" class="part">Applis surveillées</h2>
       <a class="button primary" routerLink="/ajouter"><app-icon name="plus" />Ajouter une appli</a>
     </div>
     <ul class="panel log">
@@ -38,7 +38,7 @@
   <app-notification-panel />
 
   <fieldset class="settings">
-    <legend>Apparence, sur cet appareil</legend>
+    <legend class="part">Apparence, sur cet appareil</legend>
     <div class="choices">
       @for (t of themes; track t) {
         <label class="choice">
@@ -50,7 +50,7 @@
   </fieldset>
 
   <section class="settings" aria-labelledby="how-title">
-    <h2 id="how-title">Comment Vigie surveille</h2>
+    <h2 id="how-title" class="part">Comment Vigie surveille</h2>
     <dl class="panel log facts">
       <div>
         <dt>Rapport attendu de chaque appli</dt>

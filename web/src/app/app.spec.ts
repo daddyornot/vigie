@@ -7,6 +7,7 @@ import { App } from './app';
 import { routes } from './app.routes';
 import { DashboardStore } from './core/state/dashboard-store';
 import { formatTime } from './core/reading/format';
+import { Kept } from './core/state/kept';
 import { askForPlainRefusal } from './core/state/session';
 import { appView, NOW } from './testing';
 
@@ -80,6 +81,29 @@ describe('Vigie', () => {
     await page.whenStable();
     expect(text()).toContain('ntfy : envoyé');
     expect(text()).toContain('Telegram : réponse 401');
+  });
+
+  it('montre les réglages déjà connus, sans cacher qu’ils n’ont pas pu être actualisés', async () => {
+    const kept = TestBed.inject(Kept);
+    kept.fetchNotifications();
+    const early = http.expectOne('/api/notifications');
+    kept.notifications.set({ channels: ['ntfy'], canSave: true, devices: [], setups: [] });
+    // Une réponse demandée avant n'efface pas ce qui a été lu depuis.
+    early.flush({ channels: ['Telegram'], canSave: true, devices: [], setups: [] });
+    await TestBed.inject(Router).navigateByUrl('/reglages');
+    const requests = async () => {
+      page.detectChanges();
+      await new Promise((done) => setTimeout(done));
+    };
+    await requests();
+    http.expectOne('/api/state').flush({ now: NOW, apps: [appView()] });
+    await requests();
+    await requests();
+    expect(text()).toContain('Vigie te prévient sur ntfy');
+    http.expectOne('/api/notifications').flush(null, { status: 500, statusText: 'Erreur' });
+    await page.whenStable();
+    expect(text()).toContain('Vigie te prévient sur ntfy');
+    expect(text()).toContain('n’ont pas pu être actualisés');
   });
 
   it('branche un canal, et garde la saisie si le serveur la refuse', async () => {
@@ -289,7 +313,7 @@ describe('Vigie', () => {
     });
     await show([app], '/applis/phare/jobs?voir=relance');
     expect(element('.sheet a[target=_blank]').getAttribute('href')).toBe('https://ops.example/taches');
-    expect([...(page.nativeElement as HTMLElement).querySelectorAll('.page > app-links a')].map((a) => a.getAttribute('href'))).toEqual([
+    expect([...(page.nativeElement as HTMLElement).querySelectorAll('.tools app-links a')].map((a) => a.getAttribute('href'))).toEqual([
       'https://phare.example',
       'https://ops.example',
     ]);

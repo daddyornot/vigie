@@ -20,7 +20,7 @@ const LEVELS = [
     <div class="levels">
       @for (l of levels(); track l.weight) {
         <div class="level" [class.hot]="l.weight > 1">
-          <h2><app-icon [name]="l.weight > 1 ? 'alert' : 'eye'" />{{ l.name }}</h2>
+          <h2 class="part"><app-icon [name]="l.weight > 1 ? 'alert' : 'eye'" />{{ l.name }}</h2>
           <ul class="points">
             @for (p of l.rows; track p.appId + p.rubric + p.key + p.title) {
               <li>

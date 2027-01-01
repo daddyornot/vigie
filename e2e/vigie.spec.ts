@@ -361,8 +361,7 @@ test('des clics rapides pendant les passages ne laissent rien en suspens', async
   await nav.getByRole('link', { name: 'Réglages' }).click();
   await nav.getByRole('link', { name: 'Journal' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Journal');
-  const leftovers = () =>
-    page.evaluate(() => document.querySelectorAll('[style*="view-transition-name"], html[data-move], html[data-way]').length);
+  const leftovers = () => page.evaluate(() => document.querySelectorAll('[style*="view-transition-name"], html[data-move]').length);
   await expect.poll(leftovers).toBe(0);
   await page.goBack();
   await page.goBack();
@@ -399,6 +398,35 @@ test('des onglets et des fiches enchaînés ne pâlissent jamais et ne superpose
   for (const at of [0, 1, 2]) await click('.row', at);
   for (const at of [0, 1, 2]) await click('nav.tabs .tab', at);
   await expect(page.locator('nav.tabs .tab').nth(2)).toHaveClass(/on/);
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+});
+
+test('d’un écran du menu à l’autre, rien ne se superpose et rien ne saute', async ({ page }) => {
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
+  // Une première visite : ensuite, tout est déjà connu.
+  await nav.getByRole('link', { name: 'Réglages' }).click();
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
+  await nav.getByRole('link', { name: 'Journal' }).click();
+  await expect(page.locator('.day h2').first()).toBeVisible();
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
+    const look = () => {
+      for (const a of document.getAnimations()) {
+        const pseudo = a.effect instanceof KeyframeEffect ? a.effect.pseudoElement : null;
+        if (pseudo?.startsWith('::view-transition')) seen.push(pseudo);
+      }
+      const title = document.querySelector('h1')?.textContent;
+      if (title === 'Réglages' && !document.querySelector('#notifications-title')) seen.push('réglages incomplets');
+      if (title === 'Journal' && !document.querySelector('.day h2')) seen.push('journal vide');
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  for (const name of ['Réglages', 'Journal', 'Réglages']) {
+    await nav.getByRole('link', { name }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+    await page.waitForTimeout(350);
+  }
   expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
 });
 
@@ -471,6 +499,29 @@ test('une longue liste de tâches se range par rythme et se filtre', async ({ pa
   await expect(page.getByText('Rien ne correspond.')).toBeVisible();
   await page.getByLabel('Rubriques').getByRole('link', { name: 'Santé' }).click();
   await expect(page.locator('.row').first()).toBeVisible();
+});
+
+test('un groupe de tâches se replie, se retient, et s’ouvre quand on y cherche', async ({ page }) => {
+  await page.goto('/applis/la-boutique/jobs');
+  const head = page.getByRole('button', { name: /^Chaque jour/ });
+  const row = page.locator('.row', { hasText: 'Export comptable' });
+  await expect(row).toBeVisible();
+  await head.click();
+  await expect(row).toBeHidden();
+  await page.reload();
+  await expect(head).toHaveAttribute('aria-expanded', 'false');
+  await expect(row).toBeHidden();
+  // Ce qui est à régler ne se cache pas.
+  await expect(page.locator('.group.bad')).toBeVisible();
+  await expect(page.locator('.group.bad button')).toHaveCount(0);
+  await page.getByRole('searchbox', { name: 'Filtrer la liste' }).fill('export');
+  await expect(row).toBeVisible();
+  const key = (await row.getAttribute('data-key')) ?? '';
+  // Arriver droit sur une tâche ouvre son groupe.
+  await page.goto(`/applis/la-boutique/jobs?voir=${key}`);
+  await page.getByRole('link', { name: 'Fermer' }).click();
+  await expect(head).toHaveAttribute('aria-expanded', 'true');
+  await expect(row).toBeVisible();
 });
 
 test('un guide mène du problème à la note gardée pour la prochaine fois', async ({ page }) => {

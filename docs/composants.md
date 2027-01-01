@@ -24,10 +24,25 @@ Un mouvement répond à un geste ou montre un changement réel. Rien ne bouge po
 Un élément se transforme en un autre : la carte devient la page de l'appli. `core/transitions.ts` dit qui devient quoi, `styles/transitions.css` dit comment.
 
 - Pour un nouveau trajet : un cas dans `moveOf`, puis les éléments de départ et d'arrivée dans `onNavigation`.
-- Onglets et fiches se suivent vite : le nouveau contenu remplace l'ancien d'un coup et glisse de quelques pixels, sans `::view-transition`. Un passage photographié, interrompu par le clic suivant, se verrait comme un éclair.
+- Entre écrans du menu, onglets et fiches : le nouveau contenu remplace l'ancien d'un coup et glisse de quelques pixels, sans `::view-transition`. Deux écrans différents fondus l'un dans l'autre se voient en double, comme un éclair.
 - Pour remplacer des données : `morph(document, 'swap', …)`, en gardant les anciennes affichées jusqu'à l'arrivée des nouvelles. Jamais d'écran vide entre les deux.
 - Ce qui a déjà été reçu reste dans `core/kept.ts` : revenir sur un écran ne le recharge pas sous les yeux.
 - La position de la page est retrouvée par `core/scroll.ts`, avant la première image du passage.
+
+## Ce qui se lit d'abord
+
+Quatre niveaux de texte, du plus grand au plus petit. Un titre n'est jamais plus petit que ce qu'il coiffe.
+
+| Niveau        | Style         |
+| ------------- | ------------- |
+| L'écran       | `h1`          |
+| Une partie    | classe `part` |
+| Une ligne     | `strong`      |
+| Une précision | `small`       |
+
+- Le gras dit l'état ou le nom, pas les boutons. Un raccourci qui accompagne des données prend la classe `quiet`.
+- Un groupe de liste (classe `group`) a un bandeau et se replie. « À régler » ne se replie jamais.
+- Le plus urgent se place au-dessus, jamais à côté.
 
 ## Couleurs sombres
 

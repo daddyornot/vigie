@@ -1,20 +1,22 @@
-import { DOCUMENT } from '@angular/common';
 import { httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, input, ApplicationRef, effect, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, effect, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AppView, LogEntry } from '@contract';
 import { Reload } from '../../core/state/action';
 import { DashboardStore } from '../../core/state/dashboard-store';
 import { labelOf } from '../../core/reading/env';
 import { Kept } from '../../core/state/kept';
-import { morph } from '../../core/device/transitions';
 import { formatDayName, formatTime } from '../../core/reading/format';
 import { ActionButton } from '../../shared/action-button';
 import { AppDisc } from '../../shared/app-disc';
+import { Icon } from '../../shared/icon';
+
+/** Ce qui a mal tourné se repère sans tout lire. Ces mots viennent du serveur (store.ts). */
+const TROUBLE = /^(?:Ne répond plus|Rapport refusé)/;
 
 @Component({
   selector: 'app-journal',
-  imports: [ActionButton, AppDisc, RouterLink],
+  imports: [ActionButton, AppDisc, Icon, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -69,6 +71,9 @@ import { AppDisc } from '../../shared/app-disc';
                         <small>{{ e.appName }}</small>
                       }
                     </span>
+                    @if (e.bad) {
+                      <app-icon class="bad" name="alert" />
+                    }
                     <time [attr.datetime]="e.at">{{ e.time }}</time>
                   </li>
                 }
@@ -107,33 +112,21 @@ export class Journal {
     return some?.length ? some : undefined;
   });
   protected readonly days = computed(() => {
-    const days: { name: string; entries: (LogEntry & { time: string; app: AppView | undefined })[] }[] = [];
+    const days: { name: string; entries: (LogEntry & { time: string; bad: boolean; app: AppView | undefined })[] }[] = [];
     for (const e of this.shown() ?? []) {
       const name = formatDayName(e.at, this.store.now());
       if (days.at(-1)?.name !== name) days.push({ name, entries: [] });
-      days.at(-1)?.entries.push({ ...e, time: formatTime(e.at), app: e.appId ? this.store.app(e.appId) : undefined });
+      days
+        .at(-1)
+        ?.entries.push({ ...e, time: formatTime(e.at), bad: TROUBLE.test(e.text), app: e.appId ? this.store.app(e.appId) : undefined });
     }
     return days;
   });
 
   constructor() {
-    const doc = inject(DOCUMENT);
-    const view = inject(ApplicationRef);
     effect(() => {
       if (!this.entries.hasValue()) return;
-      const appli = this.appli() ?? '';
-      const entries = this.entries.value();
-      const keep = () => {
-        this.kept.keepJournal(appli, entries);
-      };
-      if (untracked(this.shown)) keep();
-      else
-        queueMicrotask(() => {
-          morph(doc, 'swap', () => {
-            keep();
-            view.tick();
-          });
-        });
+      this.kept.keepJournal(untracked(this.appli) ?? '', this.entries.value());
     });
   }
 }
