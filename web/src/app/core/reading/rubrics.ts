@@ -58,6 +58,8 @@ export type Tone = 'good' | 'bad' | 'none';
 
 export interface Section {
   title: string;
+  /** Ce qui demande un geste. */
+  bad: boolean;
   items: Item[];
 }
 
@@ -69,10 +71,10 @@ export function sectionsOf(items: Item[]): Section[] {
   const bad = items.filter((i) => i.bad);
   const rest = items.filter((i) => !i.bad);
   const titles = [...new Set(rest.map((i) => i.group ?? ''))];
-  if (items.length < GROUP_FROM || titles.length < 2) return items.length ? [{ title: '', items: [...bad, ...rest] }] : [];
+  if (items.length < GROUP_FROM || titles.length < 2) return items.length ? [{ title: '', bad: false, items: [...bad, ...rest] }] : [];
   return [
-    ...(bad.length ? [{ title: 'À régler', items: bad }] : []),
-    ...titles.map((title) => ({ title, items: rest.filter((i) => (i.group ?? '') === title) })),
+    ...(bad.length ? [{ title: 'À régler', bad: true, items: bad }] : []),
+    ...titles.map((title) => ({ title, bad: false, items: rest.filter((i) => (i.group ?? '') === title) })),
   ];
 }
 

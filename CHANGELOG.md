@@ -4,6 +4,20 @@ Pour qui met à jour son installation, personne ou agent. Du plus récent au plu
 
 Les deux compagnons ont leurs propres notes : [le script du serveur](clients/script/CHANGELOG.md) et [le starter Spring Boot](clients/spring-boot/CHANGELOG.md).
 
+## Janvier 2027 : écrans plus calmes et plus lisibles
+
+### À faire
+
+Rien. Mettre Vigie à jour suffit. Pour vérifier : passer du Journal aux Réglages, rien ne se superpose ni ne saute.
+
+### Ce qui change
+
+- D'un écran à l'autre, le nouveau remplace l'ancien d'un coup. Les deux ne se voient plus en double.
+- Réglages : les notifications sont là dès l'ouverture, sans repousser la suite. Si elles ne se chargent pas, l'écran le dit.
+- Accueil : le plus urgent au-dessus, l'état de chaque appli en gras, ses adresses en retrait.
+- Page d'une appli : son état en haut, puis ses adresses à gauche et les raccourcis à droite.
+- Journal : la date à gauche de chaque jour, et une alerte sur les pannes et les rapports refusés.
+
 ## Décembre 2026 : redémarrages et version du script
 
 ### À faire

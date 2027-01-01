@@ -11,7 +11,7 @@ import { Icon } from './icon';
   host: { class: 'actions' },
   template: `
     @for (l of links(); track l.url) {
-      <a class="button" [href]="l.url" target="_blank" rel="noreferrer"
+      <a class="button" [class.quiet]="quiet()" [href]="l.url" target="_blank" rel="noreferrer"
         ><app-icon name="open" />{{ l.name }}<span class="sr-only"> de {{ app().name }} (nouvel onglet)</span></a
       >
     }
@@ -19,5 +19,7 @@ import { Icon } from './icon';
 })
 export class AppLinks {
   readonly app = input.required<AppView>();
+  /** Sur une ligne qui dit d'abord un état. */
+  readonly quiet = input(false);
   protected readonly links = computed(() => linksOf(this.app()));
 }

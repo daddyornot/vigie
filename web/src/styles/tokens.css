@@ -2,6 +2,10 @@
   /* light-dark() suit color-scheme : l'appareil par défaut, sinon le choix fait dans Réglages. */
   color-scheme: light dark;
   --font: 'Gabarito Variable', system-ui, sans-serif;
+  /* Quatre niveaux, toujours dans cet ordre : l'écran, la partie, la ligne (17px), la précision. */
+  --text-page: 42px;
+  --text-part: 25px;
+  --text-detail: 14px;
   --h: 345;
   --tone: 0.022;
   --lift: 0;

@@ -18,7 +18,7 @@ import { ChannelForm } from './channel-form';
     @if (known(); as now) {
       <app-device-panel [devices]="now.devices" (changed)="settings.reload()" />
       <section class="settings" aria-labelledby="notifications-title">
-        <h2 id="notifications-title">Notifications</h2>
+        <h2 id="notifications-title" class="part">Notifications</h2>
         <div class="panel notifications">
           @if (names()) {
             <p>Vigie te prévient sur {{ names() }} quand un problème apparaît, puis quand il est réglé.</p>
@@ -51,7 +51,7 @@ import { ChannelForm } from './channel-form';
       </section>
     } @else if (settings.error()) {
       <section class="settings" aria-labelledby="notifications-title">
-        <h2 id="notifications-title">Notifications</h2>
+        <h2 id="notifications-title" class="part">Notifications</h2>
         <p role="alert">Ces réglages n’ont pas pu être chargés.</p>
         <app-action-button
           label="Réessayer"

@@ -289,7 +289,7 @@ describe('Vigie', () => {
     });
     await show([app], '/applis/phare/jobs?voir=relance');
     expect(element('.sheet a[target=_blank]').getAttribute('href')).toBe('https://ops.example/taches');
-    expect([...(page.nativeElement as HTMLElement).querySelectorAll('.page > app-links a')].map((a) => a.getAttribute('href'))).toEqual([
+    expect([...(page.nativeElement as HTMLElement).querySelectorAll('.tools app-links a')].map((a) => a.getAttribute('href'))).toEqual([
       'https://phare.example',
       'https://ops.example',
     ]);

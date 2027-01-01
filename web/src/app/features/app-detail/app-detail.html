@@ -11,19 +11,21 @@
       </div>
       <app-env-tag [env]="a.env" />
       <app-status-line [tone]="tone()" [text]="status()" />
+    </div>
+
+    <div class="tools">
+      <app-links [app]="a" />
       <div class="actions">
         @if (twin(); as t) {
-          <a class="button" [routerLink]="['/applis', t.id, current()?.id]"
+          <a class="button quiet" [routerLink]="['/applis', t.id, current()?.id]"
             ><app-icon [name]="t.env" />Voir en {{ t.name.toLowerCase() }}</a
           >
         }
-        <a class="button" [routerLink]="['/applis', a.id, 'bilan']"><app-icon name="facture" />Bilan du mois</a>
-        <a class="button" routerLink="/journal" [queryParams]="{ appli: a.id }"><app-icon name="journal" />Journal</a>
-        <a class="button" [routerLink]="['/applis', a.id, 'modifier']"><app-icon name="edit" />Modifier</a>
+        <a class="button quiet" [routerLink]="['/applis', a.id, 'bilan']"><app-icon name="facture" />Bilan du mois</a>
+        <a class="button quiet" routerLink="/journal" [queryParams]="{ appli: a.id }"><app-icon name="journal" />Journal</a>
+        <a class="button quiet" [routerLink]="['/applis', a.id, 'modifier']"><app-icon name="edit" />Modifier</a>
       </div>
     </div>
-
-    <app-links [app]="a" />
 
     <nav class="tabs glide" aria-label="Rubriques">
       @for (r of rubrics(); track r.id) {
@@ -69,7 +71,7 @@
           <div class="panel list">
             @for (s of sections(); track s.title) {
               @if (s.title) {
-                <h2 class="group">
+                <h2 class="group" [class.bad]="s.bad">
                   <span>{{ s.title }}</span><small>{{ s.items.length }}</small>
                 </h2>
               }

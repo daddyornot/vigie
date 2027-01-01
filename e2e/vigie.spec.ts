@@ -361,8 +361,7 @@ test('des clics rapides pendant les passages ne laissent rien en suspens', async
   await nav.getByRole('link', { name: 'Réglages' }).click();
   await nav.getByRole('link', { name: 'Journal' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Journal');
-  const leftovers = () =>
-    page.evaluate(() => document.querySelectorAll('[style*="view-transition-name"], html[data-move], html[data-way]').length);
+  const leftovers = () => page.evaluate(() => document.querySelectorAll('[style*="view-transition-name"], html[data-move]').length);
   await expect.poll(leftovers).toBe(0);
   await page.goBack();
   await page.goBack();
@@ -399,6 +398,35 @@ test('des onglets et des fiches enchaînés ne pâlissent jamais et ne superpose
   for (const at of [0, 1, 2]) await click('.row', at);
   for (const at of [0, 1, 2]) await click('nav.tabs .tab', at);
   await expect(page.locator('nav.tabs .tab').nth(2)).toHaveClass(/on/);
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+});
+
+test('d’un écran du menu à l’autre, rien ne se superpose et rien ne saute', async ({ page }) => {
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
+  // Une première visite : ensuite, tout est déjà connu.
+  await nav.getByRole('link', { name: 'Réglages' }).click();
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
+  await nav.getByRole('link', { name: 'Journal' }).click();
+  await expect(page.locator('.day h2').first()).toBeVisible();
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
+    const look = () => {
+      for (const a of document.getAnimations()) {
+        const pseudo = a.effect instanceof KeyframeEffect ? a.effect.pseudoElement : null;
+        if (pseudo?.startsWith('::view-transition')) seen.push(pseudo);
+      }
+      const title = document.querySelector('h1')?.textContent;
+      if (title === 'Réglages' && !document.querySelector('#notifications-title')) seen.push('réglages incomplets');
+      if (title === 'Journal' && !document.querySelector('.day h2')) seen.push('journal vide');
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  for (const name of ['Réglages', 'Journal', 'Réglages']) {
+    await nav.getByRole('link', { name }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+    await page.waitForTimeout(350);
+  }
   expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
 });
 

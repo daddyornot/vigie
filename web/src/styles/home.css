@@ -6,20 +6,16 @@
 .urgent .text-link {
   margin-top: 8px;
 }
+/* Le plus grave au-dessus, jamais à côté : l'ordre de lecture est l'ordre d'urgence. */
 .levels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px;
-}
-.level {
-  flex: 1 1 380px;
-  min-width: 0;
+  display: grid;
+  gap: 22px;
 }
 .level h2 {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 8px 10px;
+  gap: 10px;
+  padding: 0 8px 12px;
 }
 .level.hot h2 .icon {
   color: var(--bad);
@@ -79,7 +75,7 @@
   gap: 9px;
   padding: 0 8px;
 }
-.card-links .button {
+.card-links > a.button {
   background: var(--surface);
 }
 /* Ouverte : l'activité à gauche, les rubriques à droite sur deux colonnes. */
@@ -285,6 +281,9 @@
   }
   .card-links {
     margin-left: 0;
+  }
+  .card-links .quiet {
+    padding: 0 10px;
   }
   .card-top .chevron {
     order: 0;

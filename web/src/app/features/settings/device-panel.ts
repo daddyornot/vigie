@@ -24,7 +24,7 @@ const HELP: Record<Exclude<Push, 'on' | 'off' | 'looking'>, string> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="settings" aria-labelledby="device-title">
-      <h2 id="device-title">Sur cet appareil</h2>
+      <h2 id="device-title" class="part">Sur cet appareil</h2>
       <div class="panel notifications">
         @if (installed.standalone()) {
           <app-status-line tone="good" text="Vigie est installée, et se met à jour toute seule" />

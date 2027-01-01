@@ -37,10 +37,21 @@ strong {
   font-weight: 600;
 }
 small {
-  font-size: 14px;
+  font-size: var(--text-detail);
+}
+/* Le titre d'une partie de l'écran : toujours plus grand que ce qu'il coiffe. */
+.part {
+  font-size: var(--text-part);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+/* Le nom d'un groupe dans une liste : il range, il ne se lit pas en premier. */
+.group {
+  color: var(--muted);
+  font-size: 15px;
 }
 h1 {
-  font-size: 42px;
+  font-size: var(--text-page);
   font-weight: 600;
   line-height: 1.12;
   letter-spacing: -0.015em;
@@ -208,6 +219,9 @@ main:focus {
   width: 19px;
   height: 19px;
 }
+.status.bad {
+  font-weight: 600;
+}
 .status.bad .icon {
   color: var(--bad);
 }
@@ -224,7 +238,12 @@ main:focus {
   border: 0;
   border-radius: 23px;
   background: var(--button);
-  font-weight: 600;
+  font-weight: 500;
+}
+/* Un raccourci : présent, sans prendre le pas sur les données. */
+.button.quiet {
+  background: none;
+  font-weight: 400;
 }
 app-links:empty {
   display: none;
@@ -240,6 +259,7 @@ app-links .button {
 .button.primary {
   background: var(--action);
   color: #fff;
+  font-weight: 600;
 }
 .text-link {
   display: inline-flex;
@@ -290,8 +310,9 @@ app-links .button {
   }
 }
 @media (max-width: 900px) {
-  h1 {
-    font-size: 32px;
+  :root {
+    --text-page: 32px;
+    --text-part: 22px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

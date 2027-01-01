@@ -30,7 +30,7 @@
   @for (g of groups(); track g.env) {
     <section class="env" [attr.aria-label]="g.title || 'Applis'">
       @if (g.title) {
-        <h2><app-icon [name]="g.env" />{{ g.title }}</h2>
+        <h2 class="part"><app-icon [name]="g.env" />{{ g.title }}</h2>
       }
       <div class="cards">
         @for (app of g.apps; track app.id) {
@@ -46,7 +46,7 @@
   @if (upcoming().length) {
     <section class="urgent" aria-labelledby="upcoming">
       <div class="level">
-        <h2 id="upcoming"><app-icon name="reminders" />À venir</h2>
+        <h2 id="upcoming" class="part"><app-icon name="reminders" />À venir</h2>
         <ul class="points">
           @for (u of upcoming(); track u.app.id + u.reminder.id) {
             <li>
