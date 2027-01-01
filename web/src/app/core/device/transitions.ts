@@ -9,9 +9,9 @@ import { filter, take } from 'rxjs';
  * Ici, on dit seulement qui devient quoi. Les mouvements sont dans styles/transitions.css.
  *
  * - `in` et `out` : la carte ou le point touché devient la page de l'appli, et inversement.
- * - `tab` : le contenu d'un onglet glisse du côté où l'on va. `open` et `close` : une fiche s'ouvre ou se ferme.
- *   On les enchaîne vite : ils bougent sur place, sans photo de l'écran. Une photo interrompue saute d'un coup, comme un éclair.
- * - `page` : un écran entier glisse du côté où l'on va.
+ * - `page` : un écran entier. `tab` : le contenu d'un onglet. `open` et `close` : une fiche s'ouvre ou se ferme.
+ *   Le nouveau remplace l'ancien d'un coup et glisse un peu, sans photo de l'écran. Deux écrans différents fondus l'un dans
+ *   l'autre se voient en double, et une photo interrompue saute : dans les deux cas, comme un éclair.
  * - `swap` : des données remplacent les précédentes. `theme` : clair ou sombre.
  */
 export type Move = 'in' | 'out' | 'open' | 'close' | 'tab' | 'page' | 'swap' | 'theme';
@@ -80,8 +80,6 @@ function follow(doc: Document, move: Move, transition: ViewTransition): void {
     running = undefined;
     forget();
     delete doc.documentElement.dataset['move'];
-    delete doc.documentElement.dataset['way'];
-    doc.documentElement.style.removeProperty('--dy');
   };
   transition.finished.then(end, end);
 }
@@ -145,7 +143,12 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
     transition.skipTransition();
     return;
   }
-  if (move === 'tab' || move === 'open' || move === 'close') {
+  const byKey = (attribute: string, key = '') => find(`[${attribute}="${CSS.escape(key)}"]`);
+  const point = move === 'in' ? link?.closest('.point, .news-item') : null;
+  const start = point ?? (move === 'in' ? byKey('data-app', b.app) : null);
+  // Rien à agrandir, par exemple en revenant du journal : un passage ordinaire.
+  if (move === 'in' && !start) move = 'page';
+  if (move === 'page' || move === 'tab' || move === 'open' || move === 'close') {
     transition.skipTransition();
     const way = back || wayTo(link) === 'back' ? -1 : 1;
     const opened = move === 'open' && !find('.sheet');
@@ -153,6 +156,7 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
       if (!(e instanceof NavigationEnd)) return;
       afterNextRender(
         () => {
+          if (move === 'page') slide(find('.page'), way * 12);
           if (move === 'tab') slide(find('.pane'), way * 12);
           if (opened) slide(find('.sheet'), -12);
         },
@@ -161,14 +165,9 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
     });
     return;
   }
-  const byKey = (attribute: string, key = '') => find(`[${attribute}="${CSS.escape(key)}"]`);
 
   // Avant : ce qui va se transformer.
   if (move === 'in') {
-    const point = link?.closest('.point, .news-item');
-    const start = point ?? byKey('data-app', b.app);
-    // Rien à agrandir, par exemple en revenant du journal : un passage ordinaire.
-    if (!start) move = 'page';
     name('stage', start);
     name('disc', start?.querySelector('.disc'));
     name(point ? 'title' : 'name', start?.querySelector('strong'));
@@ -178,13 +177,7 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
     name('disc', find('.app-title .disc'));
     name('name', find('.app-title h1'));
   }
-  if (move === 'in' || move === 'out') name('page-old', find('.page'));
-  // Le même nom avant et après : le navigateur fond l'un dans l'autre sans jamais laisser voir le fond.
-  const same = move === 'page' ? '.page' : '';
-  const topOf = () => find(same)?.getBoundingClientRect().top ?? 0;
-  const before = same && topOf();
-  if (same) name('content', find(same));
-  doc.documentElement.dataset['way'] = back ? 'back' : wayTo(link);
+  name('page-old', find('.page'));
   follow(doc, move, transition);
 
   // Après : ce qu'il est devenu. L'ancien écran est déjà photographié quand la navigation aboutit.
@@ -205,12 +198,7 @@ export function onNavigation({ transition, from, to }: ViewTransitionInfo): void
           name('disc', card?.querySelector('.disc'));
           name('name', card?.querySelector('strong'));
         }
-        if (move === 'in' || move === 'out') name('page-new', find('.page'));
-        if (same) {
-          // L'ancien contenu reste où on le voyait, même si la page n'est plus défilée pareil.
-          doc.documentElement.style.setProperty('--dy', `${Number(before) - topOf()}px`);
-          name('content', find(same));
-        }
+        name('page-new', find('.page'));
       },
       { injector },
     );

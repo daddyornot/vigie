@@ -5,6 +5,8 @@
 }
 html {
   -webkit-text-size-adjust: 100%;
+  /* La barre de défilement garde sa place : d'un écran long à un court, rien ne se décale. */
+  scrollbar-gutter: stable;
 }
 body {
   margin: 0;
@@ -80,6 +82,10 @@ input::placeholder {
 :focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
+}
+main {
+  /* Un écran qui arrive en glissant ne fait pas défiler sur le côté. */
+  overflow-x: clip;
 }
 main:focus {
   outline: none;

@@ -1,15 +1,9 @@
 /*
- * D'un écran à l'autre. core/transitions.ts dit qui devient quoi (les noms) et quel est le trajet (data-move, data-way).
+ * D'un écran à l'autre. core/transitions.ts dit qui devient quoi (les noms) et quel est le trajet (data-move).
  * Règle contre les éclairs : l'ancien et le nouveau ne sont jamais tous les deux absents, et un fond ne passe jamais par vide.
  */
 :root {
   --move: 420ms;
-}
-:root[data-way='next'] {
-  --dx: 1;
-}
-:root[data-way='back'] {
-  --dx: -1;
 }
 ::view-transition {
   /* On peut déjà cliquer pendant le mouvement. */
@@ -135,34 +129,6 @@
   animation-duration: 0.1s;
 }
 
-/*
- * Entre écrans : le contenu glisse du côté où l'on va. Les deux images se complètent à chaque instant
- * (même durée, linéaire, plus-lighter) : ce qui est pareil des deux côtés ne pâlit pas.
- */
-::view-transition-group(content) {
-  z-index: 2;
-  animation: none;
-}
-::view-transition-old(content),
-::view-transition-new(content) {
-  mix-blend-mode: plus-lighter;
-}
-::view-transition-old(content) {
-  animation:
-    leave 0.22s linear both,
-    away var(--move) var(--ease) both;
-}
-::view-transition-new(content) {
-  animation:
-    enter 0.22s linear both,
-    come var(--move) var(--ease) both;
-}
-[data-move='page']::view-transition-old(root),
-[data-move='page']::view-transition-new(root) {
-  animation-duration: 0.22s;
-  animation-timing-function: linear;
-}
-
 [data-move='swap']::view-transition-old(root),
 [data-move='swap']::view-transition-new(root) {
   animation-duration: 0.3s;
@@ -187,20 +153,6 @@
     opacity: 0;
   }
 }
-@keyframes away {
-  from {
-    translate: 0 var(--dy, 0);
-  }
-  to {
-    translate: calc(var(--dx, 1) * -24px) var(--dy, 0);
-  }
-}
-@keyframes come {
-  from {
-    translate: calc(var(--dx, 1) * 24px) 0;
-  }
-}
-
 /* La place de ce qui arrive. Le cadre vide ne se montre que si l'attente dure : aperçu un instant, il ferait un éclair. */
 .ghost {
   min-height: 292px;

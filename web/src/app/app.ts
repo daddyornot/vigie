@@ -5,6 +5,7 @@ import { DashboardStore } from './core/state/dashboard-store';
 import { formatWhen } from './core/reading/format';
 import { Installed } from './core/device/installed';
 import { sessionEnded } from './core/state/session';
+import { ThisDevice } from './core/device/this-device';
 import { ThemeChoice } from './core/device/theme';
 import { Kept } from './core/state/kept';
 import { ScrollMemory } from './core/device/scroll';
@@ -39,8 +40,11 @@ export class App {
     inject(ScrollMemory);
     this.installed.start();
     const kept = inject(Kept);
+    const device = inject(ThisDevice);
     const later = setTimeout(() => {
       kept.fetchJournal();
+      kept.fetchNotifications();
+      void device.read();
     }, 1500);
     inject(DestroyRef).onDestroy(() => {
       clearTimeout(later);

@@ -1,13 +1,11 @@
-import { DOCUMENT } from '@angular/common';
 import { httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, input, ApplicationRef, effect, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, effect, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AppView, LogEntry } from '@contract';
 import { Reload } from '../../core/state/action';
 import { DashboardStore } from '../../core/state/dashboard-store';
 import { labelOf } from '../../core/reading/env';
 import { Kept } from '../../core/state/kept';
-import { morph } from '../../core/device/transitions';
 import { formatDayName, formatTime } from '../../core/reading/format';
 import { ActionButton } from '../../shared/action-button';
 import { AppDisc } from '../../shared/app-disc';
@@ -117,23 +115,9 @@ export class Journal {
   });
 
   constructor() {
-    const doc = inject(DOCUMENT);
-    const view = inject(ApplicationRef);
     effect(() => {
       if (!this.entries.hasValue()) return;
-      const appli = this.appli() ?? '';
-      const entries = this.entries.value();
-      const keep = () => {
-        this.kept.keepJournal(appli, entries);
-      };
-      if (untracked(this.shown)) keep();
-      else
-        queueMicrotask(() => {
-          morph(doc, 'swap', () => {
-            keep();
-            view.tick();
-          });
-        });
+      this.kept.keepJournal(untracked(this.appli) ?? '', this.entries.value());
     });
   }
 }
