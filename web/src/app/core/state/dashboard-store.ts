@@ -142,6 +142,11 @@ export class DashboardStore {
     await this.send(this.http.put(`/api/apps/${id}`, input));
   }
 
+  /** Vigie attend le retour du serveur, ou ne l'attend plus. Elle ne lui envoie rien. */
+  async askReboot(id: string, on: boolean): Promise<void> {
+    await this.send(on ? this.http.post(`/api/apps/${id}/reboot`, null) : this.http.delete(`/api/apps/${id}/reboot`));
+  }
+
   renewKey(id: string): Promise<NewKey> {
     return this.send(this.http.post<NewKey>(`/api/apps/${id}/key`, null));
   }

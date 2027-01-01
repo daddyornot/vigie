@@ -1,0 +1,177 @@
+.reboot {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.reboot .column {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.reboot .panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 26px 30px 30px;
+}
+.reboot h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.panel.self {
+  padding: 18px 24px;
+  background: var(--notice);
+}
+.verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 24px 30px;
+}
+.verdict .icon {
+  width: 34px;
+  height: 34px;
+}
+.verdict h2 {
+  font-size: var(--text-part);
+  line-height: 1.2;
+}
+.verdict.ok .icon {
+  color: var(--good);
+}
+.verdict.no {
+  box-shadow: inset 0 0 0 2px var(--bad);
+}
+.verdict.no .icon {
+  color: var(--bad);
+}
+.checks li {
+  display: flex;
+  gap: 2px 14px;
+  align-items: flex-start;
+  padding: 10px 0;
+}
+.checks li + li {
+  border-top: 1px solid var(--track);
+}
+.checks .status {
+  flex: none;
+  width: 12em;
+}
+/* Le numéro à gauche : on sait toujours où on en est. */
+.steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.steps-list li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 0 0 52px;
+  counter-increment: step;
+}
+.steps-list li::before {
+  content: counter(step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--disc);
+  color: var(--disc-ink);
+  font-weight: 600;
+}
+.unset {
+  padding: 8px 18px;
+  border-radius: 24px;
+  outline: 1.5px dashed var(--muted);
+  outline-offset: -1.5px;
+}
+.rescue details {
+  border-top: 1px solid var(--track);
+}
+.rescue summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 50px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.rescue summary::-webkit-details-marker {
+  display: none;
+}
+.rescue [open] summary .chevron {
+  rotate: 90deg;
+}
+.rescue details > div {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 18px;
+}
+.rescue .note {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* Sur un téléphone, le secours vient avant la marche à suivre : on le lit avant d'agir. */
+@media (max-width: 900px) {
+  .reboot .button {
+    height: auto;
+    padding-block: 11px;
+    text-align: left;
+  }
+  .reboot {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .reboot .column {
+    display: contents;
+  }
+  .reboot .panel,
+  .verdict {
+    padding: 22px 20px 24px;
+  }
+  .reboot .third {
+    order: 1;
+  }
+  .reboot .fourth {
+    order: 2;
+  }
+  .reboot .fifth {
+    order: 3;
+  }
+  .checks li {
+    flex-direction: column;
+  }
+  /* Toute la largeur pour les commandes : seul le titre laisse la place au numéro. */
+  .steps-list li {
+    padding-left: 0;
+  }
+  .steps-list li > h3 {
+    min-height: 31px;
+    padding-left: 52px;
+  }
+  /* Il ne revient pas : le secours d'abord. */
+  .reboot.lost .third {
+    order: -1;
+  }
+}

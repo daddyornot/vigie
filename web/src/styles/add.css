@@ -87,6 +87,10 @@
 .place label[for] {
   font-size: 16px;
 }
+.place input.code {
+  font-family: ui-monospace, monospace;
+  font-size: 15px;
+}
 .place :is(.choice, .button) {
   background: var(--raised);
 }

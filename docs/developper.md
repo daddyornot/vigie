@@ -26,7 +26,8 @@
 - `web` : écran Angular. Ses [composants vivants](composants.md) sont à réutiliser avant d'en créer.
 - `clients/spring-boot` : starter Spring Boot. Java 21 ou plus et Maven ; `mvn verify` dans ce dossier.
 - `clients/script/vigie` : script du serveur, en `sh` sans dépendance. `server/test/script.test.ts` le fait parler au vrai serveur.
-- `server/src/domain/server.ts` : redémarrages. `server/src/domain/release.ts` : dernière version du script, et la commande à coller.
+- `server/src/domain/reboot.ts` : avant et après un redémarrage (priorité, feu vert, comparaison). `server/src/domain/secret.ts` : refuse un secret dans les fiches.
+- `server/src/domain/server.ts` : démarrages vus et délai pour repartir. `server/src/domain/release.ts` : dernière version du script, et la commande à coller.
 
 Dans `web/src/app/core` : `state` (les données et leurs actions), `reading` (traduire un rapport en mots), `guide` (le guide de dépannage) et `device` (thème, défilement, installation).
 

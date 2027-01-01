@@ -5,6 +5,7 @@ Vigie n'agit sur aucune appli : une panne ici ne les touche pas. Elle prévient 
 | Ce que tu vois                             | Ce qu'il faut faire                                                                                             |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | **« Plus de nouvelles »**                  | L'appli n'envoie plus. Regarder d'abord si son site répond, puis le script d'envoi sur son serveur.             |
+| **« Pas revenu après le redémarrage »**    | Page **Redémarrage** du serveur, « Si ça se passe mal » : elle reste lisible quand il est éteint.               |
 | **« Rapport refusé »**                     | Le motif cite le champ. Souvent un texte qui ressemble à une donnée personnelle.                                |
 | **« Champs ignorés »**                     | L'appli est plus récente que Vigie. Le reste est suivi. Mettre Vigie à jour pour voir ces champs.               |
 | **« Cette tâche ne passe plus »**          | L'appli répond mais une de ses tâches est bloquée. Voir ses journaux, puis la redémarrer.                       |

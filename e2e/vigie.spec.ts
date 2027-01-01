@@ -31,6 +31,7 @@ test('aucun écran ne déborde en largeur', async ({ page }) => {
     '/applis/la-boutique-2/jobs',
     '/applis/mon-serveur/health?voir=script',
     '/applis/mon-serveur/health/regler?voir=check:reboot',
+    '/applis/mon-serveur/redemarrage',
     '/applis/mon-serveur/modifier',
     '/applis/la-boutique-2/health?voir=check:disk',
   ]) {
@@ -52,18 +53,33 @@ test('un serveur dit qu’il faut le redémarrer, comment, et donne la commande 
   await page.goto('/applis/mon-serveur/health?voir=check:reboot');
   const sheet = page.locator('.sheet');
   await expect(sheet).toContainText('libc6, linux-image-amd64');
-  await expect(sheet).toContainText('Attendre la sauvegarde de 3 h');
+  await sheet.getByRole('link', { name: 'Voir quoi faire' }).click();
+  await expect(page).toHaveURL('/applis/mon-serveur/redemarrage');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Redémarrage');
+  await expect(page.locator('.verdict')).toContainText('Tu peux redémarrer');
+  await expect(page.locator('.reboot')).toContainText('Attendre la sauvegarde de 3 h');
+  await expect(page.locator('.steps-list > li')).toHaveCount(5);
+  await page.getByText('Restaurer la sauvegarde').click();
+  await expect(page.getByText('La commande de restauration n’est pas réglée.')).toBeVisible();
+  await page.getByRole('button', { name: 'Je vais redémarrer' }).click();
+  await expect(page.getByText('Vigie attend son retour')).toBeVisible();
+  await page.getByRole('button', { name: 'Finalement, je ne redémarre pas' }).click();
+  await expect(page.getByRole('button', { name: 'Je vais redémarrer' })).toBeVisible();
   await page.goto('/applis/mon-serveur/health?voir=script');
   await expect(sheet.locator('code').first()).toContainText('sha256sum -c - && sudo install');
-  await expect(sheet.getByRole('link', { name: /ce qui change dans la 1\.1\.0/ })).toHaveAttribute('href', /vigie-script-1\.1\.0$/);
+  await expect(sheet.getByRole('link', { name: /ce qui change dans la 1\.2\.0/ })).toHaveAttribute('href', /vigie-script-1\.2\.0$/);
 
   await page.goto('/applis/mon-serveur/modifier');
-  const steps = page.getByLabel('Marche à suivre');
+  const steps = page.getByLabel('Ta note');
   await steps.fill('Écrire à lea@exemple.fr');
   await page.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(page.getByText('Pas d’adresse e-mail')).toBeVisible();
-  const text = `Attendre la sauvegarde de 3 h, ${info.project.name}.`;
-  await steps.fill(text);
+  await steps.fill(`Attendre la sauvegarde de 3 h, ${info.project.name}.`);
+  const backup = page.getByLabel('Sauvegarder', { exact: true });
+  await backup.fill('sauver.sh --password azerty');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('alert')).toContainText('ni mot de passe');
+  await backup.fill('/opt/smash/sauver.sh');
   await page.getByLabel('Temps laissé pour repartir').selectOption('20');
   await page.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(page).toHaveURL(/mon-serveur\/link/);

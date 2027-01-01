@@ -1,4 +1,5 @@
 import { dueAt } from './reminder.ts';
+import { needOf } from './reboot.ts';
 import { STARTING } from './server.ts';
 import { endings } from './support.ts';
 import type { Forecast } from './forecast.ts';
@@ -62,6 +63,8 @@ const expiresSoon = (c: { from: string; to: string }, now: number) =>
 /** Trois fois plus long que d'habitude, et d'au moins 10 minutes : une tâche de 2 secondes qui en prend 7 n'intéresse personne. */
 const MUCH_LONGER = 3;
 const LONGER_BY = 10 * MIN;
+/** Plus longtemps, une maintenance a sans doute été oubliée. */
+const MAINTENANCE_FOR = 60 * MIN;
 const MIN_RUNS = 3;
 
 /** Une tâche bien plus longue que d'habitude, ou `null`. `at` : l'heure à laquelle on sait où elle en est. */
@@ -187,8 +190,12 @@ export function pointsOf(a: Facts, now: number, forecasts: Forecast[] = []): Poi
       const key = `check:${c.id}`;
       // Juste après un redémarrage, ce qui n'est pas encore reparti n'est pas une panne.
       const starting = a.server?.boot && !a.server.boot.over && STARTING.includes(key);
-      if (c.level !== 'ok') add(c.level === 'bad' && !starting ? 2 : 1, 'health', key, c.label, c.value);
+      const pressing = (c.level === 'bad' && !starting) || (c.id === 'reboot' && needOf(r, now)?.priority.level === 'soon');
+      if (c.level !== 'ok') add(pressing ? 2 : 1, 'health', key, c.label, c.value);
     }
+    const { maintenance } = r.server ?? {};
+    if (maintenance?.active && maintenance.since && age(now, maintenance.since) >= MAINTENANCE_FOR)
+      add(2, 'health', 'maintenance', 'Maintenance encore active', `Depuis ${since(age(now, maintenance.since))}. Pense à la couper.`);
     for (const f of forecasts) {
       // Déjà presque plein : le contrôle le dit, une prévision n'apprendrait rien.
       if (f.days > FULL_LATER || r.checks?.some((c) => c.id === f.id && c.level === 'bad')) continue;

@@ -10,6 +10,7 @@ import {
   type Look,
   type MonthView,
   type Notifications,
+  type RebootCommand,
   type ReminderInput,
 } from '../../../shared/contract.ts';
 import { hashKey, keyFrom, newKey } from '../domain/keys.ts';
@@ -18,6 +19,7 @@ import { lookAt } from '../domain/look.ts';
 import { probeAll, readCertificates, type Fetch } from '../domain/probe.ts';
 import { parseReport, text } from '../domain/report.ts';
 import { parseScript } from '../domain/script.ts';
+import { looksSecret } from '../domain/secret.ts';
 import { deliver } from '../notify/channels.ts';
 import { Rejected, type NotificationCenter } from '../notify/center.ts';
 import type { Sender, Store } from '../store/store.ts';
@@ -45,11 +47,34 @@ const MAX_DAYS = 366;
 const MAX_PLACES = 10;
 
 const BAD_INPUT = 'Vérifie les noms et les adresses : une adresse commence par https:// et ne sert qu’une fois.';
-const BAD_STEPS = 'La marche à suivre ne doit contenir aucune donnée personnelle, ni adresse e-mail, et tenir en 500 caractères.';
+const SECRET = 'ressemble à un mot de passe ou à un jeton';
+const BAD_STEPS =
+  'Redémarrage : la note doit tenir en 500 caractères, sans donnée personnelle, ni adresse e-mail, ni mot de passe, ni jeton.';
+const BAD_PLAN =
+  'Redémarrage : une commande tient sur une ligne de 300 caractères, sans adresse e-mail, ni mot de passe, ni jeton. Le lien de la console commence par https://.';
 const BAD_REMINDER = 'Vérifie le rappel : un titre sans donnée personnelle, un rythme et une date.';
 const BAD_NOTE = 'La note ne doit contenir aucune donnée personnelle, et tenir en 200 caractères.';
 const BAD_SOLUTION = 'La note ne doit contenir aucune donnée personnelle, et tenir en 300 caractères.';
 const address = z.url({ protocol: /^https$/ }).max(300);
+const safe = (max: number) => text(max).refine((t) => !looksSecret(t), SECRET);
+/** Une seule ligne : un retour à la ligne collé dans un terminal lancerait la suite sans prévenir. */
+const command = safe(300).refine((t) => !/\p{Cc}/u.test(t), 'une seule ligne');
+const ref = z.string().regex(/^[a-z0-9-]{1,80}(\/[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99})?$/);
+const planInput = z.strictObject({
+  hosts: z.array(z.string().regex(/^[a-z0-9-]{1,80}$/)).max(20),
+  backups: z.array(ref).max(20),
+  self: z.boolean(),
+  commands: z.strictObject({
+    backup: command.nullable(),
+    maintenanceOn: command.nullable(),
+    reboot: command.nullable(),
+    check: command.nullable(),
+    maintenanceOff: command.nullable(),
+    restore: command.nullable(),
+  } satisfies Record<RebootCommand, unknown>),
+  expected: safe(200).nullable(),
+  console: address.refine((u) => !looksSecret(u), SECRET).nullable(),
+});
 const appInput: z.ZodType<AppInput> = z.strictObject({
   name: z.string().trim().min(1).max(40),
   color: z.enum(COLORS),
@@ -62,7 +87,9 @@ const appInput: z.ZodType<AppInput> = z.strictObject({
     .refine((l) => new Set(l.map((p) => p.url)).size === l.length)
     .refine((l) => l.filter((p) => p.ops).length <= 1)
     .optional(),
-  rebootSteps: text(500).nullable().optional(),
+  rebootSteps: safe(500).nullable().optional(),
+  returnMinutes: z.number().int().min(10).max(120).optional(),
+  rebootPlan: planInput.optional(),
   bootMinutes: z.number().int().min(5).max(60).optional(),
 });
 const reminderInput: z.ZodType<ReminderInput> = z.strictObject({
@@ -89,6 +116,8 @@ function parsed(body: string): unknown {
     return null;
   }
 }
+
+const whyNot = (field: PropertyKey | undefined) => (field === 'rebootSteps' ? BAD_STEPS : field === 'rebootPlan' ? BAD_PLAN : BAD_INPUT);
 
 /** « 2026-12 » : le début du mois et celui du suivant, en UTC. */
 function monthOf(value: string): [number, number] | null {
@@ -236,10 +265,25 @@ export function createApp(deps: Deps): Hono {
 
   app.post('/api/apps', async (c) => {
     const input = appInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return c.json({ error: input.error.issues[0]?.path[0] === 'rebootSteps' ? BAD_STEPS : BAD_INPUT }, 400);
+    if (!input.success) return c.json({ error: whyNot(input.error.issues[0]?.path[0]) }, 400);
     const key = newKey();
     const id = await store.addApp(input.data, await hashKey(key), now());
     return c.json({ id, key }, 201);
+  });
+
+  /** « Je vais redémarrer » : Vigie attend le retour du serveur. Rien ne part vers lui. */
+  app.post('/api/apps/:id/reboot', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    await store.askReboot(found, now(), now());
+    return c.body(null, 204);
+  });
+
+  app.delete('/api/apps/:id/reboot', async (c) => {
+    const found = await store.find(c.req.param('id'));
+    if (!found) return c.notFound();
+    await store.askReboot(found, null, now());
+    return c.body(null, 204);
   });
 
   /** Le premier contrôle, tout de suite après l'ajout. Ensuite, c'est le passage régulier. */
@@ -254,7 +298,7 @@ export function createApp(deps: Deps): Hono {
     const found = await store.find(c.req.param('id'));
     if (!found) return c.notFound();
     const input = appInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return c.json({ error: input.error.issues[0]?.path[0] === 'rebootSteps' ? BAD_STEPS : BAD_INPUT }, 400);
+    if (!input.success) return c.json({ error: whyNot(input.error.issues[0]?.path[0]) }, 400);
     await store.updateApp(found, input.data, now());
     return c.body(null, 204);
   });

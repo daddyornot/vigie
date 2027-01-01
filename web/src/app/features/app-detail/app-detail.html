@@ -21,6 +21,9 @@
             ><app-icon [name]="t.env" />Voir en {{ t.name.toLowerCase() }}</a
           >
         }
+        @if (a.server) {
+          <a class="button quiet" [routerLink]="['/applis', a.id, 'redemarrage']"><app-icon name="refresh" />Redémarrage</a>
+        }
         <a class="button quiet" [routerLink]="['/applis', a.id, 'bilan']"><app-icon name="facture" />Bilan du mois</a>
         <a class="button quiet" routerLink="/journal" [queryParams]="{ appli: a.id }"><app-icon name="journal" />Journal</a>
         <a class="button quiet" [routerLink]="['/applis', a.id, 'modifier']"><app-icon name="edit" />Modifier</a>

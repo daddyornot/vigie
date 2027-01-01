@@ -292,18 +292,19 @@ function silent(c: Context): Node {
   };
 }
 
-const reboot = (c: Context): Node => ({
-  question: 'Est-ce un bon moment pour couper ce serveur ?',
-  hint: 'Tout ce qui tourne dessus est coupé une à deux minutes. Vérifie aussi que la dernière sauvegarde a réussi.',
-  yes: {
-    advice: c.app.rebootSteps
-      ? `Suis ta marche à suivre : ${c.app.rebootSteps}`
-      : 'Redémarre-le. Vigie te dira si tout est reparti. Tu peux écrire ta marche à suivre dans « Modifier ».',
-    commands: ['sudo reboot'],
-    careful: 'Un conteneur ne repart seul que s’il a été lancé avec « restart: unless-stopped » ou « always ».',
-  },
-  no: { advice: 'Choisis une heure calme. Vigie te le rappellera chaque semaine.' },
-});
+const maintenance = (c: Context): Node => {
+  const command = c.app.rebootPlan.commands.maintenanceOff;
+  return {
+    question: 'As-tu fini ce qui demandait la maintenance ?',
+    yes: {
+      advice: command
+        ? 'Coupe-la, puis ouvre tes sites pour vérifier.'
+        : 'Coupe-la à ta façon : sa commande n’est pas réglée dans « Modifier ».',
+      ...(command ? { commands: [command] } : {}),
+    },
+    no: { advice: 'Rien à faire pour l’instant. Ce point disparaîtra quand elle sera coupée.' },
+  };
+};
 
 const BOTH = ['docker ps -a --format "{{.Names}}: {{.Status}}"'];
 
@@ -370,8 +371,8 @@ export function playbookOf(c: Context): Node {
     case 'access':
     case 'outgoing':
       return access();
-    case 'reboot':
-      return reboot(c);
+    case 'maintenance':
+      return maintenance(c);
     case 'containers':
       return containers(c);
     case 'internal':

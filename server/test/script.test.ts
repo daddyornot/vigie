@@ -45,7 +45,7 @@ describe('script vigie', () => {
     dir = mkdtempSync(join(tmpdir(), 'vigie-'));
     // Jamais les vrais outils de la machine : lents, et différents d'un poste à l'autre.
     tools = mkdtempSync(join(tmpdir(), 'vigie-outils-'));
-    for (const name of ['apt-get', 'ss', 'docker', 'systemctl', 'journalctl', 'sshd']) fake(name, 'exit 1', tools);
+    for (const name of ['apt-get', 'apt-cache', 'ss', 'docker', 'systemctl', 'journalctl', 'sshd']) fake(name, 'exit 1', tools);
     fake('id', 'echo 0', tools);
     writeFileSync(join(dir, '.env'), `AUTRE=$(touch pirate)\nVIGIE_URL="${url}"\nVIGIE_KEY=${key}\r\n`);
   });
@@ -75,6 +75,7 @@ describe('script vigie', () => {
             VIGIE_ACCOUNTS_DIR: join(dir, 'comptes'),
             VIGIE_NET_DIR: join(dir, 'reseau'),
             VIGIE_REBOOT_FILE: join(dir, 'reboot-required'),
+            VIGIE_BOOT_DIR: join(dir, 'boot'),
             ...env,
           },
         },
@@ -344,6 +345,76 @@ describe('script vigie', () => {
       });
     });
 
+    it(
+      'garde la première date, même si le système réécrit son fichier, et l’oublie après un redémarrage',
+      { timeout: 20_000 },
+      async () => {
+        clock(900_000, 'a');
+        const file = join(dir, 'reboot-required');
+        const touch = (days: number) => {
+          writeFileSync(file, '');
+          utimesSync(file, Date.now() / 1000 - days * 86_400 - 60, Date.now() / 1000 - days * 86_400 - 60);
+        };
+        const since = async () => Math.round((Date.now() - Date.parse((await pass()).server!.needs!.since!)) / 86_400_000);
+        touch(9);
+        expect(await since()).toBe(9);
+        touch(1);
+        expect(await since()).toBe(9);
+        clock(600, 'b');
+        expect(await since()).toBe(1);
+      },
+    );
+
+    it(
+      'voit le noyau en attente, celui de secours, et un correctif de sécurité seulement s’il est vérifié',
+      { timeout: 30_000 },
+      async () => {
+        clock(900_000, 'a');
+        fake('uname', 'echo 6.8.0-45-generic');
+        const kernels = (...names: string[]) => {
+          rmSync(join(dir, 'boot'), { recursive: true, force: true });
+          mkdirSync(join(dir, 'boot'));
+          for (const n of names) writeFileSync(join(dir, 'boot', `vmlinuz-${n}`), '');
+        };
+        expect((await pass()).server!.kernel).toEqual({ running: '6.8.0-45-generic' });
+        kernels('6.8.0-45-generic', '6.8.0-100-generic', '6.9.0-1-lowlatency');
+        writeFileSync(join(dir, 'reboot-required'), '');
+        writeFileSync(join(dir, 'reboot-required.pkgs'), 'linux-image-6.8.0-100-generic\n$(touch pirate)\nlibc6\n');
+        const policy = (from: string) =>
+          fake(
+            'apt-cache',
+            `cat <<'FIN'\nlinux-image-6.8.0-100-generic:\n  Installed: 6.8.0-100\n  Version table:\n     6.8.0-101 500\n        500 http://a.example noble-security/main amd64 Packages\n *** 6.8.0-100 500\n        500 http://a.example ${from}/main amd64 Packages\n        100 /var/lib/dpkg/status\nFIN`,
+          );
+        policy('noble-updates');
+        const first = (await pass()).server!;
+        expect(first.kernel).toEqual({ running: '6.8.0-45-generic', next: '6.8.0-100-generic', spare: '6.8.0-45-generic' });
+        expect(first.needs).toEqual({ since: expect.any(String) as string, packages: ['libc6', 'linux-image-6.8.0-100-generic'] });
+        expect(first.bootDisk).toEqual(expect.any(Number));
+        policy('noble-security');
+        expect((await pass()).server!.needs!.security).toBe(true);
+        // Un seul noyau : il ne reste rien si le démarrage échoue.
+        kernels('6.8.0-45-generic');
+        expect((await pass()).server!.kernel).toEqual({ running: '6.8.0-45-generic', next: null, spare: null });
+        // L'ancien n'est plus là, mais un plus vieux reste.
+        kernels('6.8.0-40-generic', '6.8.0-100-generic');
+        expect((await pass()).server!.kernel).toMatchObject({ next: '6.8.0-100-generic', spare: '6.8.0-40-generic' });
+        expect(readdirSync(dir)).not.toContain('pirate');
+      },
+    );
+
+    it('dit si un déploiement ou une maintenance est en cours, et se tait s’il ne peut pas le savoir', { timeout: 20_000 }, async () => {
+      clock(9000, 'a');
+      fake('ps', 'echo sh');
+      const files = { VIGIE_DEPLOY_FILE: join(dir, 'deploiement'), VIGIE_MAINTENANCE_FILE: join(dir, 'absent/maintenance') };
+      expect((await pass()).server).not.toHaveProperty('deploy');
+      const quiet = (await pass(files)).server!;
+      expect(quiet).toMatchObject({ deploy: { active: false }, installing: false });
+      expect(quiet).not.toHaveProperty('maintenance');
+      writeFileSync(join(dir, 'deploiement'), '');
+      fake('ps', 'printf "sh\\ndpkg\\n"');
+      expect((await pass(files)).server).toMatchObject({ deploy: { active: true, since: expect.any(String) as string }, installing: true });
+    });
+
     it('garde le même démarrage si l’horloge change, et en voit un nouveau sinon', { timeout: 20_000 }, async () => {
       clock(9000, 'a');
       const first = (await pass()).startedAt!;
@@ -356,7 +427,7 @@ describe('script vigie', () => {
       clock(60, 'b');
       const { startedAt, server: sent } = await pass();
       expect(Date.parse(startedAt!)).toBeGreaterThan(Date.now() - 65_000);
-      expect(sent).toEqual({ script: '1.0.0', expected: 0 });
+      expect(sent).toMatchObject({ script: '1.1.0', expected: 0 });
     });
 
     it('attend après le redémarrage les conteneurs qui tournaient avant', { timeout: 30_000 }, async () => {

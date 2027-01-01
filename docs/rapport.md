@@ -35,7 +35,7 @@ Seuls `v` et `version` sont obligatoires. Une rubrique absente ne s'affiche pas.
 - Les dates portent leur fuseau (`Z` ou `+01:00`).
 - `startedAt`, facultatif : quand l'appli a démarré. Vigie signale 3 redémarrages en 6 heures sans nouvelle version.
 - `runtime`, facultatif : `java` et `springBoot`, par exemple `"25"` et `"4.1.2"`. Vigie prévient avant la fin de leurs mises à jour de sécurité. `starter` : la version du starter.
-- `server`, réservé à [`vigie server`](serveur.md) : `script`, sa version, et `expected`, le nombre de conteneurs et d'adresses internes attendus. Avec `startedAt`, Vigie suit les redémarrages du serveur.
+- `server`, réservé à [`vigie server`](serveur.md) : `script`, sa version, et `expected`, le nombre de conteneurs et d'adresses internes attendus. Avec `startedAt`, Vigie suit les redémarrages du serveur. Facultatifs : `kernel`, `bootDisk`, `deploy`, `maintenance`, `installing` et `needs`, pour sa page « Redémarrage ». Un champ absent veut dire « inconnu ».
 - `activity.count` compte depuis le rapport précédent, pas depuis le démarrage.
 - `metrics` : affichées dans la rubrique « Mesures ». Vigie garde la dernière valeur de chaque jour pendant 3 ans, rangée sous `id`. **Un `id` ne change plus**, sinon l'historique repart de zéro. Unités : `count`, `percent`, `bytes`. Avec les `id` `disk` et `memory` en `percent`, Vigie prévient aussi quand ce sera bientôt plein.
 - `nextAt` : prochain passage prévu. Dépassé de plus de 15 minutes, la tâche est signalée comme arrêtée (états `ok`, `never` et `unknown` seulement). Le calculer depuis le dernier passage, pas depuis maintenant, sinon un passage manqué ne se voit jamais.

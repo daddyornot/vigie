@@ -131,25 +131,142 @@
     @if (app()?.server) {
       <fieldset>
         <legend>Redémarrage du serveur</legend>
-        <div>
-          <label for="steps">Marche à suivre (facultatif)</label>
-          <textarea id="steps" rows="4" aria-describedby="steps-help steps-error" [formField]="fields.rebootSteps"></textarea>
-          <p id="steps-help" class="muted">Reprise dans la notification quand un redémarrage est nécessaire. Aucun mot de passe ici.</p>
-          <p id="steps-error" class="error">
-            @if (fields.rebootSteps().touched()) {
-              {{ fields.rebootSteps().errors()[0]?.message }}
+        <p class="muted">
+          Pour remplir sa page « Redémarrage ». Tout est facultatif : ce qui manque y est signalé. Vigie affiche ces commandes, elle n’en
+          lance aucune. Aucun mot de passe ni jeton ici.
+        </p>
+        <ul class="places">
+          <li class="place">
+            <div role="group" aria-labelledby="hosts-title">
+              <h3 id="hosts-title">Applis sur ce serveur</h3>
+              <div class="choices">
+                @for (o of others(); track o.id) {
+                  <label class="choice"
+                    ><input
+                      #host
+                      type="checkbox"
+                      [checked]="model().plan.hosts.includes(o.id)"
+                      (change)="toggle('hosts', o.id, host.checked)"
+                    />{{ o.label }}</label
+                  >
+                } @empty {
+                  <p class="muted">Aucune autre appli n’est suivie.</p>
+                }
+              </div>
+            </div>
+            <div role="group" aria-labelledby="backups-title">
+              <h3 id="backups-title">Sauvegardes à vérifier avant</h3>
+              <div class="choices">
+                @for (o of backups(); track o.id) {
+                  <label class="choice"
+                    ><input
+                      #backup
+                      type="checkbox"
+                      [checked]="model().plan.backups.includes(o.id)"
+                      (change)="toggle('backups', o.id, backup.checked)"
+                    />{{ o.label }}</label
+                  >
+                } @empty {
+                  <p class="muted">Vigie ne connaît aucune sauvegarde.</p>
+                }
+              </div>
+            </div>
+            <div class="choices">
+              <label class="choice"><input type="checkbox" [formField]="fields.plan.self" />Vigie elle-même tourne sur ce serveur</label>
+            </div>
+          </li>
+          <li class="place">
+            <h3>Commandes de ce serveur</h3>
+            @for (c of commands; track c.id) {
+              <div>
+                <label [for]="'command-' + c.id">{{ c.label }}</label>
+                <input
+                  type="text"
+                  class="code"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  [placeholder]="'Exemple : ' + c.example"
+                  [id]="'command-' + c.id"
+                  [attr.aria-describedby]="'command-error-' + c.id"
+                  [formField]="fields.plan.commands[c.id]"
+                />
+                <p class="error" [id]="'command-error-' + c.id">
+                  @if (fields.plan.commands[c.id]().touched()) {
+                    {{ fields.plan.commands[c.id]().errors()[0]?.message }}
+                  }
+                </p>
+              </div>
             }
-          </p>
-        </div>
-        <div>
-          <label for="delay">Temps laissé pour repartir</label>
-          <select id="delay" aria-describedby="delay-help" [formField]="fields.bootMinutes">
-            @for (d of delays(); track d) {
-              <option [value]="d">{{ d }} minutes</option>
-            }
-          </select>
-          <p id="delay-help" class="muted">Ensuite, Vigie dit si tout est reparti, ou ce qui bloque.</p>
-        </div>
+            <div>
+              <label for="expected">Ce que le contrôle doit montrer</label>
+              <input
+                id="expected"
+                type="text"
+                autocomplete="off"
+                placeholder="Exemple : quatre conteneurs en marche"
+                aria-describedby="expected-error"
+                [formField]="fields.plan.expected"
+              />
+              <p id="expected-error" class="error">
+                @if (fields.plan.expected().touched()) {
+                  {{ fields.plan.expected().errors()[0]?.message }}
+                }
+              </p>
+            </div>
+          </li>
+          <li class="place">
+            <h3>Si ça se passe mal</h3>
+            <div>
+              <label for="console">Console de l’hébergeur</label>
+              <input
+                id="console"
+                type="url"
+                inputmode="url"
+                autocomplete="off"
+                placeholder="https://"
+                aria-describedby="console-error"
+                [formField]="fields.plan.console"
+              />
+              <p id="console-error" class="error">
+                @if (fields.plan.console().touched()) {
+                  {{ fields.plan.console().errors()[0]?.message }}
+                }
+              </p>
+            </div>
+            <div>
+              <label for="steps">Ta note</label>
+              <textarea id="steps" rows="4" aria-describedby="steps-help steps-error" [formField]="fields.rebootSteps"></textarea>
+              <p id="steps-help" class="muted">Qui prévenir, à quelle heure… Elle reste dans Vigie, hors des notifications.</p>
+              <p id="steps-error" class="error">
+                @if (fields.rebootSteps().touched()) {
+                  {{ fields.rebootSteps().errors()[0]?.message }}
+                }
+              </p>
+            </div>
+            <div>
+              <label for="return">Temps laissé pour revenir</label>
+              <select id="return" aria-describedby="return-help" [formField]="fields.returnMinutes">
+                @for (d of returns(); track d) {
+                  <option [value]="d">{{ d }} minutes</option>
+                }
+              </select>
+              <p id="return-help" class="muted">
+                Après « Je vais redémarrer », Vigie prévient si le serveur se tait plus longtemps. Sans ce bouton, c’est toujours 15
+                minutes.
+              </p>
+            </div>
+            <div>
+              <label for="delay">Temps laissé pour repartir</label>
+              <select id="delay" aria-describedby="delay-help" [formField]="fields.bootMinutes">
+                @for (d of delays(); track d) {
+                  <option [value]="d">{{ d }} minutes</option>
+                }
+              </select>
+              <p id="delay-help" class="muted">Une fois le serveur revenu. Ensuite, Vigie dit si tout est reparti, ou ce qui bloque.</p>
+            </div>
+          </li>
+        </ul>
       </fieldset>
     }
 

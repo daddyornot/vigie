@@ -11,6 +11,7 @@ import type {
   PlaceInput,
   PlaceView,
   ProofView,
+  RebootPlan,
   ReminderInput,
   Report,
   State,
@@ -20,10 +21,11 @@ import type { Validity } from '../domain/certificate.ts';
 import { settleEarly } from '../domain/early.ts';
 import type { Known, Release } from '../domain/release.ts';
 import { BOOT_MINUTES, bootOf, isServer, serverOf } from '../domain/server.ts';
+import { askedOf, planFrom, rebootOf, RETURN_MINUTES, type Before, type Start } from '../domain/reboot.ts';
 import { dayOf, dueAt, nextDue, nextWeek } from '../domain/reminder.ts';
 import type { ScriptRun } from '../domain/script.ts';
 import { daysToFull, FILLS, FORECAST_DAYS, type Forecast } from '../domain/forecast.ts';
-import { backupIsLate, MANY_RESTARTS, pointsOf, statusOf } from '../domain/status.ts';
+import { backupIsLate, MANY_RESTARTS, pointsOf, SILENT_AFTER, statusOf } from '../domain/status.ts';
 import { USUAL_DAYS, usualOf } from '../domain/usual.ts';
 import type { Db, Statement } from './db.ts';
 
@@ -67,6 +69,10 @@ interface AppRow {
   cert_to: number | null;
   reboot_steps: string | null;
   boot_minutes: number;
+  reboot_plan: string | null;
+  return_minutes: number;
+  reboot_asked_at: number | null;
+  reboot_lost_at: number | null;
 }
 
 interface ScriptRow {
@@ -279,8 +285,8 @@ export class Store {
       ),
       this.db.all<{ app_id: string; id: number; item: string; at: number; text: string }>('SELECT * FROM note ORDER BY at DESC, id DESC'),
       // Au-delà d'un jour, l'annoncer n'apprendrait plus rien : aucun canal n'était réglé.
-      this.db.all<{ app_id: string; at: number }>(
-        'SELECT app_id, at FROM start WHERE deploy = 0 AND told_at IS NULL AND at > ? ORDER BY at DESC',
+      this.db.all<{ app_id: string; at: number; told_at: number | null; before: string | null }>(
+        'SELECT app_id, at, told_at, before FROM start WHERE deploy = 0 AND at > ? ORDER BY at DESC',
         now - DAY,
       ),
       this.release(),
@@ -300,71 +306,81 @@ export class Store {
       notesOf = group(notes),
       bootsOf = group(boots);
 
+    const asked = new Map(apps.map((a) => [a.id, askedOf(a.reboot_asked_at, a.reboot_lost_at, a.return_minutes, a.received_at, now)]));
+    const startOf = (id: string): Start | null => {
+      const [last] = bootsOf(id);
+      return last ? { at: last.at, told: last.told_at !== null, before: last.before ? (JSON.parse(last.before) as Before) : null } : null;
+    };
+    const views = apps.map((a): AppView => {
+      const report = a.body ? (JSON.parse(a.body) as Report) : null;
+      if (report?.jobs) report.jobs = report.jobs.map(settleEarly);
+      const d = daysOf(a.id)[0];
+      const hours = Array<number>(24).fill(0);
+      for (const h of activityOf(a.id)) {
+        const i = h.hour - Math.floor(now / HOUR) + 23;
+        if (i >= 0 && i < 24) hours[i] = h.count;
+      }
+      const facts = {
+        id: a.id,
+        name: a.name,
+        color: a.color,
+        icon: a.icon,
+        healthUrl: a.health_url,
+        env: a.env,
+        places: placesOf(a.id).map(placeView),
+        reminders: remindersOf(a.id).map((r) => ({
+          id: r.id,
+          title: r.title,
+          everyMonths: r.every_months,
+          dueOn: dayOf(r.due_at),
+          doneAt: isoOr(r.done_at),
+        })),
+        proofs: proofsOf(a.id).map(proofView),
+        notes: notesOf(a.id).map(({ id, item, at, text }) => ({ id, item, at: iso(at), text })),
+        certificate: a.cert_from !== null && a.cert_to !== null ? { from: iso(a.cert_from), to: iso(a.cert_to) } : null,
+        report,
+        restarts: restartsOf(a.id)[0]?.n ?? 0,
+        rebootSteps: a.reboot_steps,
+        bootMinutes: a.boot_minutes,
+        returnMinutes: a.return_minutes,
+        rebootPlan: planFrom(a.reboot_plan),
+        reboot: null,
+        server: serverOf(
+          report,
+          bootOf(
+            bootsOf(a.id)
+              .filter((b) => b.told_at === null)
+              .map((b) => b.at),
+            a.boot_minutes,
+            a.received_at,
+          ),
+          known,
+          now,
+        ),
+        scripts: scriptsOf(a.id).map(scriptJob),
+        reportAt: isoOr(a.received_at),
+        refusal: a.refused_at === null ? null : { at: iso(a.refused_at), why: a.refused_why ?? '' },
+        ignored: a.ignored ? (JSON.parse(a.ignored) as string[]) : [],
+        probe: a.health_url && a.probe_at !== null ? { at: iso(a.probe_at), ok: a.probe_ok === 1, ms: a.probe_ms ?? 0 } : null,
+      };
+      const points = pointsOf(facts, now, forecastsOf(fillsOf(a.id), now));
+      return {
+        ...facts,
+        points,
+        status: statusOf(facts, points, now),
+        hasKey: a.key_hash !== null,
+        keyAt: isoOr(a.key_at),
+        uptime: d?.total ? d.good / d.total : null,
+        outages: outagesOf(a.id).map((o) => ({ from: iso(o.from_at), to: isoOr(o.to_at) })),
+        activity: report?.activity ? { label: report.activity.label, hours, usual: usualOf(totalsOf(a.id).map((t) => t.activity)) } : null,
+        versions: versionsOf(a.id).map((v) => ({ version: v.version, since: iso(v.since) })),
+        changes: changesOf(a.id).map(({ item, state, at }) => ({ item, state, at: iso(at) })),
+      };
+    });
+    // En second : un serveur se juge aussi aux applis qu'il porte.
     return {
       now: iso(now),
-      apps: apps.map((a): AppView => {
-        const report = a.body ? (JSON.parse(a.body) as Report) : null;
-        if (report?.jobs) report.jobs = report.jobs.map(settleEarly);
-        const d = daysOf(a.id)[0];
-        const hours = Array<number>(24).fill(0);
-        for (const h of activityOf(a.id)) {
-          const i = h.hour - Math.floor(now / HOUR) + 23;
-          if (i >= 0 && i < 24) hours[i] = h.count;
-        }
-        const facts = {
-          id: a.id,
-          name: a.name,
-          color: a.color,
-          icon: a.icon,
-          healthUrl: a.health_url,
-          env: a.env,
-          places: placesOf(a.id).map(placeView),
-          reminders: remindersOf(a.id).map((r) => ({
-            id: r.id,
-            title: r.title,
-            everyMonths: r.every_months,
-            dueOn: dayOf(r.due_at),
-            doneAt: isoOr(r.done_at),
-          })),
-          proofs: proofsOf(a.id).map(proofView),
-          notes: notesOf(a.id).map(({ id, item, at, text }) => ({ id, item, at: iso(at), text })),
-          certificate: a.cert_from !== null && a.cert_to !== null ? { from: iso(a.cert_from), to: iso(a.cert_to) } : null,
-          report,
-          restarts: restartsOf(a.id)[0]?.n ?? 0,
-          rebootSteps: a.reboot_steps,
-          bootMinutes: a.boot_minutes,
-          server: serverOf(
-            report,
-            bootOf(
-              bootsOf(a.id).map((b) => b.at),
-              a.boot_minutes,
-              a.received_at,
-            ),
-            known,
-            now,
-          ),
-          scripts: scriptsOf(a.id).map(scriptJob),
-          reportAt: isoOr(a.received_at),
-          refusal: a.refused_at === null ? null : { at: iso(a.refused_at), why: a.refused_why ?? '' },
-          ignored: a.ignored ? (JSON.parse(a.ignored) as string[]) : [],
-          probe: a.health_url && a.probe_at !== null ? { at: iso(a.probe_at), ok: a.probe_ok === 1, ms: a.probe_ms ?? 0 } : null,
-        };
-        const points = pointsOf(facts, now, forecastsOf(fillsOf(a.id), now));
-        return {
-          ...facts,
-          points,
-          status: statusOf(facts, points, now),
-          hasKey: a.key_hash !== null,
-          keyAt: isoOr(a.key_at),
-          uptime: d?.total ? d.good / d.total : null,
-          outages: outagesOf(a.id).map((o) => ({ from: iso(o.from_at), to: isoOr(o.to_at) })),
-          activity: report?.activity
-            ? { label: report.activity.label, hours, usual: usualOf(totalsOf(a.id).map((t) => t.activity)) }
-            : null,
-          versions: versionsOf(a.id).map((v) => ({ version: v.version, since: iso(v.since) })),
-          changes: changesOf(a.id).map(({ item, state, at }) => ({ item, state, at: iso(at) })),
-        };
-      }),
+      apps: views.map((v) => ({ ...v, reboot: rebootOf(v, views, startOf(v.id), asked.get(v.id) ?? null, now) })),
     };
   }
 
@@ -417,7 +433,7 @@ export class Store {
     for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
     await this.db.write(
       [
-        'INSERT INTO app (id, name, color, icon, health_url, env, created_at, key_hash, key_at, reboot_steps, boot_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO app (id, name, color, icon, health_url, env, created_at, key_hash, key_at, reboot_steps, boot_minutes, return_minutes, reboot_plan) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         id,
         input.name,
         input.color,
@@ -429,6 +445,8 @@ export class Store {
         now,
         input.rebootSteps ?? null,
         input.bootMinutes ?? BOOT_MINUTES,
+        input.returnMinutes ?? RETURN_MINUTES,
+        input.rebootPlan ? JSON.stringify(input.rebootPlan) : null,
       ],
       ...this.replacePlaces(id, [], input.places ?? []),
       this.log(now, { id, name: input.name }, 'Appli ajoutée'),
@@ -440,13 +458,14 @@ export class Store {
   async updateApp(app: { id: string; name: string; healthUrl: string | null }, input: AppInput, now: number): Promise<void> {
     const writes: Statement[] = [
       [
-        'UPDATE app SET name = ?, color = ?, icon = ?, health_url = ?, env = COALESCE(?, env), boot_minutes = COALESCE(?, boot_minutes) WHERE id = ?',
+        'UPDATE app SET name = ?, color = ?, icon = ?, health_url = ?, env = COALESCE(?, env), boot_minutes = COALESCE(?, boot_minutes), return_minutes = COALESCE(?, return_minutes) WHERE id = ?',
         input.name,
         input.color,
         input.icon,
         input.healthUrl,
         input.env ?? null,
         input.bootMinutes ?? null,
+        input.returnMinutes ?? null,
         app.id,
       ],
       this.log(now, { id: app.id, name: input.name }, input.name === app.name ? 'Appli modifiée' : `Appli renommée, avant : ${app.name}`),
@@ -459,6 +478,7 @@ export class Store {
         ['UPDATE outage SET to_at = ? WHERE app_id = ? AND to_at IS NULL', now, app.id],
       );
     if (input.rebootSteps !== undefined) writes.push(['UPDATE app SET reboot_steps = ? WHERE id = ?', input.rebootSteps, app.id]);
+    if (input.rebootPlan) writes.push(['UPDATE app SET reboot_plan = ? WHERE id = ?', JSON.stringify(input.rebootPlan), app.id]);
     if (input.places) {
       const known = await this.db.all<PlaceRow>('SELECT * FROM place WHERE app_id = ?', app.id);
       writes.push(...this.replacePlaces(app.id, known, input.places));
@@ -535,7 +555,18 @@ export class Store {
       'note',
       'certificate',
     ];
+    // Une appli ajoutée plus tard peut reprendre cet identifiant : elle ne doit pas se retrouver rattachée à un serveur.
+    const plans = await this.db.all<{ id: string; reboot_plan: string }>('SELECT id, reboot_plan FROM app WHERE reboot_plan IS NOT NULL');
+    const freed = plans.flatMap(({ id, reboot_plan }): Statement[] => {
+      const plan: RebootPlan = planFrom(reboot_plan);
+      const hosts = plan.hosts.filter((h) => h !== app.id);
+      const backups = plan.backups.filter((b) => b.split('/')[0] !== app.id);
+      return hosts.length === plan.hosts.length && backups.length === plan.backups.length
+        ? []
+        : [['UPDATE app SET reboot_plan = ? WHERE id = ?', JSON.stringify({ ...plan, hosts, backups }), id]];
+    });
     await this.db.write(
+      ...freed,
       ...children.map((t): Statement => [`DELETE FROM ${t} WHERE app_id = ?`, app.id]),
       ['DELETE FROM app WHERE id = ?', app.id],
       this.log(now, app, 'Appli retirée'),
@@ -628,6 +659,7 @@ export class Store {
     // L'heure d'un serveur se recalcule si le script a perdu sa mémoire, à quelques secondes près.
     const same = server ? 3 * 60_000 : 0;
     if (known.some((k) => Math.abs(k.started_at - startedAt) <= same)) return [];
+    const was = server && known.length ? await this.before(app.id, now) : null;
     // Le tout premier ne dit rien : Vigie ne sait pas ce qu'il y avait avant.
     const restart = known.length > 0 && !deploy;
     const [recent] = await this.db.all<{ n: number }>(
@@ -637,15 +669,71 @@ export class Store {
     );
     return [
       [
-        'INSERT INTO start (app_id, started_at, at, deploy) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
+        'INSERT INTO start (app_id, started_at, at, deploy, before) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
         app.id,
         startedAt,
         now,
         Number(!restart),
+        was && JSON.stringify(was),
       ],
+      // Revenu : il n'y a plus rien à attendre.
+      ...(server ? [['UPDATE app SET reboot_asked_at = NULL, reboot_lost_at = NULL WHERE id = ?', app.id] as Statement] : []),
       // Une appli qui redémarre sans arrêt ne doit pas noyer le journal.
       ...(restart && (recent?.n ?? 0) < MANY_RESTARTS ? [this.log(now, app, server ? 'Serveur redémarré' : 'Appli redémarrée')] : []),
     ];
+  }
+
+  /**
+   * L'état juste avant un redémarrage : celui du dernier rapport reçu, encore en base. Les applis hébergées sont regardées à
+   * ce moment-là, ou au début de la maintenance : ce qui est tombé depuis est l'effet du redémarrage, pas une vieille panne.
+   */
+  private async before(appId: string, now: number): Promise<Before | null> {
+    // Des redémarrages qui se suivent : l'état d'avant est celui d'avant le premier, pas celui d'un serveur à moitié reparti.
+    const [first] = await this.db.all<{ before: string | null }>(
+      'SELECT before FROM start WHERE app_id = ? AND deploy = 0 AND told_at IS NULL AND at > ? ORDER BY at DESC LIMIT 1',
+      appId,
+      now - HOUR,
+    );
+    if (first?.before) return JSON.parse(first.before) as Before;
+    const [last] = await this.db.all<{ body: string | null; received_at: number | null; reboot_plan: string | null }>(
+      'SELECT r.body, r.received_at, a.reboot_plan FROM app a JOIN report r ON r.app_id = a.id WHERE a.id = ?',
+      appId,
+    );
+    if (!last?.body || last.received_at === null) return null;
+    const report = JSON.parse(last.body) as Report;
+    const { maintenance, kernel } = report.server ?? {};
+    const at = Math.min(last.received_at, maintenance?.active && maintenance.since ? Date.parse(maintenance.since) : Infinity);
+    const blind = maintenance?.active && !maintenance.since;
+    const hosts: Before['hosts'] = {};
+    for (const id of planFrom(last.reboot_plan).hosts) {
+      const [h] = await this.db.all<{
+        down: number;
+        place: number;
+        bad: number;
+        probed: number | null;
+        health_url: string | null;
+        received_at: number | null;
+      }>(
+        `SELECT a.health_url, p.at AS probed, r.received_at,
+           EXISTS (SELECT 1 FROM outage o WHERE o.app_id = a.id AND o.from_at <= ?2 AND (o.to_at IS NULL OR o.to_at > ?2)) AS down,
+           EXISTS (SELECT 1 FROM item_state s WHERE s.app_id = a.id AND s.state = 'bad' AND s.item LIKE 'place:%' AND s.at =
+             (SELECT MAX(n.at) FROM item_state n WHERE n.app_id = a.id AND n.item = s.item AND n.at <= ?2)) AS place,
+           EXISTS (SELECT 1 FROM item_state s WHERE s.app_id = a.id AND s.state = 'bad' AND s.item LIKE 'check:%' AND s.at =
+             (SELECT MAX(n.at) FROM item_state n WHERE n.app_id = a.id AND n.item = s.item AND n.at <= ?2)) AS bad
+         FROM app a LEFT JOIN probe p ON p.app_id = a.id LEFT JOIN report r ON r.app_id = a.id WHERE a.id = ?1`,
+        id,
+        at,
+      );
+      if (!h) continue;
+      const silent = h.received_at !== null && h.received_at < at - SILENT_AFTER;
+      const known = h.health_url ? h.probed !== null : h.received_at !== null;
+      hosts[id] = blind || !known ? 'unknown' : h.down || h.place || h.bad ? 'bad' : silent ? 'unknown' : 'ok';
+    }
+    return {
+      kernel: kernel ? { running: kernel.running, ...(kernel.next === undefined ? {} : { next: kernel.next }) } : null,
+      broken: Object.fromEntries((report.checks ?? []).filter((c) => c.level === 'bad').map((c) => [c.id, c.value])),
+      hosts,
+    };
   }
 
   /** Retient depuis quand chaque fonction et chaque contrôle est dans son état. Rien à écrire tant que rien ne change. */
@@ -1029,6 +1117,27 @@ export class Store {
   /** Le redémarrage reçu à `at` est annoncé, avec ceux d'avant qui attendaient encore. Un plus récent reste à dire. */
   async bootTold(appId: string, at: number, now: number): Promise<void> {
     await this.db.write(['UPDATE start SET told_at = ? WHERE app_id = ? AND told_at IS NULL AND at <= ?', now, appId, at]);
+  }
+
+  // ---------- Redémarrage annoncé ----------
+
+  /** La personne va redémarrer. Vigie attend, elle ne fait rien d'autre. `null` : finalement non. */
+  async askReboot(app: { id: string; name: string }, now: number | null, at: number): Promise<void> {
+    await this.db.write(
+      ['UPDATE app SET reboot_asked_at = ?, reboot_lost_at = NULL WHERE id = ?', now, app.id],
+      this.log(at, app, now === null ? 'Redémarrage annulé' : 'Redémarrage annoncé'),
+    );
+  }
+
+  async rebootLost(app: { id: string; name: string }, now: number): Promise<void> {
+    await this.db.write(
+      ['UPDATE app SET reboot_lost_at = ? WHERE id = ? AND reboot_asked_at IS NOT NULL', now, app.id],
+      this.log(now, app, 'Pas revenu après le redémarrage'),
+    );
+  }
+
+  async rebootOver(appId: string): Promise<void> {
+    await this.db.write(['UPDATE app SET reboot_asked_at = NULL, reboot_lost_at = NULL WHERE id = ?', appId]);
   }
 
   // ---------- Version du script ----------

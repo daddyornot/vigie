@@ -91,7 +91,7 @@ export interface Report {
   /** Ce qui fait tourner l'appli. Vigie prévient avant la fin des mises à jour de sécurité. */
   runtime?: { java?: string; springBoot?: string; starter?: string };
   /** Envoyé par `vigie server`. `expected` : combien de conteneurs et d'adresses internes doivent tourner. */
-  server?: { script?: string; expected?: number };
+  server?: ServerReport;
   checks?: Check[];
   backup?: Backup;
   jobs?: Job[];
@@ -106,6 +106,27 @@ export interface Report {
    * lui, se règle dans Vigie. Une clé volée ne peut donc mener nulle part ailleurs.
    */
   pages?: Partial<Record<PageRubric, string>>;
+}
+
+/** Un champ absent veut dire que le script ne sait pas, jamais que tout va bien. */
+export interface ServerReport {
+  script?: string;
+  expected?: number;
+  /** `next` : un noyau plus récent, installé mais pas démarré. `spare` : celui qui reste si le prochain ne démarre pas. */
+  kernel?: { running: string; next?: string | null; spare?: string | null };
+  /** Place prise dans /boot, en %. */
+  bootDisk?: number;
+  deploy?: Signal;
+  maintenance?: Signal;
+  /** Des paquets s'installent en ce moment. */
+  installing?: boolean;
+  /** Un redémarrage est attendu. `security` : vérifié sur le serveur, un de ces paquets vient du dépôt de sécurité. */
+  needs?: { since?: string; packages?: string[]; security?: boolean };
+}
+
+export interface Signal {
+  active: boolean;
+  since?: string;
 }
 
 export const PAGE_RUBRICS = ['clients', 'jobs', 'features', 'health'] as const;
@@ -139,6 +160,61 @@ export interface AppInput {
   rebootSteps?: string | null;
   /** Pour un serveur : minutes laissées à ses conteneurs pour repartir. Absent : inchangé. */
   bootMinutes?: number;
+  /** Pour un serveur : minutes sans nouvelles avant de dire qu'il n'est pas revenu. Absent : inchangé. */
+  returnMinutes?: number;
+  /** Pour un serveur : de quoi remplir sa page « Redémarrage ». Absent : inchangé. */
+  rebootPlan?: RebootPlan;
+}
+
+export const REBOOT_COMMANDS = ['backup', 'maintenanceOn', 'reboot', 'check', 'maintenanceOff', 'restore'] as const;
+export type RebootCommand = (typeof REBOOT_COMMANDS)[number];
+
+/** Réglé par la personne. Vigie affiche ces commandes, elle n'en lance aucune et n'en invente pas. */
+export interface RebootPlan {
+  /** Identifiants des applis qui tournent sur ce serveur. */
+  hosts: string[];
+  /** Sauvegardes à regarder : l'identifiant d'une appli, ou « appli/tâche ». */
+  backups: string[];
+  /** Vigie elle-même tourne sur ce serveur : elle s'éteindra avec lui. */
+  self: boolean;
+  /** `null` : pas réglée. */
+  commands: Record<RebootCommand, string | null>;
+  /** Ce que la commande de contrôle doit montrer. */
+  expected: string | null;
+  /** La console de l'hébergeur. */
+  console: string | null;
+}
+
+/** `ok` est vérifié, `no` bloque, `hand` est inconnu, `old` était déjà en panne avant. */
+export type RebootState = 'ok' | 'no' | 'hand' | 'old';
+export interface RebootCheck {
+  id: string;
+  state: RebootState;
+  label: string;
+  text: string;
+}
+export type RebootCase = 'deploy' | 'broken' | 'backup' | 'long' | 'library' | 'kernel' | 'unknown';
+
+/** Tout ce que Vigie sait dire d'un redémarrage : avant, pendant, après. */
+export interface RebootView {
+  /** `null` : aucun redémarrage attendu. */
+  need: {
+    since: string | null;
+    packages: string[];
+    priority: { level: 'soon' | 'week' | 'calm'; label: string; why: string };
+    /** Vrai seulement si c'est vérifié. */
+    security: boolean;
+  } | null;
+  kernel: { running: string; next?: string | null; spare?: string | null } | null;
+  /** Les situations reconnues, de la plus bloquante à la plus ordinaire. */
+  cases: RebootCase[];
+  verdict: { state: RebootState; title: string; why: string };
+  checks: RebootCheck[];
+  tip: string;
+  /** Un redémarrage annoncé. `late` : le délai est passé sans nouvelles. */
+  asked: { at: string; until: string; late: boolean; told: boolean } | null;
+  /** Le dernier redémarrage, comparé à l'état d'avant. Gardé un jour. */
+  after: { at: string; over: boolean; verdict: RebootView['verdict']; rows: RebootCheck[]; maintenance: 'on' | 'off' | 'unknown' } | null;
 }
 
 /** Une version plus récente du script « vigie ». Vigie donne la commande, elle ne la lance jamais. */
@@ -262,6 +338,10 @@ export interface AppView extends AppInput {
   restarts: number;
   rebootSteps: string | null;
   bootMinutes: number;
+  returnMinutes: number;
+  rebootPlan: RebootPlan;
+  /** `null` si ce n'est pas un serveur. */
+  reboot: RebootView | null;
   /** `null` si ce n'est pas un serveur suivi par `vigie server`. */
   server: ServerView | null;
   /** Part des contrôles réussis sur 30 jours, entre 0 et 1. */

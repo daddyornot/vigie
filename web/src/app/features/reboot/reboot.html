@@ -1,0 +1,227 @@
+@if (app()) {
+  <div class="stage"></div>
+}
+<div class="page">
+  @if (app(); as a) {
+    <a class="text-link start" [routerLink]="['/applis', a.id, 'health']">Revenir au serveur</a>
+    <div class="app-title">
+      <app-disc [app]="a" [live]="a" />
+      <div class="stack">
+        <h1>Redémarrage</h1>
+        <p class="muted">{{ label(a) }}. {{ fresh() }}</p>
+      </div>
+      <app-env-tag [env]="a.env" />
+    </div>
+
+    @if (a.reboot; as r) {
+      @if (a.rebootPlan.self) {
+        <p class="careful panel self">
+          <app-icon name="alert" />Vigie tourne sur ce serveur : cette page s’éteindra avec lui. Garde une copie avant de redémarrer.
+        </p>
+      }
+      @if (verdict(); as v) {
+        <section class="panel verdict" [class]="v.state" aria-labelledby="verdict">
+          <app-icon [name]="state[v.state].icon" />
+          <div class="stack">
+            <h2 id="verdict">{{ v.title }}</h2>
+            <p>{{ v.why }}</p>
+          </div>
+        </section>
+      }
+
+      <div class="reboot" [class.lost]="phase() === 'lost'">
+        <div class="column">
+          @if (phase() === 'after') {
+            <section class="panel first" aria-labelledby="after">
+              <h2 id="after">Avant et après</h2>
+              @if (r.after; as done) {
+                <ng-container [ngTemplateOutlet]="rows" [ngTemplateOutletContext]="{ $implicit: done.rows, when: 'after' }" />
+              }
+            </section>
+            @if (maintenanceOff(); as m) {
+              <section class="panel" aria-labelledby="off">
+                <h2 id="off">{{ m.sure ? 'La maintenance est encore active' : 'Maintenance' }}</h2>
+                @if (!m.sure) {
+                  <p>Vigie ne peut pas voir si elle est active. Si tu l’as activée, coupe-la.</p>
+                }
+                @if (m.command; as c) {
+                  <app-command [text]="c" />
+                } @else {
+                  <ng-container [ngTemplateOutlet]="unset" />
+                }
+              </section>
+            }
+          } @else {
+            <section class="panel first" aria-labelledby="situation">
+              <h2 id="situation">{{ phase() === 'lost' ? 'Le dernier état connu' : 'La situation' }}</h2>
+              <dl class="facts">
+                @for (f of facts(); track f.label) {
+                  <div>
+                    <dt>{{ f.label }}</dt>
+                    <dd>{{ f.value }}</dd>
+                  </div>
+                }
+              </dl>
+              @if (r.need; as need) {
+                <p>{{ need.priority.why }}</p>
+                <p class="muted">
+                  {{
+                    need.security
+                      ? 'Vérifié sur le serveur : un de ces paquets vient du dépôt de sécurité de ta distribution.'
+                      : 'Vigie ne sait pas si une faille est corrigée.'
+                  }}
+                </p>
+              }
+            </section>
+            <section class="panel second" aria-labelledby="green">
+              <h2 id="green">Le feu vert</h2>
+              <ng-container [ngTemplateOutlet]="rows" [ngTemplateOutletContext]="{ $implicit: r.checks, when: 'before' }" />
+            </section>
+            <section class="panel fourth" aria-labelledby="how">
+              <h2 id="how">La marche à suivre</h2>
+              <p>{{ r.tip }}</p>
+              <ol class="steps-list">
+                @for (s of steps(); track s.id) {
+                  <li>
+                    <h3>{{ s.title }}</h3>
+                    @if (s.id === 'reboot') {
+                      @if (r.verdict.state === 'no') {
+                        <app-status-line tone="bad" [text]="r.verdict.title" />
+                      }
+                      @if (r.asked; as asked) {
+                        <app-status-line
+                          tone="none"
+                          icon="eye"
+                          [text]="
+                            asked.late
+                              ? 'Vigie guette toujours son retour'
+                              : 'Vigie attend son retour : alerte après ' + a.returnMinutes + ' minutes sans nouvelles'
+                          "
+                        />
+                        <button type="button" class="button start" (click)="ask(false)">
+                          {{ asked.late ? 'Ne plus l’attendre' : 'Finalement, je ne redémarre pas' }}
+                        </button>
+                      } @else {
+                        <app-action-button
+                          class="start"
+                          icon="eye"
+                          label="Je vais redémarrer : attends son retour"
+                          busy="Un instant…"
+                          done="C’est noté"
+                          [state]="asking.step()"
+                          (click)="ask(true)"
+                        />
+                        <p class="muted">
+                          Ce bouton ne redémarre rien. Vigie te prévient si le serveur ne donne pas de nouvelles pendant
+                          {{ a.returnMinutes }}
+                          minutes.
+                        </p>
+                      }
+                      @if (failure()) {
+                        <p role="alert">{{ failure() }}</p>
+                      }
+                    }
+                    @if (s.command; as c) {
+                      <app-command [text]="c" />
+                    } @else {
+                      <ng-container [ngTemplateOutlet]="unset" />
+                    }
+                    <p class="muted">{{ s.after }}</p>
+                  </li>
+                }
+              </ol>
+            </section>
+          }
+        </div>
+
+        <div class="column">
+          <section class="panel third rescue" aria-labelledby="rescue">
+            <h2 id="rescue">Si ça se passe mal</h2>
+            @if (phase() === 'before') {
+              <p>À lire avant de redémarrer.</p>
+            }
+            @if (a.rebootPlan.console; as url) {
+              <a class="button start" [href]="url" target="_blank" rel="noreferrer"
+                ><app-icon name="open" />Ouvrir la console de l’hébergeur<span class="sr-only"> (nouvel onglet)</span></a
+              >
+            } @else {
+              <p class="unset">
+                Le lien vers la console de l’hébergeur n’est pas réglé.
+                <a class="text-link" [routerLink]="['/applis', a.id, 'modifier']">Le régler</a>
+              </p>
+            }
+            <div>
+              @for (x of rescues(); track x.id) {
+                <details [open]="x.id === urgent()">
+                  <summary>{{ x.title }}<app-icon class="chevron" name="chevron" /></summary>
+                  <div>
+                    @for (t of x.texts; track t) {
+                      <p>{{ t }}</p>
+                    }
+                    @if (x.command; as c) {
+                      <app-command [text]="c" />
+                    }
+                    @if (x.missing) {
+                      <p class="unset">{{ x.missing }} <a class="text-link" [routerLink]="['/applis', a.id, 'modifier']">La régler</a></p>
+                    }
+                  </div>
+                </details>
+              }
+            </div>
+            @if (a.rebootSteps) {
+              <h3>Ta note</h3>
+              <p class="note">{{ a.rebootSteps }}</p>
+            }
+          </section>
+          <section class="panel fifth" aria-labelledby="copy">
+            <h2 id="copy">Garder une copie</h2>
+            <p>
+              {{
+                a.rebootPlan.self
+                  ? 'Vigie s’éteindra avec ce serveur. Colle cette copie dans ton téléphone ou sur un autre ordinateur.'
+                  : 'Vigie n’est pas déclarée sur ce serveur : cette page reste lisible quand il est éteint. Une copie sert si tu n’as plus Internet.'
+              }}
+            </p>
+            <app-action-button
+              class="start"
+              icon="copy"
+              label="Copier toute la page"
+              busy="Copie…"
+              done="Copiée"
+              [state]="copying.step()"
+              (click)="copy()"
+            />
+          </section>
+        </div>
+      </div>
+    } @else {
+      <p>Vigie n’a pas encore reçu de rapport d’un serveur ici.</p>
+      <a class="button start" [routerLink]="['/applis', a.id, 'link']">Voir ses rapports</a>
+    }
+  } @else {
+    <h1>Serveur introuvable</h1>
+    <p>Il a peut-être été retiré.</p>
+    <a class="button start" routerLink="/">Revenir à l’accueil</a>
+  }
+</div>
+
+<ng-template #rows let-list let-when="when">
+  <ul class="checks">
+    @for (c of list; track c.id) {
+      <li>
+        <app-status-line [tone]="$any(state)[c.state].tone" [icon]="$any(state)[c.state].icon" [text]="$any(state)[c.state][when]" />
+        <span class="stack"
+          ><strong>{{ c.label }}</strong
+          ><span>{{ c.text }}</span></span
+        >
+      </li>
+    }
+  </ul>
+</ng-template>
+
+<ng-template #unset>
+  <p class="unset">
+    Commande non réglée pour ce serveur. Vigie n’en invente pas.
+    <a class="text-link" [routerLink]="['/applis', id(), 'modifier']">La régler</a>
+  </p>
+</ng-template>

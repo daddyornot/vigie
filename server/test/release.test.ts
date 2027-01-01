@@ -45,9 +45,10 @@ describe('publication du script', () => {
   });
 
   it('refuse une version sans notes, ou qui ne dit pas quoi faire', () => {
+    const version = release();
     change('### À faire', '### Rien');
     expect(release).toThrow(/À faire/);
-    change('## 1.0.0', '## 0.9.0');
+    change(`## ${version}`, '## 0.0.1');
     expect(release).toThrow(/CHANGELOG/);
   });
 

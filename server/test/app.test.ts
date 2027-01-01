@@ -1,10 +1,11 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPlatformProxy } from 'wrangler';
-import type { AppInput, DayView, LogEntry, Look, MonthView, Notifications, State } from '../../shared/contract.ts';
+import type { AppInput, DayView, LogEntry, Look, MonthView, Notifications, RebootPlan, State } from '../../shared/contract.ts';
 import { d1 } from '../src/cloudflare/d1.ts';
 import type { Validity } from '../src/domain/certificate.ts';
 import { announce } from '../src/domain/alerts.ts';
 import { probeAll, readCertificates, type Fetch } from '../src/domain/probe.ts';
+import { noPlan } from '../src/domain/reboot.ts';
 import { readRelease } from '../src/domain/release.ts';
 import { createApp } from '../src/http/app.ts';
 import { migrations, sqlite } from '../src/node/sqlite.ts';
@@ -710,14 +711,21 @@ describe.each([
       ({ id, key } = await add({ name: 'Phare', healthUrl: null }));
     });
 
-    it('prévient qu’un redémarrage est nécessaire, avec la marche à suivre, puis une fois par semaine', async () => {
+    it('prévient qu’un redémarrage est nécessaire, avec sa priorité, puis une fois par semaine', async () => {
       await call('PUT', `/api/apps/${id}`, { ...INPUT, name: 'Phare', healthUrl: null, rebootSteps: 'Prévenir le club, puis relancer.' });
       await pass([needed]);
       expect(sent).toEqual([]);
       await pass([needed]);
       const message = {
         title: 'Phare : redémarrage nécessaire',
-        body: 'Attendu après une mise à jour du système\nPaquets : libc6\nMarche à suivre : Prévenir le club, puis relancer.',
+        // Ta note n'y est pas : le message passe par un service extérieur.
+        body: [
+          'Attendu après une mise à jour du système',
+          'Priorité : à la prochaine heure calme. Les programmes déjà lancés gardent l’ancienne bibliothèque jusqu’au redémarrage.',
+          'Paquets : libc6',
+          'Rien ne s’y oppose, 5 points à vérifier à la main.',
+          'Quoi faire : page « Redémarrage » du serveur.',
+        ].join('\n'),
         priority: 'normal',
       };
       expect(sent).toEqual([message]);
@@ -741,7 +749,7 @@ describe.each([
       await call('PUT', `/api/apps/${id}`, input);
       expect(await one()).toMatchObject({ rebootSteps: 'Prévenir le club.', bootMinutes: 20 });
       const no = await call('PUT', `/api/apps/${id}`, { ...input, rebootSteps: 'écrire à lea@exemple.fr' });
-      expect([no.status, (await no.json<{ error: string }>()).error]).toEqual([400, expect.stringContaining('marche à suivre')]);
+      expect([no.status, (await no.json<{ error: string }>()).error]).toEqual([400, expect.stringContaining('la note doit')]);
       expect((await call('PUT', `/api/apps/${id}`, { ...input, bootMinutes: 1 })).status).toBe(400);
       await call('PUT', `/api/apps/${id}`, { ...input, rebootSteps: null });
       expect((await one()).rebootSteps).toBeNull();
@@ -911,6 +919,167 @@ describe.each([
       reboot();
       await pass([GOOD]);
       expect((await one()).server!.boot).not.toBeNull();
+    });
+
+    describe('redémarrage guidé', () => {
+      const plan = (over: Partial<RebootPlan> = {}): RebootPlan => ({ ...noPlan(), ...over });
+      const input = { ...INPUT, name: 'Phare', healthUrl: null };
+      const kernel = { running: '6.1', next: '6.2', spare: '6.1' };
+      const full = { script: '1.1.0', expected: 2, kernel, bootDisk: 30, deploy: { active: false }, installing: false };
+      const back = { ...full, kernel: { running: '6.2', next: null, spare: '6.1' } };
+      let host: string;
+      const probed = (up: boolean, down: boolean) => store.probed({ id: host, name: 'Club', down }, up, 1, now);
+      /** Un passage de 5 minutes, où l'appli hébergée répond ou non. */
+      const step = async (up: boolean, down: boolean, checks: Checks = [GOOD], server: object = full) => {
+        now += 5 * MIN;
+        await send(key, { v: 1, version: '6.1.0', startedAt, server, checks: [alive, load, ...checks] });
+        await probed(up, down);
+        await tell();
+      };
+      const server = async () => (await view()).find((a) => a.id === id)!;
+      beforeEach(async () => {
+        ({ id: host } = await add({ name: 'Club' }));
+        await call('PUT', `/api/apps/${id}`, { ...input, rebootPlan: plan({ hosts: [host] }) });
+        await step(true, false);
+      });
+
+      it('enregistre les réglages, les garde si l’écran ne les dit pas, et refuse un secret ou une seconde ligne', async () => {
+        const commands = { ...noPlan().commands, backup: '/opt/appli/sauver.sh', reboot: 'sudo reboot' };
+        const rebootPlan = plan({
+          hosts: [host],
+          backups: [host, `${host}/script:sauvegarde`],
+          commands,
+          console: 'https://console.example/',
+        });
+        await call('PUT', `/api/apps/${id}`, { ...input, rebootPlan, returnMinutes: 30 });
+        await call('PUT', `/api/apps/${id}`, input);
+        expect(await server()).toMatchObject({ rebootPlan, returnMinutes: 30 });
+        for (const bad of [
+          { commands: { ...commands, backup: 'mysqldump -psecret base' } },
+          { commands: { ...commands, backup: 'sauver.sh\nrm -rf /' } },
+          { commands: { ...commands, check: 'curl https://moi:secret@a.example' } },
+          { expected: 'mot de passe : secret' },
+          { console: 'http://console.example/' },
+          { console: 'https://console.example/?token=abcdef' },
+        ]) {
+          const no = await call('PUT', `/api/apps/${id}`, { ...input, rebootPlan: { ...rebootPlan, ...bad } });
+          expect([no.status, await no.text()], JSON.stringify(bad)).toEqual([400, expect.stringContaining('ni jeton')]);
+        }
+        expect((await call('PUT', `/api/apps/${id}`, { ...input, rebootSteps: 'mot de passe : secret' })).status).toBe(400);
+        // Une appli retirée ne reste pas rattachée : une autre pourrait reprendre son identifiant.
+        await call('DELETE', `/api/apps/${host}`);
+        expect((await server()).rebootPlan).toMatchObject({ hosts: [], backups: [] });
+      });
+
+      it('compare à l’état d’avant, et dit que tout est reparti', async () => {
+        expect((await call('POST', `/api/apps/${id}/reboot`)).status).toBe(204);
+        expect((await server()).reboot!.asked).toMatchObject({ late: false, until: new Date(now + 15 * MIN).toISOString() });
+        reboot();
+        const open = { ...back, maintenance: { active: true } };
+        for (let i = 0; i < 2; i++) await step(true, false, [GOOD], open);
+        expect((await server()).reboot!.after).toMatchObject({ over: false });
+        expect(sent).toEqual([]);
+        await step(true, false, [GOOD], open);
+        expect(sent).toEqual([
+          {
+            title: 'Phare : redémarré, tout est reparti',
+            body: 'Conteneurs : 2 sur 2 en marche depuis le redémarrage.\nEn marche : Club.\nLa maintenance est encore active : pense à la couper.',
+            priority: 'normal',
+          },
+        ]);
+        expect((await server()).reboot).toMatchObject({
+          asked: null,
+          after: {
+            over: true,
+            maintenance: 'on',
+            verdict: { state: 'ok' },
+            rows: [{ text: '6.2, celui qui était attendu.' }, {}, { text: 'En marche, comme avant.' }],
+          },
+        });
+      });
+
+      it('nomme l’appli qui ne repart pas', async () => {
+        reboot();
+        for (let i = 0; i < 3; i++) await step(false, i > 0);
+        expect(sent.find((m) => m.title.startsWith('Phare'))).toEqual({
+          title: 'Phare : problème après le redémarrage',
+          body: '• Club : en panne. Marchait avant le redémarrage.\nQuoi faire : page « Redémarrage » du serveur, « Si ça se passe mal ».',
+          priority: 'normal',
+        });
+        expect((await server()).reboot!.after!.verdict).toMatchObject({ state: 'no', why: 'À regarder : Club.' });
+      });
+
+      it('ne reproche pas au redémarrage ce qui était déjà en panne', async () => {
+        await step(false, false);
+        await step(false, true);
+        reboot();
+        for (let i = 0; i < 3; i++) await step(false, true, [GOOD], back);
+        expect(sent).toMatchObject([{ title: 'Phare : redémarré, à vérifier', body: expect.stringContaining('déjà avant') as string }]);
+        expect((await server()).reboot!.after!.verdict.state).toBe('old');
+      });
+
+      it('une appli coupée par la maintenance, avant le redémarrage, n’était pas en panne', async () => {
+        const maintenance = { active: true, since: new Date(now + MIN).toISOString() };
+        await step(false, false, [GOOD], { ...full, maintenance });
+        expect((await server()).reboot!.checks.find((c) => c.id === 'services')).toMatchObject({ state: 'hand' });
+        reboot();
+        for (let i = 0; i < 3; i++) await step(false, true, [GOOD], { ...full, maintenance: { active: false } });
+        expect(sent.find((m) => m.title.startsWith('Phare'))!.body).toContain('Marchait avant le redémarrage');
+      });
+
+      it('prévient une seule fois si le serveur ne revient pas dans le délai réglé, puis quand il revient', async () => {
+        await call('PUT', `/api/apps/${id}`, { ...input, returnMinutes: 30 });
+        await call('POST', `/api/apps/${id}/reboot`);
+        const mine: Message[] = [];
+        const wait = async (passes: number) => {
+          for (let i = 0; i < passes; i++) {
+            now += 5 * MIN;
+            await probed(true, false);
+            await tell();
+            mine.push(...sent.filter((m) => m.title.startsWith('Phare')));
+          }
+        };
+        // Muet depuis 25 minutes : c'était prévu.
+        await wait(5);
+        expect(mine).toEqual([]);
+        await wait(4);
+        expect(mine).toEqual([
+          {
+            title: 'Phare : pas revenu après le redémarrage',
+            body: 'Aucune nouvelle depuis 30 min.\nQuoi faire : page « Redémarrage » du serveur, « Si ça se passe mal ».',
+            priority: 'high',
+          },
+        ]);
+        expect((await server()).reboot!.checks.every((c) => c.state === 'hand')).toBe(true);
+        expect((await server()).reboot).toMatchObject({ asked: { late: true, told: true }, verdict: { title: 'Phare n’est pas revenu' } });
+        reboot();
+        for (let i = 0; i < 3; i++) await step(true, false, [GOOD], back);
+        expect(sent).toMatchObject([{ title: 'Phare : redémarré, tout est reparti' }]);
+        expect((await server()).reboot!.asked).toBeNull();
+      });
+
+      it('revenu sans redémarrage vu : le dit, sans rien promettre', async () => {
+        await call('POST', `/api/apps/${id}/reboot`);
+        now += 20 * MIN;
+        await probed(true, false);
+        await tell();
+        await step(true, false);
+        expect(sent).toMatchObject([{ title: 'Phare : de nouveau là' }]);
+        await step(true, false);
+        expect(sent).toEqual([]);
+      });
+
+      it('s’annule, et s’oublie si rien ne se passe', async () => {
+        await call('POST', `/api/apps/${id}/reboot`);
+        await call('DELETE', `/api/apps/${id}/reboot`);
+        expect((await server()).reboot!.asked).toBeNull();
+        await call('POST', `/api/apps/${id}/reboot`);
+        for (let i = 0; i < 16; i++) await step(true, false);
+        expect((await server()).reboot!.asked).toBeNull();
+        now += 20 * MIN;
+        for (let i = 0; i < 2; i++) await tell();
+        expect(sent.map((m) => m.title)).toContain('Phare : Plus de nouvelles');
+      });
     });
 
     describe('version du script', () => {

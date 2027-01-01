@@ -64,12 +64,47 @@ La fiche de chaque ligne donne le détail : place libre, programmes qui occupent
 
 ## Redémarrer le serveur
 
-Vigie ne redémarre jamais un serveur et n'y lance aucune commande. Elle te dit quand le faire, puis si tout est revenu.
+Vigie ne redémarre jamais un serveur et n'y lance aucune commande. Elle te dit quand le faire, comment, puis si tout est revenu. Tout est dans la page **Redémarrage** de la fiche du serveur.
 
-1. **Il faut redémarrer** : une notification, puis une par semaine tant que ce n'est pas fait. Elle donne les paquets et ta marche à suivre, à écrire dans Vigie, **Modifier**.
-2. **Il a redémarré** : Vigie attend que tout reparte, 10 minutes par défaut (réglable au même endroit). Pendant ce temps, aucune alerte sur les conteneurs.
-3. **Un seul message** : « tout est reparti », ou ce qui bloque. Puis « rétabli ».
-4. **Il ne revient pas** : l'alerte habituelle part après 15 minutes sans nouvelles.
+1. **Il faut redémarrer** : une notification, puis une par semaine tant que ce n'est pas fait. Elle donne la priorité, les paquets et le noyau. Jamais tes commandes ni ta note.
+2. **Le feu vert** : sauvegarde, services, disque, noyau de secours, déploiement. Ce que Vigie ne sait pas est « à vérifier à la main ».
+3. **Je vais redémarrer** : ce bouton ne redémarre rien. Vigie attend, et prévient si le serveur n'est pas revenu dans le délai réglé. Sans ce bouton, l'alerte habituelle part après 15 minutes sans nouvelles.
+4. **Il a redémarré** : Vigie attend que tout reparte, 10 minutes par défaut. Pendant ce temps, aucune alerte sur les conteneurs.
+5. **Un seul message** : « tout est reparti », ou ce qui bloque, et la maintenance à couper si elle est encore active.
+
+| Priorité                   | Quand                                                                     |
+| -------------------------- | ------------------------------------------------------------------------- |
+| Vite                       | attendu depuis 14 jours, ou 7 jours avec un correctif de sécurité vérifié |
+| Cette semaine              | un nouveau noyau, ou un correctif de sécurité vérifié                     |
+| À la prochaine heure calme | le reste, comme une bibliothèque du système                               |
+
+### Ce qui se règle pour chaque serveur
+
+Dans Vigie, **Modifier** :
+
+- les applis qui tournent dessus, et les sauvegardes à vérifier ;
+- les commandes : sauvegarder, activer la maintenance, redémarrer, contrôler, couper la maintenance, restaurer. Une commande absente est dite « non réglée » ;
+- le lien vers la console de l'hébergeur, et une note ;
+- les deux délais : pour revenir, puis pour tout relancer ;
+- si Vigie tourne sur ce même serveur. La page s'éteindra avec lui : garder une copie, avec le bouton prévu.
+
+**Aucun mot de passe ni jeton** dans ces champs. Vigie refuse ce qui y ressemble, mais ne peut pas tout reconnaître. Mettre le secret dans un fichier du serveur, lu par ta commande.
+
+Sur le serveur, deux lignes facultatives dans `/etc/vigie.env` :
+
+```
+VIGIE_DEPLOY_FILE=/run/lock/deploiement
+VIGIE_MAINTENANCE_FILE=/srv/maintenance
+```
+
+Chaque fichier doit exister pendant le déploiement, ou pendant la maintenance, et disparaître ensuite. C'est à ton script de déploiement de le créer et de le retirer, même s'il échoue :
+
+```sh
+touch /run/lock/deploiement
+trap 'rm -f /run/lock/deploiement' EXIT
+```
+
+### Ce que Vigie regarde au retour
 
 Les conteneurs attendus sont ceux qui tournaient depuis plus d'une heure avant. Si l'un d'eux a disparu, ou si Vigie ne savait pas encore lesquels attendre, elle dit « à vérifier » et jamais « tout est reparti ». Pour un arrêt ou une disparition voulus :
 

@@ -1,4 +1,5 @@
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { Router, Routes, type ActivatedRouteSnapshot } from '@angular/router';
 import { Home } from './features/home/home';
 
 export const routes: Routes = [
@@ -38,6 +39,10 @@ export const routes: Routes = [
     loadComponent: () => import('./features/month/month').then((m) => m.Month),
   },
   {
+    path: 'applis/:id/redemarrage',
+    loadComponent: () => import('./features/reboot/reboot').then((m) => m.Reboot),
+  },
+  {
     path: 'applis/:id',
     loadComponent: () => import('./features/app-detail/app-detail').then((m) => m.AppDetail),
   },
@@ -47,6 +52,12 @@ export const routes: Routes = [
   },
   {
     path: 'applis/:id/:rubric/regler',
+    // Un redémarrage a sa propre page, plus complète. Les anciens liens y mènent.
+    canActivate: [
+      (route: ActivatedRouteSnapshot) =>
+        route.queryParamMap.get('voir') !== 'check:reboot' ||
+        inject(Router).createUrlTree(['/applis', route.paramMap.get('id'), 'redemarrage']),
+    ],
     loadComponent: () => import('./features/guide/guide').then((m) => m.Guide),
   },
   { path: '**', redirectTo: '' },

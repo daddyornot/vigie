@@ -5,7 +5,7 @@
 set -u
 
 # À changer avec CHANGELOG.md, juste à côté.
-VERSION=1.0.0
+VERSION=1.1.0
 
 ETC="${VIGIE_ENV_FILE:-/etc/vigie.env}"
 
@@ -16,6 +16,7 @@ APT="${VIGIE_APT_DIR:-/var/lib/apt}"
 ACCOUNTS="${VIGIE_ACCOUNTS_DIR:-/etc}"
 NET="${VIGIE_NET_DIR:-/proc/net}"
 PROC="${VIGIE_PROC_DIR:-/proc}"
+KERNELS="${VIGIE_BOOT_DIR:-/boot}"
 
 usage() {
   cat <<'EOF'
@@ -29,7 +30,8 @@ vigie forget "Nom"                ne suit plus ce script
 vigie version                     donne la version de ce script
 
 VIGIE_URL et VIGIE_KEY : dans l'environnement, dans le .env du dossier courant, ou dans /etc/vigie.env.
-Réglages facultatifs de « vigie server », au même endroit : VIGIE_INTERNAL, VIGIE_DOCKER, VIGIE_REBOOT_FILE.
+Réglages facultatifs de « vigie server », au même endroit : VIGIE_INTERNAL, VIGIE_DOCKER, VIGIE_REBOOT_FILE,
+VIGIE_DEPLOY_FILE et VIGIE_MAINTENANCE_FILE.
 EOF
 }
 
@@ -215,6 +217,7 @@ as_owner() {
 
 # Le démarrage du serveur. Reconnu à l'identifiant que lui donne le noyau : une horloge remise à l'heure n'en est pas un.
 booted=''
+boot=''
 seconds=0
 boot() {
   seconds="$(awk '{ printf "%d", $1 }' "$PROC/uptime" 2>/dev/null)"
@@ -232,7 +235,7 @@ boot() {
   fi
   # En deux temps : une coupure de courant ne doit pas laisser un fichier vide.
   echo "$boot $since $seconds" >"$STATE/boot.new" && mv "$STATE/boot.new" "$STATE/boot"
-  booted="$(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
+  booted="$(iso "$since")"
 }
 
 lines() { if [ -r "$1" ]; then awk 'END { print NR }' "$1"; else echo 0; fi; }
@@ -636,21 +639,105 @@ EOF
   fi
 }
 
+# Une date lisible par Vigie, depuis des secondes.
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null; }
+
+# Ce que le serveur dit de lui-même en plus des contrôles. Une valeur absente veut dire « inconnu », jamais « non ».
+about=''
+tell() { about="$about,\"$1\":$2"; }
+
+# Le noyau qui tourne, le plus récent installé, et celui qui reste si le nouveau ne démarre pas. Rien n'est changé.
+upcoming=''
+kernel() {
+  running="$(uname -r)"
+  # Le type de noyau (« generic », « cloud-amd64 ») : un autre type installé à côté n'est pas une mise à jour.
+  kind="$(printf '%s\n' "$running" | sed -E 's/^([0-9][^-]*-)*//')"
+  case "$kind" in [0-9]*) kind='' ;; esac
+  found="$(for file in "$KERNELS"/vmlinuz-[0-9]*; do
+    [ -e "$file" ] || continue
+    name="${file##*/vmlinuz-}"
+    case "$name" in *.old | *rescue*) ;; *"$kind") echo "$name" ;; esac
+  done | sort -V)"
+  known="\"running\":$(json "$(printf '%s' "$running" | cut -c1-80)")"
+  if [ -n "$found" ]; then
+    newest="$(printf '%s\n' "$found" | tail -n 1)"
+    [ "$newest" = "$running" ] || [ "$(printf '%s\n%s\n' "$running" "$newest" | sort -V | tail -n 1)" = "$running" ] || upcoming="$newest"
+    # Celui qui tourne a fait ses preuves ; sinon, le plus récent des autres.
+    if [ -n "$upcoming" ] && printf '%s\n' "$found" | grep -qxF -e "$running"; then spare="$running"
+    else spare="$(printf '%s\n' "$found" | grep -vxF -e "${upcoming:-$running}" | tail -n 1)"; fi
+    known="$known,\"next\":$(if [ -n "$upcoming" ]; then json "$(printf '%s' "$upcoming" | cut -c1-80)"; else echo null; fi)"
+    known="$known,\"spare\":$(if [ -n "$spare" ]; then json "$(printf '%s' "$spare" | cut -c1-80)"; else echo null; fi)"
+  fi
+  tell kernel "{$known}"
+  full="$(df -Pk "$KERNELS" 2>/dev/null | awk 'NR == 2 { print $5 + 0 }')"
+  [ -z "$full" ] || tell bootDisk "$full"
+}
+
+# signal <nom> <réglage> : un fichier présent pendant un déploiement ou une maintenance. Sans réglage, ou si son dossier est
+# illisible, rien n'est dit.
+signal() {
+  watched="$(option "$2")"
+  [ -n "$watched" ] && [ -d "$(dirname "$watched")" ] && [ -x "$(dirname "$watched")" ] || return 0
+  if [ -e "$watched" ]; then
+    since="$(date -r "$watched" +%s 2>/dev/null)"
+    [ -z "$since" ] || since="$(iso "$since")"
+    tell "$1" "{\"active\":true${since:+,\"since\":\"$since\"}}"
+  else
+    tell "$1" '{"active":false}'
+  fi
+}
+
+# Redémarrer pendant qu'un paquet s'installe peut laisser un système qui ne démarre plus.
+installing() {
+  programs="$(ps -eo comm= 2>/dev/null)" && [ -n "$programs" ] || return 0
+  if printf '%s\n' "$programs" | grep -qxE 'dpkg|apt|apt-get|aptitude|dnf|yum|rpm|zypper|pacman|apk'; then tell installing true; else tell installing false; fi
+}
+
+# Vrai si la version installée d'un de ces paquets vient du dépôt de sécurité de la distribution. Lu sur place, sans réseau.
+from_security() {
+  command -v apt-cache >/dev/null 2>&1 || return 1
+  LC_ALL=C apt-cache policy "$@" 2>/dev/null | awk '
+    /^[^ ]/ { mine = 0 }
+    /^ \*\*\* / { mine = 1; next }
+    /^     [^ ]/ { mine = 0 }
+    mine && /[a-z]-security\// { found = 1 }
+    END { exit !found }'
+}
+
 # Le système demande à redémarrer. Debian et Ubuntu créent ce fichier ; ailleurs, VIGIE_REBOOT_FILE en désigne un autre.
 reboot_needed() {
   asked="$(option VIGIE_REBOOT_FILE)"
   asked="${asked:-/var/run/reboot-required}"
-  [ -e "$asked" ] || return 0
+  if [ ! -e "$asked" ]; then
+    rm -f "$STATE/reboot" 2>/dev/null
+    return 0
+  fi
   value="Attendu après une mise à jour du système"
   since="$(date -r "$asked" +%s 2>/dev/null)"
+  # Chaque mise à jour peut réécrire ce fichier : c'est la première date vue depuis le démarrage qui compte.
+  if [ -n "$since" ] && remembers; then
+    of='' first=''
+    [ ! -s "$STATE/reboot" ] || read -r of first <"$STATE/reboot"
+    if [ "$of" = "${boot:-inconnu}" ] && [ "${first:-$since}" -lt "$since" ]; then since="$first"; fi
+    echo "${boot:-inconnu} $since" >"$STATE/reboot.new" && mv "$STATE/reboot.new" "$STATE/reboot"
+  fi
   if [ -n "$since" ]; then
     late=$((($(date +%s) - since) / 86400))
     [ "$late" -lt 1 ] || value="Attendu depuis $late jour$([ "$late" -lt 2 ] || echo s), après une mise à jour du système"
-    fact "Attendu depuis le" "$(date -r "$asked" '+%d/%m/%Y')"
+    fact "Attendu depuis le" "$(date -d "@$since" '+%d/%m/%Y')"
   fi
-  [ ! -r "$asked.pkgs" ] ||
-    fact Paquets "$(sort -u "$asked.pkgs" | awk 'NF { n++; if (n <= 4) all = all (n > 1 ? ", " : "") $1 } END { print substr(all (n > 4 ? "…" : ""), 1, 76) }')"
+  # Des noms de paquets seulement : tout autre texte est laissé de côté.
+  names=''
+  [ ! -r "$asked.pkgs" ] || names="$(sort -u "$asked.pkgs" | grep -xE '[a-zA-Z0-9][a-zA-Z0-9.+:~_-]{0,78}')"
+  [ -z "$names" ] ||
+    fact Paquets "$(printf '%s\n' "$names" | awk '{ n++; if (n <= 4) all = all (n > 1 ? ", " : "") $1 } END { print substr(all (n > 4 ? "…" : ""), 1, 76) }')"
   check reboot Redémarrage warn "$value"
+  when=''
+  [ -z "$since" ] || when="$(iso "$since")"
+  secure=''
+  # shellcheck disable=SC2086
+  if [ -n "$names$upcoming" ] && from_security $names ${upcoming:+"linux-image-$upcoming"}; then secure=1; fi
+  tell needs "{${when:+\"since\":\"$when\",}\"packages\":[$(printf '%s\n' "$names" | awk 'NF && n < 20 { printf "%s\"%s\"", (n++ ? "," : ""), $1 }')]${secure:+,\"security\":true}}"
 }
 
 server() {
@@ -721,8 +808,12 @@ EOF
     fact Noyau "$(uname -r | cut -c1-40)"
     check uptime "En marche" ok "Depuis $up sans redémarrer"
   fi
+  kernel
+  signal deploy VIGIE_DEPLOY_FILE
+  signal maintenance VIGIE_MAINTENANCE_FILE
+  installing
   reboot_needed
-  send '' "{\"v\":1,\"version\":$(json "$(uname -r | cut -c1-40)")${booted:+,\"startedAt\":\"$booted\"},\"server\":{\"script\":\"$VERSION\",\"expected\":$expected},\"checks\":[$checks],\"metrics\":[$metrics]}"
+  send '' "{\"v\":1,\"version\":$(json "$(uname -r | cut -c1-40)")${booted:+,\"startedAt\":\"$booted\"},\"server\":{\"script\":\"$VERSION\",\"expected\":$expected$about},\"checks\":[$checks],\"metrics\":[$metrics]}"
 }
 
 command="${1:-}"

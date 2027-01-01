@@ -230,7 +230,15 @@ const machine = (now: number): Report => ({
   v: 1,
   version: '6.12.63+deb13-amd64',
   startedAt: STARTED,
-  server: { script: '1.0.0', expected: 5 },
+  server: {
+    script: '1.1.0',
+    expected: 5,
+    kernel: { running: '6.12.63+deb13-amd64', next: '6.12.69+deb13-amd64', spare: '6.12.63+deb13-amd64' },
+    bootDisk: 38,
+    deploy: { active: false },
+    installing: false,
+    needs: { since: new Date(now - 3 * DAY).toISOString(), packages: ['libc6', 'linux-image-amd64'] },
+  },
   checks: [
     { id: 'disk', label: 'Disque', level: 'ok', value: '41 % utilisés sur /', facts: [{ label: '/', value: '33 Go sur 80 Go, 41 %' }] },
     { id: 'memory', label: 'Mémoire', level: 'ok', value: '62 % utilisés' },
@@ -332,7 +340,23 @@ const APPS: {
       color: 'ardoise',
       icon: 'route',
       healthUrl: null,
-      rebootSteps: 'Attendre la sauvegarde de 3 h.\nPrévenir les clubs la veille.\nRedémarrer, puis ouvrir Smash.',
+      rebootSteps: 'Attendre la sauvegarde de 3 h.\nPrévenir les clubs la veille.',
+      rebootPlan: {
+        hosts: ['smash', 'la-boutique'],
+        backups: ['smash'],
+        self: false,
+        commands: {
+          backup: '/opt/smash/sauver.sh',
+          maintenanceOn: 'sudo touch /srv/maintenance',
+          reboot: 'sudo reboot',
+          check: 'docker ps -a',
+          maintenanceOff: 'sudo rm /srv/maintenance',
+          // Oubliée exprès : la page doit le dire.
+          restore: null,
+        },
+        expected: 'base, boutique, proxy et smash en marche.',
+        console: 'https://console.example/serveurs',
+      },
     },
     report: machine,
     ms: 0,
@@ -387,7 +411,7 @@ export async function seed(store: Store, now: number): Promise<(at: number) => P
       await store.remindedDone(app, { ...done, title: 'Tester une restauration' }, '4 minutes, rien de perdu', now - 2 * DAY);
     }
     if (a.report === machine) {
-      await store.released({ version: '1.1.0', sha256: '0'.repeat(64), security: null }, now);
+      await store.released({ version: '1.2.0', sha256: '0'.repeat(64), security: null }, now);
       continue;
     }
     for (let h = 23; h >= 1; h--) {

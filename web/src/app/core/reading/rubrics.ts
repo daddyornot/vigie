@@ -48,8 +48,6 @@ export interface Item {
   open?: Link;
   /** À lancer soi-même sur le serveur. */
   commands?: string[];
-  /** La marche à suivre écrite par le propriétaire. */
-  steps?: string;
   /** La rubrique qui en montre l'évolution. */
   trend?: boolean;
 }
@@ -469,6 +467,23 @@ function scriptItem(app: AppView): Item[] {
   ];
 }
 
+/** Visible seulement quand elle est active : le reste du temps, il n'y a rien à en dire. */
+function maintenanceItem(app: AppView): Item[] {
+  if (!app.report?.server?.maintenance?.active) return [];
+  const why = whyOf(app, 'health', 'maintenance');
+  return [
+    {
+      key: 'maintenance',
+      title: 'Maintenance',
+      sub: why || 'Active en ce moment',
+      value: '',
+      bad: isBad(app, 'health', 'maintenance'),
+      about: 'Le serveur dit que sa page de maintenance est active. Tes visiteurs la voient à la place de tes sites.',
+      facts: [{ label: 'État', value: 'Active' }],
+    },
+  ];
+}
+
 function checkItem(app: AppView, c: Check, now: number): Item {
   // Le serveur dit lui-même depuis quand il attend : nos relevés, plus récents, le contrediraient.
   const changes = c.id === 'reboot' && app.server ? [] : changesOf(app, `check:${c.id}`);
@@ -486,7 +501,6 @@ function checkItem(app: AppView, c: Check, now: number): Item {
     value: '',
     bad: c.level !== 'ok',
     state: booting ? { text: 'Démarre peut-être encore', tone: 'bad' } : LEVEL[c.level],
-    ...(c.id === 'reboot' && app.rebootSteps ? { steps: app.rebootSteps } : {}),
     ...(c.description ? { about: c.description } : {}),
     ...(metric
       ? { gauges: [{ label: metric.label, used: metric.value, max: 100, text: formatMetric(metric.value, metric.unit) }], trend: true }
@@ -679,7 +693,7 @@ function healthItems(app: AppView, now: number): Item[] {
   }
   // « Dernier démarrage » dit déjà ce que dit « En marche ».
   const checks = (app.report?.checks ?? []).filter((c) => !(app.server && startedAt && c.id === 'uptime'));
-  return [...out, ...scriptItem(app), ...checks.map((c) => checkItem(app, c, now))];
+  return [...out, ...maintenanceItem(app), ...scriptItem(app), ...checks.map((c) => checkItem(app, c, now))];
 }
 
 /** Une phrase au-dessus de la liste : ce qu'elle dit en gros, et le prochain fait à attendre. */

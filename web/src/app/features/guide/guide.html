@@ -107,6 +107,11 @@
             }
           </p>
           @if (!solved()) {
+            @if (a.server && p.key === 'report') {
+              <a class="button start" [routerLink]="['/applis', a.id, 'redemarrage']"
+                ><app-icon name="alert" />Serveur injoignable : voir le secours</a
+              >
+            }
             @if (server()) {
               <p>Ce serveur envoie son état toutes les 5 minutes. Pour ne pas attendre :</p>
               <app-command text="sudo vigie server" />

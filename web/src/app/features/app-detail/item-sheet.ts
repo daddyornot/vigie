@@ -27,7 +27,9 @@ import { StatusLine } from '../../shared/status-line';
       @if (item().message && (item().state || item().message !== item().sub)) {
         <p>{{ item().message }}</p>
       }
-      @if (item().bad) {
+      @if (item().key === 'check:reboot') {
+        <a class="button primary start" [routerLink]="['/applis', app(), 'redemarrage']">Voir quoi faire</a>
+      } @else if (item().bad) {
         <a class="button primary start" [routerLink]="['/applis', app(), rubric(), 'regler']" [queryParams]="{ voir: item().key }"
           >Comprendre et régler</a
         >
@@ -36,10 +38,6 @@ import { StatusLine } from '../../shared/status-line';
         <a class="button start" [href]="l.url" target="_blank" rel="noreferrer"
           ><app-icon name="open" />Ouvrir : {{ l.name }}<span class="sr-only"> (nouvel onglet)</span></a
         >
-      }
-      @if (item().steps; as steps) {
-        <h3>Marche à suivre</h3>
-        <p class="steps">{{ steps }}</p>
       }
       @if (item().commands; as commands) {
         <h3>À lancer sur le serveur</h3>

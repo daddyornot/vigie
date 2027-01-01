@@ -81,12 +81,13 @@ describe('guide', () => {
     expect(guide(appView({ report: { v: 1, version: '1', checks: checks.slice(0, 1) } }), p).advice?.advice).toContain('GET /clubs/{id}');
   });
 
-  it('reprend la marche à suivre avant un redémarrage, et reconnaît un conteneur pas reparti', () => {
-    const app = appView({ rebootSteps: 'Prévenir le club.' });
-    const start = guide(app, point({ key: 'check:reboot' }));
-    expect(guide(app, point({ key: 'check:reboot' }), { [start.step?.question ?? '']: true }).advice?.advice).toContain(
-      'Prévenir le club.',
-    );
+  it('donne la commande qui coupe la maintenance seulement si elle est réglée, et reconnaît un conteneur pas reparti', () => {
+    const app = appView();
+    const end = (a: AppView) => guide(a, point({ key: 'maintenance' }), { 'As-tu fini ce qui demandait la maintenance ?': true }).advice;
+    expect(end(app)).not.toHaveProperty('commands');
+    const { rebootPlan } = app;
+    const set = { ...rebootPlan, commands: { ...rebootPlan.commands, maintenanceOff: 'sudo rm /srv/maintenance' } };
+    expect(end(appView({ rebootPlan: set }))?.commands).toEqual(['sudo rm /srv/maintenance']);
     const c = guide(app, point({ key: 'check:containers', why: 'Pas repartis : base' }));
     expect(c.passed[0]).toMatchObject({ answer: true });
     expect(c.step?.question).toBe('Son arrêt ou sa disparition sont-ils voulus ?');

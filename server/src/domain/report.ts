@@ -19,6 +19,7 @@ export const text = (max: number) =>
     .refine((t) => !EMAIL.test(t), 'ressemble à une adresse e-mail')
     .refine((t) => !PHONE.test(t), 'ressemble à un numéro de téléphone');
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}$/, 'identifiant invalide');
+const packageName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9.+:~_-]{0,78}$/, 'nom de paquet invalide');
 const date = z.iso.datetime({ offset: true, error: 'date attendue avec son fuseau, par exemple 2026-12-24T08:00:00Z' });
 /** Un chemin, jamais un site : « //ailleurs » en serait un. */
 const page = z.string().regex(/^\/(?!\/)[\w\-.~/?=&#]{0,199}$/, 'chemin invalide');
@@ -26,6 +27,7 @@ const level = z.enum(['ok', 'warn', 'bad']);
 const version = z.string().regex(/^\d{1,4}(\.[\w-]{1,20}){0,4}$/, 'version invalide');
 const count = z.number().int().min(0).max(1_000_000_000);
 export const duration = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const signal = z.strictObject({ active: z.boolean(), since: date.optional() });
 const facts = z.array(z.strictObject({ label: text(40), value: text(80) })).max(12);
 
 /** Deux éléments d'une même liste ne peuvent pas porter le même identifiant : l'écran les confondrait. */
@@ -40,7 +42,23 @@ const reportSchema = z.strictObject({
   version: text(40),
   startedAt: date.optional(),
   runtime: z.strictObject({ java: version, springBoot: version, starter: version }).partial().optional(),
-  server: z.strictObject({ script: version, expected: count }).partial().optional(),
+  server: z
+    .strictObject({
+      script: version,
+      expected: count,
+      kernel: z.strictObject({ running: text(80), next: text(80).nullable().optional(), spare: text(80).nullable().optional() }),
+      bootDisk: z.number().min(0).max(100),
+      deploy: signal,
+      maintenance: signal,
+      installing: z.boolean(),
+      needs: z.strictObject({
+        since: date.optional(),
+        packages: z.array(packageName).max(20).optional(),
+        security: z.boolean().optional(),
+      }),
+    })
+    .partial()
+    .optional(),
   checks: listOf(
     z.strictObject({
       id,
